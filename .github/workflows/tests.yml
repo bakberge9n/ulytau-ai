@@ -1,0 +1,65 @@
+name: Logic and API tests (no CV benchmark)
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  logic-api:
+    name: Logic, API and evidence (no models)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ULYTAU_SECRET: ci-only-synthetic-secret-not-for-deployment
+      ULYTAU_OPERATOR_PW: ci-only-operator
+      ULYTAU_ADMIN_PW: ci-only-admin
+      ULYTAU_INSPECTOR_PW: ci-only-inspector
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_CHAT_ID: ""
+      SMTP_PASSWORD: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-core.txt
+            requirements-dev.txt
+      - name: Install API and test dependencies only
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run logic, API and evidence tests
+        run: python -m pytest backend/tests -q
+
+  live-ui:
+    name: Live UI against a temporary API (synthetic fixtures)
+    needs: logic-api
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-core.txt
+            requirements-dev.txt
+            requirements-ui.txt
+      - name: Install browser test dependencies
+        run: python -m pip install -r requirements-ui.txt
+      - name: Prepare Chromium for the isolated test
+        run: python -m playwright install --with-deps chromium
+      - name: Check login, records, evidence, filters, errors and expiry
+        run: python scripts/check_live_ui.py

@@ -23,6 +23,15 @@ def update_track(ts: TrackState, in_zone: bool, stationary: bool, t: float,
                  thr_n: int, cure: int) -> list[dict]:
     new_events: list[dict] = []
 
+    # CURED describes the completed episode, not a permanent exemption for this
+    # tracker ID. A later stop must start a fresh dwell and grace period.
+    if ts.state == VState.CURED:
+        ts.state = VState.MOVING
+        ts.zone_entered_t = None
+        ts.detected_t = None
+        ts.fixed_t = None
+        ts.cleared_t = None
+
     if not in_zone or not stationary:
         if ts.state == VState.DETECTED:
             ts.state = VState.CURED
@@ -39,6 +48,9 @@ def update_track(ts: TrackState, in_zone: bool, stationary: bool, t: float,
     if ts.state == VState.MOVING:
         ts.state = VState.DWELLING
         ts.zone_entered_t = t
+        ts.detected_t = None
+        ts.fixed_t = None
+        ts.cleared_t = None
 
     if ts.state == VState.DWELLING:
         entered = ts.zone_entered_t if ts.zone_entered_t is not None else t

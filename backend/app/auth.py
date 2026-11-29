@@ -21,7 +21,7 @@ def issue_token(username: str) -> str:
 
 def verify(username: str, password: str) -> bool:
     expected = USERS.get(username)
-    return bool(expected) and hmac.compare_digest(expected, password)
+    return bool(expected) and hmac.compare_digest(expected.encode("utf-8"), password.encode("utf-8"))
 
 def decode(token: str) -> dict | None:
     try:

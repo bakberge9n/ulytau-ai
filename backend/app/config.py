@@ -1,10 +1,12 @@
 from __future__ import annotations
-import json, os, threading
+import copy
+import json, os, threading, tempfile
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CONFIG_PATH = Path(os.environ.get(
     "ULYTAU_CONFIG",
-    Path(__file__).resolve().parents[2] / "config" / "settings.json",
+    PROJECT_ROOT / "config" / "settings.json",
 ))
 _lock = threading.Lock()
 _cache: dict | None = None
@@ -27,11 +29,92 @@ def load(force: bool = False) -> dict:
     return _cache
 
 def save(cfg: dict) -> None:
-    global _cache
     with _lock:
-        with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
+        _write_locked(cfg)
+
+
+def _write_locked(cfg: dict) -> None:
+    """Replace a complete configuration atomically, while holding _lock."""
+    global _cache
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                         dir=_CONFIG_PATH.parent,
+                                         prefix=".settings-", delete=False) as f:
+            temporary = f.name
             json.dump(cfg, f, ensure_ascii=False, indent=2)
-        _cache = _resolve_env(cfg)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, _CONFIG_PATH)
+        _cache = _resolve_env(copy.deepcopy(cfg))
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+PUBLIC_FIELDS = {
+    "cameras": ("id", "address", "role", "fps_process"),
+    "zones": ("id", "name", "kind", "camera_id", "polygon"),
+    "yellow_line": ("threshold_n_sec", "cure_sec", "motion_px_threshold"),
+    "parking": ("free_minutes", "tariff_per_hour", "accelerated_time_factor"),
+}
+
+
+def public_settings() -> dict:
+    """Only operator-facing fields; never return resolved secrets or RTSP URLs."""
+    # Read raw values: even a misplaced ENV: reference in a public field must
+    # never turn this endpoint into an environment-variable disclosure API.
+    with _lock:
+        with open(_CONFIG_PATH, encoding="utf-8") as f:
+            cfg = json.load(f)
+    result = {}
+    for section, fields in PUBLIC_FIELDS.items():
+        if section in ("cameras", "zones"):
+            result[section] = [
+                {key: copy.deepcopy(row[key]) for key in fields if key in row}
+                for row in cfg.get(section, [])
+            ]
+        else:
+            result[section] = {
+                key: copy.deepcopy(cfg.get(section, {})[key])
+                for key in fields if key in cfg.get(section, {})
+            }
+    return result
+
+
+def save_public_settings(patch: dict) -> None:
+    """Merge validated public fields into RAW config, preserving ENV references."""
+    def reject_env_references(value):
+        if isinstance(value, str) and value.startswith("ENV:"):
+            raise ValueError("Ссылки ENV: недопустимы в публичных настройках")
+        if isinstance(value, dict):
+            for item in value.values():
+                reject_env_references(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                reject_env_references(item)
+    reject_env_references(patch)
+    with _lock:
+        with open(_CONFIG_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        for section, value in patch.items():
+            if section not in PUBLIC_FIELDS:
+                raise ValueError("Unsupported settings section")
+            if section == "cameras":
+                existing = {cam["id"]: cam for cam in raw.get("cameras", [])}
+                raw[section] = [dict(existing.get(cam["id"], {}), **cam) for cam in value]
+            elif section == "zones":
+                raw[section] = value
+            else:
+                raw.setdefault(section, {}).update(value)
+        camera_ids = {cam["id"] for cam in raw.get("cameras", [])}
+        if any(zone["camera_id"] not in camera_ids for zone in raw.get("zones", [])):
+            raise ValueError("Зона ссылается на неизвестную камеру")
+        _write_locked(raw)
+
+
+def frames_path() -> Path:
+    return Path(os.environ.get("ULYTAU_FRAMES", PROJECT_ROOT / "data" / "frames")).resolve()
 
 def get(path: str, default=None):
     node = load()

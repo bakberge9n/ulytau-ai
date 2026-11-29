@@ -1,9 +1,5 @@
-import sys, os, tempfile
+import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
-
-os.environ["ULYTAU_DB"] = os.path.join(tempfile.gettempdir(), "ulytau_test.db")
-if os.path.exists(os.environ["ULYTAU_DB"]):
-    os.remove(os.environ["ULYTAU_DB"])
 
 import numpy as np
 from backend.app.pipeline.engine import VisionEngine

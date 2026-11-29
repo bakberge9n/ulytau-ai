@@ -1,11 +1,9 @@
-# --- Ядро API (обязательно) ---
-fastapi>=0.110
-uvicorn[standard]>=0.29
-pydantic>=2.6
+# Full runtime: install separately from the lightweight API/test environment.
+-r requirements-core.txt
 
 # --- Компьютерное зрение / ANPR (открытые модели, свободные лицензии) ---
 ultralytics>=8.2          # YOLOv8/YOLO11 детекция ТС (AGPL-3.0)
-opencv-python-headless>=4.9
+opencv-python-headless==5.1.0.95
 fast-alpr>=0.1            # детектор пластин YOLOv9 + OCR, ONNX (MIT)
 # fast-plate-ocr и open-image-models тянутся как зависимости fast-alpr
 onnxruntime>=1.17        # инференс ONNX на CPU (GPU: onnxruntime-gpu)
@@ -14,11 +12,10 @@ onnxruntime>=1.17        # инференс ONNX на CPU (GPU: onnxruntime-gpu)
 easyocr>=1.7             # Apache-2.0 (используется, если fast-alpr недоступен)
 
 # --- Утилиты ---
-numpy>=1.26
 python-multipart>=0.0.9  # загрузка файлов в FastAPI
 
-# --- Тесты ---
-pytest>=8.0
+# Full CV dependencies and model weights still require a real compatibility run.
+# This file is not a complete lockfile. Tests: requirements-dev.txt.
 
 # --- Опционально: открытая VLM для перепроверки низкоуверенных кадров ---
 # transformers>=4.40

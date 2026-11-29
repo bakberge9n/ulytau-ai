@@ -1,1148 +1,216 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Ulytau AI — Yellow Line Guard + Smart Parking</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ulytau AI Hub — журнал сервера</title>
 <style>
-  :root{
-    --bg:#0a0f1a; --panel:#111a2b; --panel2:#15203a; --line:#24324e;
-    --txt:#e8eefb; --muted:#8ea0c4; --accent:#ff7a1a; --accent2:#ffb15e;
-    --green:#2bd576; --red:#ff4d5e; --yellow:#ffd23f; --blue:#4aa8ff;
-    --radius:14px; --shadow:0 10px 30px rgba(0,0,0,.35);
-  }
-  *{box-sizing:border-box}
-  html,body{margin:0;height:100%}
-  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:
-    radial-gradient(1200px 600px at 80% -10%, #1b2a47 0%, transparent 60%),
-    var(--bg);color:var(--txt);min-height:100vh}
-  button{font-family:inherit;cursor:pointer}
-  .hidden{display:none !important}
-
-  #login{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-    background:radial-gradient(900px 500px at 50% 0%, #1c2c4b 0%, #060a12 70%);z-index:100}
-  .login-card{width:360px;background:var(--panel);border:1px solid var(--line);border-radius:18px;
-    padding:28px;box-shadow:var(--shadow)}
-  .brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
-  .logo{width:40px;height:40px;border-radius:50%;background:conic-gradient(from 210deg,#fff 0 50%,var(--accent) 50% 100%);
-    box-shadow:0 0 0 3px #0a0f1a inset}
-  .brand b{font-size:18px;letter-spacing:.3px}
-  .sub{color:var(--muted);font-size:12.5px;margin:2px 0 18px}
-  .field{margin-bottom:12px}
-  .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
-  .field input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);
-    background:#0c1424;color:var(--txt);font-size:14px;outline:none}
-  .field input:focus{border-color:var(--accent)}
-  .btn{background:var(--accent);color:#1a0e02;border:none;border-radius:10px;padding:11px 14px;
-    font-weight:700;font-size:14px;width:100%}
-  .btn:hover{background:var(--accent2)}
-  .hint{margin-top:12px;font-size:11.5px;color:var(--muted);text-align:center;line-height:1.5}
-
-  header{display:flex;align-items:center;gap:16px;padding:12px 18px;border-bottom:1px solid var(--line);
-    background:rgba(10,15,26,.7);backdrop-filter:blur(8px);position:sticky;top:0;z-index:40}
-  header .brand b{font-size:15px}
-  .tabs{display:flex;gap:6px;margin-left:8px}
-  .tab{padding:8px 14px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--muted);
-    font-weight:600;font-size:13.5px}
-  .tab.active{background:var(--panel2);color:var(--txt);border-color:var(--line)}
-  .tab .dot{color:var(--accent)}
-  .spacer{flex:1}
-  .chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);
-    border:1px solid var(--line);border-radius:999px;padding:5px 10px;background:var(--panel)}
-  .lang{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-  .lang button{background:transparent;color:var(--muted);border:none;padding:7px 10px;font-size:12px;font-weight:700}
-  .lang button.active{background:var(--accent);color:#1a0e02}
-  .ghost{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600}
-  .ghost:hover{border-color:var(--accent)}
-
-  main{display:grid;grid-template-columns:1.25fr .95fr;gap:16px;padding:16px;max-width:1500px;margin:0 auto}
-  @media(max-width:1050px){main{grid-template-columns:1fr}}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
-  .card h3{margin:0;padding:12px 14px;font-size:13px;letter-spacing:.3px;border-bottom:1px solid var(--line);
-    display:flex;align-items:center;gap:8px;color:var(--txt);background:var(--panel2)}
-  .card h3 .k{color:var(--muted);font-weight:500;font-size:11.5px;margin-left:auto}
-  .pad{padding:14px}
-
-  .stage{position:relative;background:#06101e}
-  canvas{display:block;width:100%;height:auto;touch-action:none}
-  .cam-overlay{position:absolute;top:10px;left:10px;display:flex;gap:8px;flex-wrap:wrap;z-index:5}
-  .tag{font-size:11px;background:rgba(6,16,30,.8);border:1px solid var(--line);border-radius:8px;padding:4px 8px;color:var(--muted)}
-  .tag b{color:var(--txt)}
-  .live{color:var(--red)}
-  .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel2)}
-  .toolbar .ghost.small{padding:6px 10px;font-size:12px}
-  .toolbar .on{border-color:var(--accent);color:var(--accent)}
-  select,input[type=number]{background:#0c1424;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:6px 8px;font-size:12.5px}
-  label.inline{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
-
-  table{width:100%;border-collapse:collapse;font-size:12.5px}
-  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
-  th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.4px;position:sticky;top:0;background:var(--panel)}
-  tbody tr:hover{background:#0e1830}
-  .scroll{max-height:300px;overflow:auto}
-  .st{font-size:11px;font-weight:700;border-radius:999px;padding:3px 8px;display:inline-block}
-  .st.detected{background:rgba(255,210,63,.14);color:var(--yellow)}
-  .st.cured{background:rgba(43,213,118,.14);color:var(--green)}
-  .st.fixed{background:rgba(255,77,94,.16);color:var(--red)}
-  .st.sent{background:rgba(74,168,255,.14);color:var(--blue)}
-  .st.inside{background:rgba(255,122,26,.16);color:var(--accent)}
-  .plate{font-family:"Courier New",monospace;font-weight:700;letter-spacing:.5px;background:#0c1424;border:1px solid var(--line);border-radius:6px;padding:2px 7px;white-space:nowrap}
-  .plate.unread{color:var(--muted);font-style:italic}
-  .gate{font-size:9.5px;font-weight:800;border-radius:5px;padding:2px 5px;letter-spacing:.3px}
-  .gate.AUTO{background:rgba(43,213,118,.16);color:var(--green)}
-  .gate.REVIEW{background:rgba(255,210,63,.16);color:var(--yellow)}
-  .gate.REJECT{background:rgba(255,77,94,.16);color:var(--red)}
-  .conf{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}
-  .conf .bar{width:38px;height:5px;border-radius:3px;background:#0c1424;overflow:hidden;border:1px solid var(--line)}
-  .conf .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--red),var(--yellow),var(--green))}
-  .learn{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-  .learn .l{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center}
-  .learn .l .v{font-size:19px;font-weight:800}
-  .learn .l .t{font-size:10px;color:var(--muted);margin-top:2px}
-  .stages{display:flex;gap:4px;flex-wrap:wrap;margin:2px 0 8px}
-  .stages span{font-size:10px;border:1px solid var(--line);border-radius:6px;padding:2px 6px;color:var(--muted);background:var(--panel2)}
-  .stages span b{color:var(--accent2)}
-
-  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
-  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px}
-  .stat .v{font-size:22px;font-weight:800}
-  .stat .l{font-size:11px;color:var(--muted);margin-top:2px}
-  .bars{display:flex;align-items:flex-end;gap:5px;height:90px;padding:6px 2px}
-  .bars .b{flex:1;background:linear-gradient(180deg,var(--accent),#7a3a0a);border-radius:4px 4px 0 0;min-height:3px;position:relative}
-  .bars .b span{position:absolute;bottom:-16px;left:0;right:0;text-align:center;font-size:9px;color:var(--muted)}
-
-  .feed{display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto;padding:12px}
-  .note{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--panel2);display:flex;gap:10px}
-  .note img{width:70px;height:46px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
-  .note .t{font-size:12.5px}
-  .note .t b{color:var(--accent2)}
-  .note .m{font-size:11px;color:var(--muted);margin-top:2px}
-  .chan{font-size:10px;border-radius:6px;padding:1px 6px;border:1px solid var(--line);color:var(--muted)}
-
-  .modal{position:fixed;inset:0;background:rgba(3,7,14,.75);display:flex;align-items:center;justify-content:center;z-index:80;padding:20px}
-  .modal .inner{width:560px;max-width:100%;max-height:90vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:16px}
-  .modal h3{position:sticky;top:0}
-  .shots{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-  .shots figure{margin:0}
-  .shots img{width:100%;border-radius:8px;border:1px solid var(--line)}
-  .shots figcaption{font-size:11px;color:var(--muted);margin-top:4px;text-align:center}
-  .kv{display:grid;grid-template-columns:150px 1fr;gap:6px 10px;font-size:13px;margin:12px 0}
-  .kv .k{color:var(--muted)}
-  .row{display:flex;gap:8px;flex-wrap:wrap}
-  .mini{font-size:11.5px;color:var(--muted);line-height:1.5}
-  #mapWrap{position:relative}
-  #map{height:340px;width:100%;background:#0b1424;border-radius:0}
-  #map .leaflet-popup-content-wrapper,#map .leaflet-popup-tip{background:var(--panel);color:var(--txt);border:1px solid var(--line)}
-  #map .leaflet-popup-content{font-size:12.5px}
-  #map .leaflet-tooltip.cam-tip{background:transparent;border:none;box-shadow:none;color:#fff;font-weight:800;font-size:11px;text-shadow:0 1px 3px #000}
-  #mapFallback{width:100%;height:340px;display:block;background:#0b1424}
-  .cam-dot-lbl{font-size:11px;font-weight:700;fill:#fff}
-  .toast{position:fixed;right:18px;bottom:18px;z-index:90;display:flex;flex-direction:column;gap:8px}
-  .toast .t{background:var(--panel);border:1px solid var(--accent);border-left:4px solid var(--accent);
-    border-radius:10px;padding:10px 14px;box-shadow:var(--shadow);max-width:320px;animation:slide .3s ease}
-  @keyframes slide{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
-  .legend{font-size:11px;color:var(--muted);padding:0 14px 12px;line-height:1.6}
+:root{color-scheme:dark;--bg:#09121d;--panel:#111e2c;--panel2:#162637;--line:#293c4d;--text:#e9f1f6;--muted:#9dafc0;--teal:#62d7c3;--amber:#ffbf69;--red:#ff9090;--green:#88dfad;--radius:16px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select{font:inherit}button,a,input,select{touch-action:manipulation}button{cursor:pointer}button:disabled{cursor:wait;opacity:.55}button,a,input,select{outline-offset:4px}a{color:var(--teal)}.hidden,[hidden]{display:none!important}.muted{color:var(--muted)}.eyebrow{font-size:10px;letter-spacing:.17em;text-transform:uppercase;font-weight:750;color:var(--teal)}h1,h2,h3,p{margin:0}h1{font-size:27px;line-height:1.2;letter-spacing:-.6px}h2{font-size:18px;letter-spacing:-.25px}h3{font-size:14px}.brand{display:flex;align-items:center;gap:11px}.brandmark{width:30px;height:34px;position:relative;border-left:5px solid var(--amber);border-right:5px solid var(--teal);transform:skew(-10deg);border-radius:4px}.brand-name{font-weight:750;font-size:17px;letter-spacing:-.4px}.pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:100px;padding:5px 10px;font-size:11px;font-weight:650;white-space:nowrap}.pill.live{color:var(--teal);background:#142e2d}.pill.warn{color:var(--amber);background:#342b1e}.pill.error{color:var(--red);background:#342126}.btn{border:1px solid transparent;border-radius:9px;padding:9px 14px;background:var(--teal);color:#082a27;font-weight:750}.btn.secondary{border-color:var(--line);background:transparent;color:var(--text)}.btn.small{padding:6px 10px;font-size:12px}.btn:hover:not(:disabled){filter:brightness(1.1)}input,select{width:100%;min-height:39px;background:#0c1724;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px}label{display:block;color:var(--muted);font-size:11px;font-weight:650;margin-bottom:6px}input:focus,select:focus{border-color:var(--teal)}.error-box{border:1px solid #793f42;border-radius:9px;background:#2b1c22;color:#ffc4c4;padding:11px 13px}.notice{border:1px solid var(--line);border-radius:10px;background:#10222b;padding:12px 14px;color:var(--muted);font-size:12px}.small{font-size:12px}.stack{display:grid;gap:16px}.login-screen{min-height:100vh;display:grid;place-items:center;padding:30px;background:radial-gradient(ellipse at 20% 15%,#173c3b 0,transparent 45%),radial-gradient(ellipse at 80% 85%,#34291b 0,transparent 40%)}.login-card{width:min(100%,420px);border:1px solid var(--line);border-radius:22px;background:#111e2cf5;padding:32px;box-shadow:0 28px 90px #0005}.login-card h1{margin:27px 0 10px}.login-card form{display:grid;gap:16px;margin-top:26px}.login-card .btn{width:100%;margin-top:2px}.login-foot{margin-top:23px;padding-top:19px;border-top:1px solid var(--line);font-size:12px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:17px 28px;border-bottom:1px solid var(--line);background:#0e1a27;flex-wrap:wrap}.top-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.shell{max-width:1500px;margin:auto;padding:27px 28px 40px}.page-intro{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:23px}.page-intro h1{margin:7px 0 9px}.page-intro p{max-width:760px}.tabs{display:flex;gap:5px;padding:4px;border-radius:11px;background:#0c1724;border:1px solid var(--line);width:fit-content;margin-bottom:20px}.tab{border:0;background:transparent;border-radius:7px;padding:9px 16px;color:var(--muted);font-weight:650}.tab[aria-selected=true]{color:#e8fffa;background:#23413f}.card{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);overflow:hidden}.card-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}.card-body{padding:18px 20px}.filters{display:grid;grid-template-columns:minmax(160px,1.2fr) minmax(130px,1fr) minmax(125px,1fr) minmax(165px,1.1fr) minmax(165px,1.1fr);gap:12px}.filter-footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:15px}.filter-footer .actions{display:flex;gap:8px}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0}.stat{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:17px 19px}.stat-label{font-size:11px;color:var(--muted);margin-bottom:8px}.stat-value{font-size:30px;line-height:1.1;font-weight:720;letter-spacing:-1px;color:var(--text)}.stat:first-child{border-top:2px solid var(--teal)}.stat:nth-child(2){border-top:2px solid var(--amber)}.stat-note{margin-top:8px;color:var(--muted);font-size:11px}.content-grid{display:grid;grid-template-columns:minmax(0,1fr) 295px;gap:20px}.table-wrap{overflow:auto;min-height:210px}table{width:100%;border-collapse:collapse;text-align:left;font-size:12px}th{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.06em;white-space:nowrap;background:#10202d;padding:12px 15px;border-bottom:1px solid var(--line)}td{padding:13px 15px;border-bottom:1px solid #223445;vertical-align:middle}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:#172b37}.plate{font-family:ui-monospace,Consolas,monospace;font-weight:750;white-space:nowrap;letter-spacing:.04em}.badge{font-size:10px;font-weight:700;border-radius:6px;display:inline-block;padding:4px 7px;white-space:nowrap}.badge.detected{background:#3b3120;color:#ffd79e}.badge.fixed{background:#3b242b;color:#ffb1b6}.badge.cured{background:#1c3930;color:#9ce9be}.badge.unknown{background:#233240;color:#bdcbd6}.empty{padding:44px 22px!important;text-align:center;color:var(--muted);font-size:13px}.empty strong{display:block;color:var(--text);font-weight:600;margin-bottom:6px}.journal-foot{padding:12px 20px;font-size:11px;color:var(--muted);border-top:1px solid var(--line)}.service{padding:12px 0;border-bottom:1px solid var(--line)}.service:first-child{padding-top:0}.service:last-child{border-bottom:0;padding-bottom:0}.service-title{font-size:12px;font-weight:650;margin-bottom:3px}.service-note{font-size:11px;color:var(--muted);line-height:1.6}.camera-item{border-bottom:1px solid var(--line);padding:12px 0}.camera-item:first-child{padding-top:0}.camera-item:last-child{padding-bottom:0;border-bottom:0}.camera-id{font-size:11px;color:var(--teal);font-weight:750}.camera-address{font-size:12px;margin:4px 0}.summary-list{margin:0;display:grid;grid-template-columns:1fr auto;gap:9px;font-size:12px}.summary-list dt{color:var(--muted)}.summary-list dd{margin:0;text-align:right}.bars{display:flex;align-items:flex-end;gap:5px;height:90px;margin-top:16px}.hour-column{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;gap:5px}.hour-bar{width:100%;min-height:1px;border-radius:3px 3px 0 0;background:var(--teal);opacity:.7}.hour-label{font-size:9px;color:var(--muted);height:13px}.statusline{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted)}.status-dot{width:6px;height:6px;border-radius:50%;background:var(--teal)}.error-dot{background:var(--red)}#requestError{margin-bottom:18px}dialog{color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:18px;max-width:900px;width:calc(100% - 32px);max-height:calc(100vh - 40px);padding:0;box-shadow:0 24px 100px #0008}dialog::backdrop{background:#030a13bb;backdrop-filter:blur(4px)}.dialog-head{position:sticky;top:0;background:var(--panel);z-index:1;display:flex;align-items:center;justify-content:space-between;padding:20px 24px;border-bottom:1px solid var(--line)}.dialog-body{padding:22px 24px}.details{display:grid;grid-template-columns:160px 1fr;gap:10px;font-size:13px;margin:0 0 24px}.details dt{color:var(--muted)}.details dd{margin:0;overflow-wrap:anywhere}.evidence-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.evidence{margin:0;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:#0b1722}.evidence img{display:block;width:100%;max-height:300px;object-fit:contain;background:#050b11}.evidence .placeholder{min-height:165px;display:grid;place-items:center;text-align:center;padding:18px;font-size:12px;color:var(--muted)}figcaption{padding:11px 13px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}.dialog-note{margin-top:18px}.footer{margin-top:25px;display:flex;justify-content:space-between;gap:16px;font-size:11px;color:var(--muted)}
+@media(max-width:1200px){.filters{grid-template-columns:repeat(3,minmax(0,1fr))}.content-grid{grid-template-columns:minmax(0,1fr) 260px}.stats{gap:10px}.stat{padding:15px}.stat-value{font-size:27px}}
+@media(max-width:900px){.content-grid{grid-template-columns:1fr}.side-grid{display:grid;grid-template-columns:1fr 1fr;align-items:start}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.topbar{padding:15px 18px}.shell{padding:23px 18px 30px}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.page-intro{flex-direction:column;gap:12px}.top-actions{gap:8px}}
+@media(max-width:540px){.login-card{padding:25px}.shell{padding:20px 12px}.topbar{padding:14px 15px}.top-actions{width:100%;justify-content:space-between}.top-actions .user-label{display:none}.filters{grid-template-columns:1fr}.card-body,.card-head{padding:16px}.side-grid{grid-template-columns:1fr}.stats{gap:9px}.stat{padding:14px}.stat-value{font-size:25px}.tab{padding:9px 11px;font-size:12px}.tabs{width:100%}.tab{flex:1}.details{grid-template-columns:1fr;gap:5px}.details dd{margin-bottom:9px}.evidence-grid{grid-template-columns:1fr}.dialog-body,.dialog-head{padding:17px}.footer{flex-direction:column}.page-intro h1{font-size:24px}}
 </style>
 </head>
 <body>
-
-<div id="login">
+<section class="login-screen" id="loginScreen">
   <div class="login-card">
-    <div class="brand"><div class="logo"></div><b>ulytau hub</b></div>
-    <div class="sub" data-i="loginsub">Платформа контроля ПДД и парковок на ИИ · УЦТ Ұлытау</div>
-    <div class="field"><label data-i="user">Логин</label><input id="u" value="operator" autocomplete="off"></div>
-    <div class="field"><label data-i="pass">Пароль</label><input id="p" type="password" value="ulytau2026"></div>
-    <button class="btn" onclick="doLogin()" data-i="enter">Войти в систему</button>
-    <div class="hint" data-i="demohint">Демо-доступ: operator / ulytau2026 · Доступ к журналам и кадрам только после входа.</div>
+    <div class="brand"><span class="brandmark" aria-hidden="true"></span><span class="brand-name">ulytau hub</span><span class="pill live">Сервер</span></div>
+    <h1>Рабочее место<br>оператора</h1>
+    <p class="muted small">Журнал событий Yellow Line Guard и Smart Parking. Здесь отображаются только записи из базы сервера.</p>
+    <form id="loginForm">
+      <div><label for="username">Логин</label><input id="username" name="username" autocomplete="username" value="operator" required></div>
+      <div><label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+      <div class="error-box small" id="loginError" role="alert" hidden></div>
+      <button class="btn" id="loginButton" type="submit">Войти</button>
+    </form>
+    <div class="login-foot"><p class="muted">Вход проверяется API на этом же сервере. Запустите приложение по инструкции README.</p><p style="margin-top:10px"><a href="/app/demo.html" id="demoLink">Открыть отдельный симулятор →</a></p></div>
   </div>
+</section>
+<div id="dashboard" hidden>
+  <header class="topbar">
+    <div class="brand"><span class="brandmark" aria-hidden="true"></span><span class="brand-name">Ulytau AI Hub</span><span class="pill live">Данные сервера</span></div>
+    <div class="top-actions"><span id="connectionStatus" class="pill warn" role="status">API: подключение</span><span class="muted small user-label" id="userLabel"></span><button class="btn secondary small" id="logoutButton">Выйти</button></div>
+  </header>
+  <main class="shell">
+    <div class="page-intro"><div><div class="eyebrow">Мониторинг · Ұлытау</div><h1 id="pageTitle">Yellow Line Guard</h1><p class="muted small">События, сохранённые обработчиком видео. Пустой журнал означает отсутствие записей, а не подтверждённое отсутствие нарушений.</p></div><div class="statusline"><span class="status-dot" id="updateDot"></span><span id="lastUpdated">Данные ещё не загружены</span></div></div>
+    <nav class="tabs" aria-label="Модуль"><button class="tab" id="tab-yellow" aria-selected="true" type="button">Yellow Line Guard</button><button class="tab" id="tab-parking" aria-selected="false" type="button">Smart Parking</button></nav>
+    <div class="error-box" id="requestError" role="alert" hidden></div>
+    <section class="card" aria-label="Фильтры">
+      <form id="filterForm" class="card-body">
+        <div class="filters">
+          <div><label for="plateFilter">Поиск по ГРНЗ</label><input id="plateFilter" placeholder="Номер или его часть" autocomplete="off"></div>
+          <div><label for="cameraFilter">Камера</label><select id="cameraFilter"><option value="">Все камеры</option></select></div>
+          <div id="statusFilterWrap"><label for="statusFilter">Статус события</label><select id="statusFilter"><option value="">Все статусы</option><option value="detected">Обнаружено</option><option value="cured">Устранено</option><option value="fixed">Зафиксировано</option></select></div>
+          <div><label for="fromTime">С даты и времени</label><input id="fromTime" type="datetime-local"></div>
+          <div><label for="toTime">До даты и времени, не включая</label><input id="toTime" type="datetime-local"></div>
+        </div>
+        <div class="filter-footer"><p class="muted small" id="timezoneHint"></p><div class="actions"><button class="btn secondary small" id="resetFilters" type="button">Сбросить</button><button class="btn small" id="applyFilters" type="submit">Применить</button></div></div>
+      </form>
+    </section>
+    <section class="stats" id="stats" aria-label="Сводные показатели"></section>
+    <div class="content-grid">
+      <div class="stack">
+        <section class="card" id="journalCard" data-state="loading">
+          <div class="card-head"><h2 id="journalTitle">Журнал нарушений</h2><button class="btn secondary small" id="refreshButton" type="button">Обновить</button></div>
+          <div class="table-wrap"><table id="journal"><thead id="journalHead"></thead><tbody id="journalBody"></tbody></table></div>
+          <div class="journal-foot" id="journalSummary">Ожидание данных API.</div>
+        </section>
+        <section class="card" id="hourlyCard"><div class="card-head"><h3>Зафиксированные нарушения по часу UTC</h3></div><div class="card-body"><p class="muted small" id="analyticsScope">Сводка по выбранному периоду и камере. Поиск по номеру и статус применяются только к журналу.</p><div class="bars" id="hourBars" aria-label="Распределение нарушений по часам"></div><p class="muted small" id="hourlyNote" style="margin-top:10px">Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.</p></div></section>
+      </div>
+      <aside class="stack side-grid">
+        <section class="card"><div class="card-head"><h3>Готовность системы</h3></div><div class="card-body"><div class="service"><p class="service-title">Обработчик видео и CV</p><p class="service-note">Статус worker не подтверждён. Доступность API не подтверждает работу камеры или моделей распознавания.</p></div><div class="service"><p class="service-title">Telegram / e-mail</p><p class="service-note">Доставка не подтверждена. Этот интерфейс не отправляет сообщения и не выдаёт запись события за результат доставки.</p></div><div class="service"><p class="service-title">Настройки и зоны</p><p class="service-note">В этом интерфейсе доступны для чтения. Редактирование зон на реальном кадре ещё не подключено.</p></div></div></section>
+        <section class="card"><div class="card-head"><h3>Камеры из конфигурации</h3><span class="muted small" id="cameraCount">—</span></div><div class="card-body" id="cameraList"><p class="muted small">Ожидание конфигурации.</p></div></section>
+        <section class="card"><div class="card-head"><h3>Параметры обработки</h3></div><div class="card-body"><dl class="summary-list" id="settingsSummary"></dl><p class="muted small" style="margin-top:13px">Данные прочитаны из конфигурации API. Активное применение настроек worker здесь не проверяется.</p></div></section>
+      </aside>
+    </div>
+    <footer class="footer"><span>Система готовит материалы для проверки уполномоченным сотрудником.</span><a href="/app/demo.html">Отдельный демо-симулятор</a></footer>
+  </main>
 </div>
-
-<header class="hidden" id="hdr">
-  <div class="brand"><div class="logo"></div><b>Ulytau AI Hub</b></div>
-  <div class="tabs">
-    <button class="tab active" id="tab-ylg" onclick="switchModule('ylg')"><span class="dot">●</span> Yellow Line Guard</button>
-    <button class="tab" id="tab-sp" onclick="switchModule('sp')"><span class="dot">●</span> Smart Parking</button>
-  </div>
-  <div class="spacer"></div>
-  <span class="chip">🎥 <span data-i="camlbl">Камера</span>:
-    <select id="camSelect" onchange="setActiveCam(this.value)" style="background:transparent;border:none;color:var(--txt);font-weight:700;font-size:12px;cursor:pointer"></select>
-  </span>
-  <button class="ghost" onclick="openCams()" style="padding:7px 12px">➕ <span data-i="managecams">Камеры</span></button>
-  <span class="chip" id="camId" style="display:none">CAM-01</span>
-  <span class="chip">🧠 YOLOv8 + EasyOCR <span style="color:var(--green)">●</span></span>
-  <div class="lang">
-    <button id="l-ru" class="active" onclick="setLang('ru')">RU</button>
-    <button id="l-kz" onclick="setLang('kz')">ҚАЗ</button>
-  </div>
-  <button class="ghost" onclick="logout()" data-i="logout">Выйти</button>
-</header>
-
-<main class="hidden" id="appmain">
-  
-  <div style="display:flex;flex-direction:column;gap:16px">
-    <div class="card">
-      <h3>🎞 <span data-i="camtitle">Видеопоток камеры</span> <span class="k" id="camMeta">RTSP · 1920×1080 · 25 fps (демо-симуляция)</span></h3>
-      <div class="stage">
-        <div class="cam-overlay">
-          <span class="tag live">● REC</span>
-          <span class="tag"><b id="clock">00:00:00</b> · <span id="simdate"></span></span>
-          <span class="tag"><span data-i="speed">Скорость</span>: <b id="speedTag">1×</b></span>
-          <span class="tag" id="modeTag"><b>Yellow Line Guard</b></span>
-        </div>
-        <canvas id="cv" width="760" height="430"></canvas>
-      </div>
-      <div class="toolbar">
-        <button class="ghost small" id="btnPlay" onclick="toggleSim()">▶ <span data-i="start">Старт</span></button>
-        <button class="ghost small" id="btnZone" onclick="toggleZoneDraw()">✏️ <span data-i="drawzone">Нарисовать зону</span></button>
-        <button class="ghost small" onclick="clearZones()">🗑 <span data-i="clearzones">Очистить зоны</span></button>
-        <label class="inline"><span data-i="speedc">Скорость</span>
-          <select id="speed" onchange="setSpeed()">
-            <option value="1">1×</option>
-            <option value="10">10×</option>
-            <option value="60" selected>60× (1 мин=1 ч)</option>
-            <option value="120">120×</option>
-          </select></label>
-        <label class="inline" id="thrWrap"><span data-i="thr">Порог N, сек</span>
-          <input type="number" id="thrN" value="120" min="5" style="width:70px"></label>
-        <button class="ghost small" onclick="openSettings()">⚙️ <span data-i="settings">Настройки</span></button>
-      </div>
-      <div class="legend" id="legend"></div>
-    </div>
-
-    <div class="card">
-      <h3 id="journalTitle">📋 Журнал нарушений</h3>
-      <div class="toolbar">
-        <input id="search" placeholder="Поиск по ГРНЗ…" oninput="renderJournal()" style="flex:1;min-width:120px;background:#0c1424;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:7px 10px;font-size:12.5px">
-        <select id="statusFilter" onchange="renderJournal()"><option value="">Все статусы</option></select>
-        <select id="camFilter" onchange="renderJournal()"><option value="">Все камеры</option></select>
-        <button class="ghost small" onclick="exportCSV()">⬇ Excel/CSV</button>
-        <button class="ghost small" onclick="exportPDF()">⬇ PDF</button>
-      </div>
-      <div class="scroll"><table id="journal"><thead></thead><tbody></tbody></table></div>
-    </div>
-
-    <div class="card">
-      <h3>🗺 <span data-i="map">Карта нарушений по камерам</span> <span class="k">область Ұлытау</span></h3>
-      <div id="mapWrap">
-        <div id="map"></div>
-        <svg id="mapFallback" class="hidden" viewBox="0 0 760 340" preserveAspectRatio="xMidYMid meet"></svg>
-      </div>
-      <div class="legend" id="mapLegend"></div>
-    </div>
-  </div>
-
-  <div style="display:flex;flex-direction:column;gap:16px">
-    <div class="card">
-      <h3>📊 <span data-i="analytics">Аналитика и сводные данные</span></h3>
-      <div class="pad">
-        <div class="stats" id="stats"></div>
-        <div style="font-size:11px;color:var(--muted);margin-bottom:4px" id="barsTitle">Нарушения по часам суток</div>
-        <div class="bars" id="bars"></div>
-        <div style="height:14px"></div>
-        <div id="extraStats" class="mini"></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>🧠 <span data-i="learn">Самообучение (active learning)</span> <span class="k" id="mdlVer">модель ANPR v1</span></h3>
-      <div class="pad">
-        <div class="stages">
-          <span>1 <b>Детекция ТС</b></span><span>2 <b>Трекинг</b></span><span>3 <b>Пластина</b></span>
-          <span>4 <b>OCR+conf</b></span><span>5 <b>Voting</b></span><span>6 <b>Гейтинг</b></span><span>7 <b>VLM*</b></span>
-        </div>
-        <div class="learn" id="learnStats"></div>
-        <div class="mini" style="margin-top:10px" id="learnHint"></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>🔔 <span data-i="notif">Оповещения</span> <span class="k">оператор + Telegram / E-mail</span></h3>
-      <div class="feed" id="feed"></div>
-    </div>
-
-    <div class="card">
-      <h3>ℹ️ <span data-i="about">О системе / стек</span></h3>
-      <div class="pad mini" id="about"></div>
-    </div>
-  </div>
-</main>
-
-<div class="toast" id="toast"></div>
-
+<dialog id="recordDialog" aria-labelledby="recordTitle"><div class="dialog-head"><h2 id="recordTitle">Карточка события</h2><button class="btn secondary small" id="closeCardButton" type="button" aria-label="Закрыть карточку">Закрыть</button></div><div class="dialog-body" id="recordBody"></div></dialog>
 <script>
-
-const I18N = {
-  ru:{loginsub:"Платформа контроля ПДД и парковок на ИИ · УЦТ Ұлытау",user:"Логин",pass:"Пароль",
-    enter:"Войти в систему",demohint:"Демо-доступ: operator / ulytau2026 · Доступ к журналам и кадрам только после входа.",
-    camlbl:"Камера",camtitle:"Видеопоток камеры",speed:"Скорость",speedc:"Скорость",start:"Старт",stop:"Пауза",
-    drawzone:"Нарисовать зону",clearzones:"Очистить зоны",thr:"Порог N, сек",settings:"Настройки",
-    analytics:"Аналитика и сводные данные",notif:"Оповещения",about:"О системе / стек",logout:"Выйти",learn:"Самообучение (active learning)",map:"Карта нарушений по камерам",managecams:"Камеры"},
-  kz:{loginsub:"ЖИ негізіндегі ЖҚЕ және тұрақ бақылау платформасы · Ұлытау ЦТБ",user:"Логин",pass:"Құпиясөз",
-    enter:"Жүйеге кіру",demohint:"Демо-қолжетімділік: operator / ulytau2026 · Журналдар мен кадрларға тек кіргеннен кейін.",
-    camlbl:"Камера",camtitle:"Камера бейне ағыны",speed:"Жылдамдық",speedc:"Жылдамдық",start:"Бастау",stop:"Кідірту",
-    drawzone:"Аймақ салу",clearzones:"Аймақтарды тазарту",thr:"Табалдырық N, сек",settings:"Баптаулар",
-    analytics:"Аналитика және жиынтық",notif:"Хабарламалар",about:"Жүйе туралы / стек",logout:"Шығу",learn:"Өзін-өзі оқыту (active learning)",map:"Камералар бойынша бұзушылықтар картасы",managecams:"Камералар"}
-};
-let lang='ru';
-function setLang(l){lang=l;document.getElementById('l-ru').classList.toggle('active',l==='ru');
-  document.getElementById('l-kz').classList.toggle('active',l==='kz');
-  document.querySelectorAll('[data-i]').forEach(e=>{const k=e.getAttribute('data-i');if(I18N[l][k])e.textContent=I18N[l][k]});
-  render();}
-
-function doLogin(){
-  const u=document.getElementById('u').value, p=document.getElementById('p').value;
-  if(u==='operator'&&p==='ulytau2026'){
-    document.getElementById('login').classList.add('hidden');
-    document.getElementById('hdr').classList.remove('hidden');
-    document.getElementById('appmain').classList.remove('hidden');
-    init();
-  } else { alert('Неверный логин или пароль'); }
+'use strict';
+const $ = id => document.getElementById(id);
+const state = {token:'', username:'', role:'', module:'yellow', settings:null, records:[], analytics:null, filters:{}, requestId:0, requestController:null, timer:null, cardId:0, cardController:null, objectUrls:[], lastUpdated:null};
+const statusNames = {detected:'Обнаружено',cured:'Устранено',fixed:'Зафиксировано'};
+const roleNames = {operator:'оператор',admin:'администратор',inspector:'инспектор'};
+const dateFormatter = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+function node(tag,text,className){const el=document.createElement(tag);if(text!==undefined&&text!==null)el.textContent=String(text);if(className)el.className=className;return el;}
+function number(value){const result=Number(value);return Number.isFinite(result)?result:0;}
+function formatDate(value){if(value===null||value===undefined||value==='')return '—';const date=new Date(Number(value)*1000);return Number.isNaN(date.getTime())?'—':dateFormatter.format(date);}
+function formatDuration(value){const secs=Math.max(0,Math.round(number(value)));const hours=Math.floor(secs/3600);const mins=Math.floor(secs%3600/60);return `${hours} ч ${mins} мин ${secs%60} с`;}
+function formatNumber(value){return number(value).toLocaleString('ru-RU');}
+function showError(id,message){$(id).textContent=message;$(id).hidden=!message;}
+function errorText(error){return error&&error.message?error.message:'Не удалось выполнить запрос.';}
+async function serverFetch(path,options={}){
+  const controller=new AbortController(),upstream=options.signal;let timedOut=false;
+  const abort=()=>controller.abort();if(upstream?.aborted)abort();else upstream?.addEventListener('abort',abort,{once:true});
+  const timer=setTimeout(()=>{timedOut=true;controller.abort();},15000);
+  try{return await fetch(path,{...options,signal:controller.signal});}
+  catch(error){if(timedOut)throw new Error('Сервер не ответил за 15 секунд. Повторите запрос.');throw error;}
+  finally{clearTimeout(timer);upstream?.removeEventListener('abort',abort);}
 }
-function logout(){location.reload();}
-
-const CFG = {
-  thrN:120,
-  cure:60,
-  tariff:100,
-  freeMin:15,
-  camId:'CAM-01',
-  address:'г. Жезказган, пр. Алашахана, 23'
-};
-let module='ylg';
-let simOn=false, speed=60;
-let simTime=0;
-let lastReal=0;
-const START_SECONDS = 8*3600;
-
-let violations=[];
-let parkings=[];
-let notifications=[];
-let hourHist=new Array(24).fill(0);
-let learnPool=[];
-let trainedCount=0;
-let modelVersion=1;
-
-const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
-const W=cv.width, H=cv.height;
-let zones=[];
-let drawing=false, draftZone=[];
-
-const KZ_LETTERS='ABCEHKMOPTXY'.split('');
-const REGIONS=['20','20','20','09','09','01','02','11'];
-function kzPlate(){
-  const d=()=>Math.floor(Math.random()*10);
-  const L=()=>KZ_LETTERS[Math.floor(Math.random()*KZ_LETTERS.length)];
-  return `${d()}${d()}${d()} ${L()}${L()}${L()} ${REGIONS[Math.floor(Math.random()*REGIONS.length)]}`;
+function setConnection(kind,text){const el=$('connectionStatus');el.className='pill '+kind;el.textContent=text;$('updateDot').classList.toggle('error-dot',kind==='error');}
+async function request(path,options={}){
+  const headers=new Headers(options.headers||{});if(state.token)headers.set('Authorization','Bearer '+state.token);
+  let response;try{response=await serverFetch(path,{...options,headers,cache:'no-store',credentials:'same-origin'});}catch(error){if(error.name==='AbortError')throw error;throw new Error('Сервер API недоступен. Проверьте запуск FastAPI и соединение.');}
+  if(response.status===401){expireSession();throw new Error('Сессия завершена. Войдите снова.');}
+  if(!response.ok){let detail='';try{const body=await response.json();if(typeof body.detail==='string')detail=body.detail;}catch(error){}throw new Error(detail||`Ошибка API (${response.status}).`);}
+  return response;
 }
-function genConf(unread){ return unread ? +(0.2+Math.random()*0.3).toFixed(2) : +(0.72+Math.random()*0.27).toFixed(2); }
-function gateOf(conf,valid){ if(conf>=0.85&&valid) return 'AUTO'; if(conf<0.55||!valid) return 'REJECT'; return 'REVIEW'; }
-
-let cars=[];
-let carIdSeq=1, eventSeq=1;
-function makeCar(opts){
-  const unread = Math.random()<0.12;
-  const plate = unread?null:kzPlate();
-  return Object.assign({
-    id:carIdSeq++, plate, conf:genConf(unread), color:`hsl(${Math.floor(Math.random()*360)},45%,55%)`,
-    x:-80, y:300, w:70, h:34, vx:70, state:'moving',
-    enterZoneT:null, dwellStart:null, detectedT:null, cureStart:null,
-    violationId:null, parkRecorded:false, scenario:'pass'
-  }, opts);
+async function jsonRequest(path,options){const response=await request(path,options);try{return await response.json();}catch(error){throw new Error('API вернул некорректный ответ. Откройте интерфейс через FastAPI.');}}
+function cancelRequests(){clearTimeout(state.timer);state.timer=null;state.requestId++;if(state.requestController)state.requestController.abort();state.requestController=null;}
+function revokeImages(){for(const url of state.objectUrls)URL.revokeObjectURL(url);state.objectUrls=[];}
+function closeCard(){state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
+function logout(message=''){
+  cancelRequests();closeCard();state.token='';state.username='';state.role='';state.records=[];state.analytics=null;state.settings=null;state.lastUpdated=null;
+  $('dashboard').hidden=true;$('loginScreen').hidden=false;$('password').value='';$('journalBody').replaceChildren();$('stats').replaceChildren();$('cameraList').replaceChildren();$('settingsSummary').replaceChildren();showError('loginError',message);$('password').focus();
 }
-
-let spawnTimer=0;
-function spawnLogic(dt){
-  spawnTimer-=dt;
-  if(spawnTimer<=0){
-    spawnTimer = 8 + Math.random()*10;
-    const r=Math.random();
-    if(module==='ylg'){
-      if(r<0.45) cars.push(makeCar({scenario:'pass', y:300}));
-      else if(r<0.75) cars.push(makeCar({scenario:'violate', y:300}));
-      else cars.push(makeCar({scenario:'cure', y:300}));
-    } else {
-      if(r<0.4) cars.push(makeCar({scenario:'short', y:265}));
-      else cars.push(makeCar({scenario:'paid', y:265}));
-    }
-  }
-}
-
-function pointInPoly(px,py,poly){
-  let c=false;
-  for(let i=0,j=poly.length-1;i<poly.length;j=i++){
-    const xi=poly[i].x,yi=poly[i].y,xj=poly[j].x,yj=poly[j].y;
-    if(((yi>py)!=(yj>py)) && (px < (xj-xi)*(py-yi)/(yj-yi)+xi)) c=!c;
-  }
-  return c;
-}
-function carInAnyZone(car){
-  const cx=car.x+car.w/2, cy=car.y+car.h/2;
-  for(const z of zones){ if(z.length>=3 && pointInPoly(cx,cy,z)) return true; }
-  return false;
-}
-
-function fmtClock(sec){
-  sec=Math.floor(sec)%86400; const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=Math.floor(sec%60);
-  return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
-}
-function fmtDur(sec){
-  sec=Math.floor(sec); const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=Math.floor(sec%60);
-  if(h>0) return `${h} ч ${m} мин`;
-  if(m>0) return `${m} мин ${s} сек`;
-  return `${s} сек`;
-}
-
-function calcFee(totalSec){
-  const totalMin = totalSec/60;
-  if(totalMin<=CFG.freeMin) return {paidMin:0, amount:0};
-  const paidMin = totalMin - CFG.freeMin;
-  const amount = Math.ceil(paidMin/60)*CFG.tariff;
-  return {paidMin, amount};
-}
-
-function snapshot(highlightCar){
-  drawScene(highlightCar);
-  return cv.toDataURL('image/jpeg',0.6);
-}
-
-function loop(ts){
-  if(!lastReal) lastReal=ts;
-  const realDt=(ts-lastReal)/1000; lastReal=ts;
-  if(simOn){
-    const dt=realDt*speed;
-    simTime+=dt;
-    spawnLogic(dt);
-    updateCars(dt);
-    document.getElementById('clock').textContent=fmtClock(simTime);
-  }
-  drawScene();
-  requestAnimationFrame(loop);
-}
-
-function updateCars(dt){
-  const inZoneSpots = [];
-  for(const car of cars){
-    if(car.state==='moving'){ car.x+=car.vx*dt*0.12; }
-
-    const inZone = carInAnyZone(car);
-
-    if(module==='ylg'){
-      if(car.state==='moving' && inZone && car.scenario!=='pass' && car.x>160 && car.x<520){
-        car.state='parked'; car.vx=0; car.dwellStart=simTime; car.enterZoneT=simTime;
-      }
-      if(car.state==='parked'){
-        const dwell=simTime-car.dwellStart;
-        if(!car.detectedT && dwell>=CFG.thrN){
-          car.detectedT=simTime; car.cureStart=simTime;
-          const v={
-            evt:eventSeq++, plate:car.plate, status:'detected',
-            conf:car.conf, gate:gateOf(car.conf, !!car.plate), corrected:false,
-            camId:CFG.camId, zone:'Зона 1 (жёлтая линия)', address:CFG.address,
-            detectedT:simTime, fixedT:null, clearedT:null,
-            shotDetect:snapshot(car), shotFix:null,
-            hour:Math.floor(simTime/3600)%24, carRef:car.id
-          };
-          if(v.gate!=='AUTO') learnPool.push(v);
-          violations.push(v); car.violationId=v.evt;
-          notify('ylg','detected',v,car);
-          renderAll();
-        }
-        if(car.detectedT){
-          const sinceDetect=simTime-car.cureStart;
-          if(car.scenario==='cure' && sinceDetect<CFG.cure && Math.random()<dt*0.01){
-            car.state='moving'; car.vx=70;
-            const v=violations.find(x=>x.evt===car.violationId);
-            if(v){v.status='cured'; v.clearedT=simTime; notify('ylg','cured',v,car); renderAll();}
-          }
-          if(sinceDetect>=CFG.cure){
-            const v=violations.find(x=>x.evt===car.violationId);
-            if(v && v.status==='detected'){
-              v.status='fixed'; v.fixedT=simTime; v.shotFix=snapshot(car);
-              hourHist[v.hour]++; notify('ylg','fixed',v,car); renderAll();
-              car.state='dwelling';
-            }
-          }
-        }
-      }
-    }
-
-    if(module==='sp'){
-      if(car.state==='moving' && inZone && car.x>180 && car.x<500){
-        car.state='parked'; car.vx=0; car.enterZoneT=simTime;
-        car.stayFor = car.scenario==='short' ? (5+Math.random()*9)*60
-                                             : (20+Math.random()*160)*60;
-      }
-      if(car.state==='parked'){
-        if(simTime-car.enterZoneT>=car.stayFor){
-          const total=simTime-car.enterZoneT;
-          const fee=calcFee(total);
-          const rec={
-            evt:eventSeq++, plate:car.plate, conf:car.conf,
-            gate:gateOf(car.conf,!!car.plate), corrected:false,
-            zone:'Платная зона A', camId:CFG.camId,
-            enterT:car.enterZoneT, exitT:simTime, durationSec:total,
-            paidMin:fee.paidMin, amount:fee.amount,
-            shotIn:car.shotIn||snapshot(car), shotOut:snapshot(car),
-            sent:true, hour:Math.floor(car.enterZoneT/3600)%24
-          };
-          if(rec.gate!=='AUTO') learnPool.push(rec);
-          parkings.push(rec); hourHist[rec.hour]++;
-          notify('sp','exit',rec,car);
-          car.state='moving'; car.vx=70; car.parkRecorded=true;
-          renderAll();
-        } else {
-          inZoneSpots.push(car);
-          if(!car.shotIn) car.shotIn=snapshot(car);
-        }
-      }
-    }
-
-  }
-  cars=cars.filter(c=>c.x<W+120);
-  window._occupied=inZoneSpots.length;
-}
-
-function drawScene(hl){
-  ctx.clearRect(0,0,W,H);
-  const g=ctx.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,'#14233f'); g.addColorStop(0.42,'#1b2c49'); g.addColorStop(0.43,'#2a2f38'); g.addColorStop(1,'#1a1d24');
-  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
-  ctx.fillStyle='#394150'; ctx.fillRect(0,230,W,8);
-  ctx.fillStyle='#23262e'; ctx.fillRect(0,238,W,H-238);
-  ctx.strokeStyle='#6b7280'; ctx.lineWidth=2; ctx.setLineDash([22,18]);
-  ctx.beginPath(); ctx.moveTo(0,348); ctx.lineTo(W,348); ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle='#16233c';
-  for(let i=0;i<8;i++){const bx=i*100+10, bh=60+((i*37)%70); ctx.fillRect(bx,170-bh,70,bh);}
-  if(module==='ylg'){ ctx.strokeStyle='#ffd23f'; ctx.lineWidth=5; ctx.beginPath(); ctx.moveTo(0,250); ctx.lineTo(W,250); ctx.stroke(); }
-  else {
-    ctx.strokeStyle='#9aa4b2'; ctx.lineWidth=2;
-    for(let i=0;i<7;i++){const px=140+i*78; ctx.strokeRect(px,250,70,70);}
-  }
-
-  zones.forEach((z,i)=>drawZonePoly(z,true,i));
-  if(drawing && draftZone.length) drawZonePoly(draftZone,false,-1);
-
-  for(const car of cars){ drawCar(car, hl&&hl.id===car.id); }
-
-  if(module==='sp'){
-    ctx.fillStyle='rgba(6,16,30,.8)'; ctx.fillRect(W-168,H-40,158,30);
-    ctx.strokeStyle='#24324e'; ctx.strokeRect(W-168,H-40,158,30);
-    ctx.fillStyle='#8ea0c4'; ctx.font='12px system-ui';
-    const free=Math.max(0,7-(window._occupied||0));
-    ctx.fillText(`Свободно мест: ${free} / 7`, W-158, H-20);
-  }
-}
-function drawZonePoly(z,filled,idx){
-  if(z.length<2) {return;}
-  ctx.beginPath(); ctx.moveTo(z[0].x,z[0].y);
-  for(let i=1;i<z.length;i++) ctx.lineTo(z[i].x,z[i].y);
-  if(filled) ctx.closePath();
-  ctx.strokeStyle=module==='ylg'?'#ff4d5e':'#ff7a1a'; ctx.lineWidth=2; ctx.stroke();
-  if(filled){ ctx.fillStyle=module==='ylg'?'rgba(255,77,94,.14)':'rgba(255,122,26,.14)'; ctx.fill();
-    ctx.fillStyle=module==='ylg'?'#ff8a96':'#ffb15e'; ctx.font='bold 11px system-ui';
-    ctx.fillText(module==='ylg'?`Зона запрета ${idx+1}`:`Платная зона ${idx+1}`, z[0].x+4, z[0].y-6);
-  }
-  ctx.fillStyle='#fff'; z.forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,3,0,7);ctx.fill();});
-}
-function drawCar(car,hl){
-  const {x,y,w,h}=car;
-  ctx.save();
-  ctx.fillStyle=car.color; roundRect(x,y,w,h,6); ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,.18)'; roundRect(x+8,y+4,w-16,h*0.4,4); ctx.fill();
-  const detected = (module==='ylg'&&(car.state==='parked'||car.state==='dwelling')) || (module==='sp'&&car.state==='parked');
-  ctx.strokeStyle = detected ? '#2bd576' : '#4aa8ff';
-  ctx.lineWidth=2; ctx.strokeRect(x-2,y-2,w+4,h+4);
-  const label=car.plate||'номер не распознан';
-  ctx.font='bold 11px "Courier New",monospace';
-  const tw=ctx.measureText(label).width+10;
-  ctx.fillStyle='rgba(6,16,30,.9)'; ctx.fillRect(x-2,y-20,tw,16);
-  ctx.fillStyle=car.plate?'#e8eefb':'#ff8a96'; ctx.fillText(label,x+3,y-8);
-  if(hl){ ctx.strokeStyle='#ff7a1a'; ctx.lineWidth=3; ctx.strokeRect(x-5,y-5,w+10,h+10); }
-  ctx.restore();
-}
-function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);
-  ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
-
-function toggleZoneDraw(){
-  drawing=!drawing; draftZone=[];
-  document.getElementById('btnZone').classList.toggle('on',drawing);
-  cv.style.cursor=drawing?'crosshair':'default';
-  if(drawing) toast('Кликайте по кадру, чтобы задать вершины зоны. Двойной клик — завершить.');
-}
-function clearZones(){ zones=[]; toast('Все зоны удалены'); }
-cv.addEventListener('click',e=>{
-  if(!drawing) return;
-  const r=cv.getBoundingClientRect();
-  const x=(e.clientX-r.left)*(W/r.width), y=(e.clientY-r.top)*(H/r.height);
-  draftZone.push({x,y});
-});
-cv.addEventListener('dblclick',e=>{
-  if(!drawing) return;
-  if(draftZone.length>=3){ zones.push(draftZone.slice()); toast('Зона добавлена ✔ (задаётся виртуально, без кода)'); }
-  draftZone=[]; drawing=false; document.getElementById('btnZone').classList.remove('on'); cv.style.cursor='default';
-});
-
-function defaultZones(){
-  if(module==='ylg') zones=[[{x:150,y:244},{x:540,y:244},{x:540,y:284},{x:150,y:284}]];
-  else zones=[[{x:140,y:250},{x:686,y:250},{x:686,y:320},{x:140,y:320}]];
-}
-
-function notify(mod,kind,rec,car){
-  let title,msg,img,chan;
-  if(mod==='ylg'){
-    if(kind==='detected'){title='Обнаружение в зоне запрета';msg=`${rec.plate||'номер не распознан'} · ${rec.zone} · старт отсчёта 1 мин`;img=rec.shotDetect;chan='Оператор';}
-    if(kind==='cured'){title='Нарушение устранено';msg=`${rec.plate||'—'} уехал в течение 1 минуты`;img=rec.shotDetect;chan='Оператор';}
-    if(kind==='fixed'){title='⚠ Нарушение зафиксировано';msg=`${rec.plate||'номер не распознан'} · ${CFG.address} · ${fmtClock(rec.fixedT)}`;img=rec.shotFix;chan='Telegram';}
-  } else {
-    if(kind==='exit'){title='Запись о платной стоянке';
-      msg=`${rec.plate||'номер не распознан'} · ${fmtDur(rec.durationSec)} · к оплате ${rec.amount} ₸`;img=rec.shotOut;chan='Telegram';}
-  }
-  const n={title,msg,img,chan,t:simTime,ref:rec};
-  notifications.unshift(n);
-  if(chan!=='Оператор') toast(`📨 ${chan}: ${title} — ${rec.plate||'—'}`);
-  renderFeed();
-}
-
-function renderAll(){ renderJournal(); renderStats(); renderFeed(); renderLearning(); renderMap(); }
-
-let CAMS=[
-  {id:'CAM-01', addr:'пр. Алашахана, 23', role:'yellow_line', rtsp:'rtsp://cam/Streaming/Channels/101', lat:47.788, lng:67.700, sx:430, sy:170},
-  {id:'CAM-02', addr:'ул. Мира, платная парковка', role:'parking', rtsp:'rtsp://cam/Streaming/Channels/201', lat:47.783, lng:67.712, sx:585, sy:120},
-  {id:'CAM-03', addr:'ул. Гагарина, 11', role:'yellow_line', rtsp:'', lat:47.779, lng:67.695, sx:300, sy:235},
-  {id:'CAM-04', addr:'пр. Независимости, 4', role:'yellow_line', rtsp:'', lat:47.792, lng:67.715, sx:645, sy:235},
-  {id:'CAM-05', addr:'ул. Сейфуллина, 30', role:'yellow_line', rtsp:'', lat:47.775, lng:67.708, sx:205, sy:135},
-];
-let activeCam='CAM-01';
-function camById(id){ return CAMS.find(c=>c.id===id); }
-function camsOfModule(){ return CAMS.filter(c=> module==='ylg' ? c.role==='yellow_line' : c.role==='parking'); }
-let _map=null, _mapLayer=null, _mapReady=false, _tilesOk=false;
-function camCount(c){
-  return c.role==='parking'
-    ? parkings.filter(p=>p.camId===c.id).length
-    : violations.filter(v=>v.camId===c.id && v.status==='fixed').length;
-}
-function camColor(n){ return n>=12?'#ff4d5e':n>=6?'#ff7a1a':n>=1?'#ffd23f':'#4aa8ff'; }
-function useFallbackMap(){
-  try{ if(_map){ _map.remove(); _map=null; } }catch(e){}
-  _mapReady=false;
-  document.getElementById('map').classList.add('hidden');
-  document.getElementById('mapFallback').classList.remove('hidden');
-  renderMap();
-}
-function initMap(){
+function expireSession(){logout('Сессия завершена или доступ отозван. Войдите снова.');}
+$('loginForm').addEventListener('submit',async event=>{
+  event.preventDefault();const username=$('username').value.trim(),password=$('password').value;if(!username||!password)return;
+  const button=$('loginButton');button.disabled=true;button.textContent='Вход…';showError('loginError','');
   try{
-    if(typeof L==='undefined') throw new Error('no leaflet');
-    _map=L.map('map',{zoomControl:true,attributionControl:false}).setView([47.785,67.705],13);
-    // тёмная подложка CARTO (в стиле дашборда), запас — OSM
-    const tiles=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      {subdomains:'abcd',maxZoom:19});
-    tiles.on('load',()=>{_tilesOk=true;});
-    tiles.on('tileerror',()=>{ if(!_tilesOk) useFallbackMap(); });
-    tiles.addTo(_map);
-    _mapLayer=L.layerGroup().addTo(_map);
-    _mapReady=true;
-    setTimeout(()=>{ if(_map) _map.invalidateSize(); },200);
-    // если за 2.5с ни один тайл не загрузился — внешние тайлы недоступны → векторная схема
-    setTimeout(()=>{ if(!_tilesOk) useFallbackMap(); },2500);
-    renderMap();
-  }catch(e){ useFallbackMap(); }
+    const response=await serverFetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password}),credentials:'same-origin',cache:'no-store'});
+    if(response.status===401)throw new Error('Неверный логин или пароль.');if(!response.ok)throw new Error(`Вход недоступен (${response.status}).`);
+    let data;try{data=await response.json();}catch(error){throw new Error('Не найден API. Откройте интерфейс на сервере FastAPI.');}
+    if(!data.token||typeof data.token!=='string')throw new Error('API не вернул токен авторизации.');
+    state.token=data.token;state.username=username;state.role=data.role||'';$('password').value='';$('loginScreen').hidden=true;$('dashboard').hidden=false;
+    $('userLabel').textContent=username+' · '+(roleNames[state.role]||state.role);$('lastUpdated').textContent='Данные ещё не загружены';showError('requestError','');setConnection('warn','API: загрузка');renderEmpty('Загрузка событий','Получаем записи из базы сервера.');renderStats(null);
+    await loadSettings();if(state.token)refresh();
+  }catch(error){if(state.token){showError('requestError',errorText(error));$('cameraList').replaceChildren(node('p','Не удалось загрузить конфигурацию камер. Выйдите и повторите вход после восстановления API.','error-box small'));$('settingsSummary').replaceChildren(node('dt','Конфигурация недоступна'));setConnection('error','API: ошибка');refresh();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Запустите FastAPI по инструкции README.':errorText(error));}
+  finally{button.disabled=false;button.textContent='Войти';}
+});
+async function loadSettings(){
+  const settings=await jsonRequest('/api/settings');if(!state.token)return;state.settings=settings;renderCameras();renderSettings();
 }
-function renderMap(){
-  const cams=camsOfModule();
-  const total=cams.reduce((s,c)=>s+camCount(c),0);
-  const unit=module==='ylg'?'нарушений':'стоянок';
-  document.getElementById('mapLegend').innerHTML=
-    `Точки — камеры по адресам, размер и цвет — число событий (${unit}). Всего по сети: <b>${total}</b> с ${cams.length} камер. `+
-    `<span style="color:#ffd23f">●</span> мало · <span style="color:#ff7a1a">●</span> средне · <span style="color:#ff4d5e">●</span> много. Активная камера обновляется в реальном времени.`;
-  if(_mapReady && _mapLayer){
-    _mapLayer.clearLayers();
-    cams.forEach(c=>{
-      const n=camCount(c), r=9+Math.min(26,n*1.6), isA=c.id===activeCam;
-      const mk=L.circleMarker([c.lat,c.lng],{radius:r,color:isA?'#ff7a1a':camColor(n),weight:isA?3.5:2.5,
-        fillColor:camColor(n),fillOpacity:.5}).addTo(_mapLayer);
-      mk.bindTooltip(String(n),{permanent:true,direction:'center',className:'cam-tip'});
-      mk.bindPopup(`<b>${c.id}</b>${isA?' · активная (реальное время)':''}<br>${c.addr}<br>Событий: <b>${n}</b>`);
-      mk.on('click',()=>setActiveCam(c.id));
-    });
-  } else {
-    renderMapFallback();
+function renderCameras(){
+  const all=Array.isArray(state.settings?.cameras)?state.settings.cameras:[];const cameras=all.filter(cam=>state.module==='yellow'?cam.role==='yellow_line':cam.role==='parking');
+  const select=$('cameraFilter'),old=select.value;select.replaceChildren(node('option','Все камеры'));select.firstChild.value='';
+  for(const cam of cameras){const option=node('option',`${cam.id} · ${cam.address||'Адрес не задан'}`);option.value=cam.id;select.append(option);}select.value=cameras.some(cam=>cam.id===old)?old:'';
+  $('cameraCount').textContent=String(cameras.length);const list=$('cameraList');list.replaceChildren();
+  if(!cameras.length){list.append(node('p','Для этого модуля камеры не настроены.','muted small'));return;}
+  for(const cam of cameras){const item=node('div',null,'camera-item');item.append(node('div',cam.id,'camera-id'),node('p',cam.address||'Адрес не задан','camera-address'));const zones=(state.settings.zones||[]).filter(zone=>zone.camera_id===cam.id);item.append(node('p',`Зон в конфигурации: ${zones.length}. Состояние потока неизвестно.`,'service-note'));list.append(item);}
+}
+function renderSettings(){const el=$('settingsSummary');el.replaceChildren();const config=state.settings||{};const items=state.module==='yellow'?[['Порог остановки',`${number(config.yellow_line?.threshold_n_sec)} с`],['На устранение',`${number(config.yellow_line?.cure_sec)} с`]]:[['Бесплатный период',`${number(config.parking?.free_minutes)} мин`],['Тариф за час',`${number(config.parking?.tariff_per_hour)} ₸`]];for(const [key,value]of items)el.append(node('dt',key),node('dd',value));}
+function readFilters(){
+  const filters={q:$('plateFilter').value.trim(),camera_id:$('cameraFilter').value};
+  if(state.module==='yellow')filters.status=$('statusFilter').value;
+  for(const [id,key]of [['fromTime','from_t'],['toTime','to_t']]){if($(id).value){const seconds=new Date($(id).value).getTime()/1000;if(!Number.isFinite(seconds))throw new Error('Укажите корректные дату и время.');filters[key]=seconds;}}
+  if(filters.from_t!==undefined&&filters.to_t!==undefined&&filters.from_t>=filters.to_t)throw new Error('Начало периода должно быть раньше его конца.');return filters;
+}
+function queryString(filters,analytics=false){const params=new URLSearchParams();for(const [key,value]of Object.entries(filters)){if(value!==''&&value!==undefined&&(!analytics||['from_t','to_t','camera_id'].includes(key)))params.set(key,String(value));}return params.toString();}
+function applyFilters(){try{const next=readFilters();if(JSON.stringify(next)!==JSON.stringify(state.filters)){state.records=[];state.analytics=null;state.lastUpdated=null;renderEmpty('Загрузка событий','Применяем выбранные условия.');renderStats(null);$('lastUpdated').textContent='Данные ещё не загружены';$('journalSummary').textContent='Ожидание данных API.';}state.filters=next;showError('requestError','');refresh();}catch(error){showError('requestError',errorText(error));}}
+$('filterForm').addEventListener('submit',event=>{event.preventDefault();applyFilters();});
+$('resetFilters').addEventListener('click',()=>{$('filterForm').reset();applyFilters();});
+$('refreshButton').addEventListener('click',applyFilters);
+async function refresh(){
+  if(!state.token)return;clearTimeout(state.timer);if(state.requestController)state.requestController.abort();const controller=new AbortController();state.requestController=controller;const id=++state.requestId;const selectedModule=state.module;
+  $('refreshButton').disabled=true;$('refreshButton').textContent='Обновление…';
+  try{
+    const path=selectedModule==='yellow'?'/api/violations':'/api/parkings';const [records,analytics]=await Promise.all([jsonRequest(path+'?'+queryString(state.filters),{signal:controller.signal}),jsonRequest('/api/analytics?'+queryString(state.filters,true),{signal:controller.signal})]);
+    if(id!==state.requestId||!state.token)return;if(!Array.isArray(records)||!analytics||typeof analytics!=='object')throw new Error('Формат данных API не соответствует журналу.');
+    state.records=records;state.analytics=analytics;state.lastUpdated=new Date();renderJournal();renderStats(analytics);renderHours(analytics);setConnection('live','API: доступен');$('lastUpdated').textContent='Обновлено '+state.lastUpdated.toLocaleTimeString('ru-RU');showError('requestError','');$('journalCard').dataset.state=records.length?'ready':'empty';
+  }catch(error){
+    if(error.name==='AbortError'||id!==state.requestId||!state.token)return;setConnection('error','API: ошибка');$('journalCard').dataset.state='error';showError('requestError',errorText(error)+(state.lastUpdated?' Показаны ранее загруженные данные.':''));if(!state.lastUpdated)renderEmpty('Данные не загружены','Исправьте ошибку соединения и нажмите «Обновить».');
+  }finally{
+    if(id===state.requestId){$('refreshButton').disabled=false;$('refreshButton').textContent='Обновить';state.requestController=null;if(state.token)state.timer=setTimeout(refresh,5000);}
   }
 }
-function renderMapFallback(){
-  const svg=document.getElementById('mapFallback');
-  let g='<rect x="0" y="0" width="760" height="340" fill="#0b1424"/>';
-  // водохранилище Кенгир (слева) + река Кара-Кенгир
-  g+='<ellipse cx="80" cy="150" rx="70" ry="95" fill="#15406b" opacity="0.65"/>';
-  g+='<path d="M120 150 Q220 120 300 180 T520 210 T740 180" fill="none" stroke="#1f6aa8" stroke-width="7" stroke-linecap="round" opacity="0.8"/>';
-  // кварталы (подложка)
-  for(let i=0;i<5;i++)for(let j=0;j<3;j++){const x=250+i*95,y=70+j*80;g+=`<rect x="${x}" y="${y}" width="70" height="55" rx="6" fill="#111d33" stroke="#1b2a45"/>`;}
-  // улицы
-  g+='<g stroke="#2a3c5e" stroke-width="3">';
-  g+='<line x1="170" y1="110" x2="740" y2="110"/><line x1="170" y1="200" x2="740" y2="200"/><line x1="170" y1="285" x2="740" y2="285"/>';
-  g+='<line x1="300" y1="50" x2="300" y2="320"/><line x1="450" y1="50" x2="450" y2="320"/><line x1="600" y1="50" x2="600" y2="320"/>';
-  g+='</g>';
-  // заголовок + компас
-  g+='<text x="20" y="32" fill="#eaf0fb" font-size="15" font-weight="700" font-family="system-ui">Жезказган · карта камер</text>';
-  g+='<text x="20" y="52" fill="#8ea0c4" font-size="12" font-family="system-ui">область Ұлытау</text>';
-  g+='<g transform="translate(715,40)"><circle r="16" fill="#0b1424" stroke="#2a3c5e"/><path d="M0 -12 L5 4 L0 0 L-5 4 Z" fill="#ff7a1a"/><text y="20" text-anchor="middle" fill="#8ea0c4" font-size="9" font-family="system-ui">С</text></g>';
-  // камеры
-  camsOfModule().forEach(c=>{
-    const n=camCount(c), r=10+Math.min(26,n*1.4), col=camColor(n), isA=c.id===activeCam;
-    if(isA){ g+=`<circle cx="${c.sx}" cy="${c.sy}" r="${r+8}" fill="none" stroke="#ff7a1a" stroke-width="2" opacity="0.5"><animate attributeName="r" from="${r}" to="${r+16}" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" from="0.6" to="0" dur="1.6s" repeatCount="indefinite"/></circle>`; }
-    g+=`<circle cx="${c.sx}" cy="${c.sy}" r="${r}" fill="${col}" fill-opacity="0.45" stroke="${isA?'#ff7a1a':col}" stroke-width="${isA?3:2.5}" style="cursor:pointer" onclick="setActiveCam('${c.id}')"/>`;
-    g+=`<text x="${c.sx}" y="${c.sy+4}" text-anchor="middle" class="cam-dot-lbl">${n}</text>`;
-    g+=`<text x="${c.sx}" y="${c.sy+r+15}" text-anchor="middle" fill="#9fb0d0" font-size="11" font-family="system-ui">${c.id}${isA?' ●':''}</text>`;
-  });
-  svg.innerHTML=g;
-}
-function renderLearning(){
-  const pending=learnPool.length;
-  document.getElementById('mdlVer').textContent='модель ANPR v'+modelVersion;
-  document.getElementById('learnStats').innerHTML=
-    `<div class="l"><div class="v" style="color:var(--yellow)">${pending}</div><div class="t">на проверке оператором</div></div>`+
-    `<div class="l"><div class="v" style="color:var(--green)">${trainedCount}</div><div class="t">размечено (в дообучение)</div></div>`+
-    `<div class="l"><div class="v">v${modelVersion}</div><div class="t">версия модели</div></div>`;
-  document.getElementById('learnHint').innerHTML=
-    `Низкоуверенные распознавания (<b>REVIEW/REJECT</b>) попадают в пул. Оператор подтверждает/исправляет номер в карточке → пример уходит в дообучение. Каждые 5 правок выпускается новая версия модели (безопасный выкат при приросте метрики). * VLM-ступень — опциональная перепроверка открытой моделью (Qwen2-VL).`;
-}
-function render(){ renderAll(); renderAbout(); renderLegend(); }
-
-function renderLegend(){
-  const el=document.getElementById('legend');
-  if(module==='ylg'){
-    el.innerHTML=`🟡 Жёлтая линия — визуальный ориентир. 🟥 Красный полигон — <b>виртуальная зона запрета</b> (задаётся мышью, не в коде).
-    Логика: авто неподвижно в зоне > <b>N=${CFG.thrN}с</b> → «обнаружено» → отсчёт <b>1 мин</b> → уехал = «устранено», остался = «зафиксировано» (карточка + оповещение). Проезжающие авто нарушителями не считаются.`;
-  } else {
-    el.innerHTML=`🟧 Оранжевый полигон — <b>виртуальная зона платной парковки</b>. Фиксируется въезд/выезд.
-    Тариф: первые <b>${CFG.freeMin} мин бесплатно</b>, далее <b>${CFG.tariff} ₸</b> за каждый полный/неполный час.
-    Ускоренное время для демо (1 мин = 1 ч). После выезда — запись в ЛК + внешний канал.`;
-  }
-}
-
+function headers(){return state.module==='yellow'?['№','ГРНЗ','Камера','Статус','Обнаружено','Зафиксировано','']:['№','ГРНЗ','Камера','Въезд','Выезд','Длительность','Сумма',''];}
+function renderHead(){const row=node('tr');for(const label of headers())row.append(node('th',label));$('journalHead').replaceChildren(row);}
+function renderEmpty(title,description){renderHead();const row=node('tr'),cell=node('td',null,'empty');cell.colSpan=headers().length;cell.append(node('strong',title),node('span',description));row.append(cell);$('journalBody').replaceChildren(row);}
+function cell(row,text,className){const el=node('td',text,className);row.append(el);return el;}
+function plateCell(row,record){const el=cell(row,null);if(number(record.plate_valid)===1&&record.plate){el.append(node('span',record.plate,'plate'));return;}el.append(node('div','Не подтверждён','badge unknown'));el.append(node('div',record.plate?'Кандидат OCR: '+record.plate:'Номер не распознан','muted small'));}
 function renderJournal(){
-  const thead=document.querySelector('#journal thead'), tbody=document.querySelector('#journal tbody');
-  const q=(document.getElementById('search').value||'').toUpperCase().trim();
-  const sf=document.getElementById('statusFilter').value;
-  const cf=document.getElementById('camFilter').value;
-  const camSel=document.getElementById('camFilter');
-  const wantCams=camsOfModule().map(c=>c.id).join(',');
-  if(camSel.dataset.cams!==wantCams){
-    const keep=camSel.value;
-    camSel.innerHTML='<option value="">Все камеры</option>'+camsOfModule().map(c=>`<option value="${c.id}">${c.id}</option>`).join('');
-    camSel.value = camsOfModule().some(c=>c.id===keep)?keep:'';
-    camSel.dataset.cams=wantCams;
+  renderHead();const body=$('journalBody');body.replaceChildren();
+  if(!state.records.length)renderEmpty('Событий по выбранным условиям нет','Журнал будет обновляться автоматически. Синтетические записи не создаются.');
+  for(const record of state.records){
+    const row=node('tr');row.dataset.recordId=String(record.id);cell(row,record.id);plateCell(row,record);cell(row,record.camera_id||'—');
+    if(state.module==='yellow'){const status=Object.hasOwn(statusNames,record.status)?record.status:'unknown';cell(row,null).append(node('span',statusNames[record.status]||record.status||'Неизвестно','badge '+status));cell(row,formatDate(record.detected_t));cell(row,formatDate(record.fixed_t));}
+    else{cell(row,formatDate(record.enter_t));cell(row,formatDate(record.exit_t));cell(row,formatDuration(record.duration_sec));cell(row,formatNumber(record.amount)+' ₸');}
+    const button=node('button','Карточка','btn secondary small');button.type='button';button.dataset.openRecord=String(record.id);button.addEventListener('click',()=>openCard(record.id));cell(row,null).append(button);body.append(row);
   }
-  if(module==='ylg'){
-    document.getElementById('journalTitle').textContent='📋 Журнал нарушений (Yellow Line Guard)';
-    thead.innerHTML=`<tr><th>№</th><th>ГРНЗ</th><th>Камера</th><th>Увер.</th><th>Статус</th><th>Обнаружено</th><th>Зафиксир.</th><th></th></tr>`;
-    let rows=violations.slice().reverse();
-    if(q) rows=rows.filter(v=>(v.plate||'').toUpperCase().includes(q));
-    if(sf) rows=rows.filter(v=>v.status===sf);
-    if(cf) rows=rows.filter(v=>v.camId===cf);
-    tbody.innerHTML=rows.map(v=>`<tr>
-      <td>${v.evt}</td>
-      <td><span class="plate ${v.plate?'':'unread'}">${v.plate||'не распознан'}</span>${v.corrected?' ✎':''}</td>
-      <td style="font-size:11px;color:var(--muted)">${v.camId}</td>
-      <td>${confCell(v.conf,v.gate)}</td>
-      <td><span class="st ${v.status}">${stLabel(v.status)}</span></td>
-      <td>${fmtClock(v.detectedT)}</td>
-      <td>${v.fixedT?fmtClock(v.fixedT):'—'}</td>
-      <td><button class="ghost small" onclick="openCard(${v.evt})">Карточка</button></td></tr>`).join('')
-      || `<tr><td colspan="8" style="color:var(--muted);text-align:center;padding:18px">Запустите симуляцию ▶ — события появятся здесь</td></tr>`;
-  } else {
-    document.getElementById('journalTitle').textContent='📋 Журнал платной парковки (Smart Parking)';
-    thead.innerHTML=`<tr><th>№</th><th>ГРНЗ</th><th>Камера</th><th>Увер.</th><th>Въезд</th><th>Выезд</th><th>Длит.</th><th>Платно</th><th>Сумма</th><th>Отпр.</th><th></th></tr>`;
-    let rows=parkings.slice().reverse();
-    if(q) rows=rows.filter(v=>(v.plate||'').toUpperCase().includes(q));
-    if(cf) rows=rows.filter(v=>v.camId===cf);
-    tbody.innerHTML=rows.map(v=>`<tr>
-      <td>${v.evt}</td>
-      <td><span class="plate ${v.plate?'':'unread'}">${v.plate||'не распознан'}</span>${v.corrected?' ✎':''}</td>
-      <td style="font-size:11px;color:var(--muted)">${v.camId}</td>
-      <td>${confCell(v.conf,v.gate)}</td>
-      <td>${fmtClock(v.enterT)}</td>
-      <td>${fmtClock(v.exitT)}</td>
-      <td>${fmtDur(v.durationSec)}</td>
-      <td>${v.paidMin?Math.round(v.paidMin)+' мин':'0'}</td>
-      <td><b>${v.amount} ₸</b></td>
-      <td><span class="st sent">отправлено</span></td>
-      <td><button class="ghost small" onclick="openCard(${v.evt})">Чек</button></td></tr>`).join('')
-      || `<tr><td colspan="11" style="color:var(--muted);text-align:center;padding:18px">Запустите симуляцию ▶ — записи появятся здесь</td></tr>`;
-  }
-  const self=document.getElementById('statusFilter');
-  if(module==='ylg' && self.options.length<=1){
-    self.innerHTML='<option value="">Все статусы</option><option value="detected">Обнаружено</option><option value="cured">Устранено</option><option value="fixed">Зафиксировано</option>';
-    self.style.display='';
-  }
-  if(module==='sp'){ self.style.display='none'; }
+  $('journalSummary').textContent=`Показано ${state.records.length} записей; API возвращает до 500 последних совпадений. Доставка внешних уведомлений не подтверждена.`;
 }
-function stLabel(s){return {detected:'Обнаружено',cured:'Устранено',fixed:'Зафиксировано'}[s]||s;}
-function confCell(conf,gate){
-  conf=conf||0; gate=gate||'REJECT';
-  return `<div class="conf"><div class="bar"><i style="width:${Math.round(conf*100)}%"></i></div>
-    ${Math.round(conf*100)}% <span class="gate ${gate}">${gate}</span></div>`;
+function renderStats(data){
+  const el=$('stats');el.replaceChildren();const items=state.module==='yellow'?[['Зафиксировано',data?.violations_fixed,'Карточки нарушений'],['Всего обнаружений',data?.violations_detected,'Все статусы'],['Устранено за срок',data?formatNumber(data.cured_pct)+'%':null,data?`${formatNumber(data.violations_cured)} событий`:'По данным сервера'],['Повторные номера',data?.repeat_offenders,'Среди зафиксированных']]:[['Всего стоянок',data?.parking_count,'Завершённые записи'],['Начислено',data?formatNumber(data.parking_revenue)+' ₸':null,'Не является подтверждением оплаты']];
+  for(const [label,value,note]of items){const item=node('div',null,'stat');item.append(node('div',label,'stat-label'),node('div',value===null||value===undefined?'—':typeof value==='number'?formatNumber(value):value,'stat-value'),node('div',note,'stat-note'));el.append(item);}
 }
-function correctionBlock(mod,v){
-  if(v.corrected) return `<div class="mini" style="margin-top:12px;color:var(--green)">✓ Подтверждено оператором. Пример добавлен в пул дообучения (модель v${modelVersion}).</div>`;
-  if(v.gate==='AUTO') return `<div class="mini" style="margin-top:12px">Высокая уверенность (${Math.round(v.conf*100)}%) — можно подтвердить одной кнопкой.</div>
-    <div class="row" style="margin-top:8px"><button class="ghost small" onclick="applyCorrection('${mod}',${v.evt},true)">✓ Подтвердить распознавание</button></div>`;
-  return `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
-    <div class="mini" style="margin-bottom:6px;color:var(--yellow)">⚠ Требуется проверка (уверенность ${Math.round(v.conf*100)}%, статус ${v.gate}). Проверьте номер по кадрам и при необходимости исправьте — это обучит систему.</div>
-    <div class="row">
-      <input id="corr_${v.evt}" value="${v.plate||''}" placeholder="например 689 BAK 20"
-        style="flex:1;min-width:160px;background:#0c1424;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 10px;font-family:monospace">
-      <button class="btn" style="width:auto;padding:8px 14px" onclick="applyCorrection('${mod}',${v.evt},false)">Сохранить правку</button>
-    </div></div>`;
+function renderHours(data){$('hourlyCard').hidden=state.module!=='yellow';const el=$('hourBars');el.replaceChildren();const values=Array.from({length:24},(_,hour)=>number(data?.by_hour?.[String(hour)]));const max=Math.max(1,...values);for(let hour=0;hour<24;hour++){const wrap=node('div',null,'hour-column');wrap.title=`${hour}:00 — ${values[hour]}`;const bar=node('div',null,'hour-bar');bar.style.height=(values[hour]/max*70)+'px';const label=node('span',hour%3===0?String(hour):'','hour-label');wrap.append(bar,label);el.append(wrap);}}
+function switchModule(selected){
+  if(state.module===selected)return;closeCard();cancelRequests();state.module=selected;state.records=[];state.analytics=null;state.lastUpdated=null;
+  $('tab-yellow').setAttribute('aria-selected',String(selected==='yellow'));$('tab-parking').setAttribute('aria-selected',String(selected==='parking'));$('pageTitle').textContent=selected==='yellow'?'Yellow Line Guard':'Smart Parking';$('journalTitle').textContent=selected==='yellow'?'Журнал нарушений':'Журнал парковок';$('statusFilterWrap').hidden=selected!=='yellow';$('hourlyCard').hidden=selected!=='yellow';$('lastUpdated').textContent='Данные ещё не загружены';$('cameraFilter').value='';renderCameras();renderSettings();renderStats(null);renderEmpty('Загрузка событий','Получаем записи выбранного модуля.');applyFilters();
 }
-function applyCorrection(mod,evt,isConfirm){
-  const arr = mod==='ylg'?violations:parkings;
-  const v = arr.find(x=>x.evt===evt); if(!v) return;
-  if(!isConfirm){
-    const inp=document.getElementById('corr_'+evt);
-    const val=(inp.value||'').toUpperCase().trim();
-    if(!val){toast('Введите номер');return;}
-    v.plate=val;
-  }
-  v.corrected=true; v.gate='AUTO'; v.conf=Math.max(v.conf,0.99);
-  trainedCount++;
-  learnPool=learnPool.filter(x=>x.evt!==evt);
-  if(trainedCount%5===0){ modelVersion++; toast(`🔁 Дообучение: выпущена модель ANPR v${modelVersion}`); }
-  closeModal(); renderAll();
-  toast(isConfirm?'Распознавание подтверждено ✔':'Правка сохранена → в пул дообучения ✔');
+$('tab-yellow').addEventListener('click',()=>switchModule('yellow'));$('tab-parking').addEventListener('click',()=>switchModule('parking'));
+$('logoutButton').addEventListener('click',()=>logout());$('closeCardButton').addEventListener('click',closeCard);$('recordDialog').addEventListener('cancel',event=>{event.preventDefault();closeCard();});$('recordDialog').addEventListener('click',event=>{if(event.target===$('recordDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeCard();}});
+function detail(dl,key,value){dl.append(node('dt',key),node('dd',value??'—'));}
+async function openCard(id){
+  closeCard();const cardVersion=++state.cardId,selectedModule=state.module;const controller=new AbortController();state.cardController=controller;const base=selectedModule==='yellow'?'/api/violations':'/api/parkings';
+  $('recordTitle').textContent='Карточка №'+id;$('recordBody').append(node('p','Загрузка записи…','muted'));$('recordDialog').showModal();
+  try{
+    const record=await jsonRequest(base+'/'+encodeURIComponent(id),{signal:controller.signal});if(cardVersion!==state.cardId||!state.token)return;const body=$('recordBody');body.replaceChildren();const dl=node('dl',null,'details');
+    if(number(record.plate_valid)===1&&record.plate){detail(dl,'ГРНЗ',record.plate);}else{detail(dl,'ГРНЗ','Не подтверждён');detail(dl,'Кандидат OCR',record.plate||'Номер не распознан');}detail(dl,'Камера',record.camera_id);detail(dl,'Зона',record.zone);if(record.address)detail(dl,'Адрес',record.address);
+    if(selectedModule==='yellow'){detail(dl,'Статус',statusNames[record.status]||record.status);detail(dl,'Обнаружено',formatDate(record.detected_t));detail(dl,'Зафиксировано',formatDate(record.fixed_t));detail(dl,'Устранено',formatDate(record.cleared_t));}
+    else{detail(dl,'Въезд',formatDate(record.enter_t));detail(dl,'Выезд',formatDate(record.exit_t));detail(dl,'Длительность',formatDuration(record.duration_sec));detail(dl,'Начислено',formatNumber(record.amount)+' ₸');}
+    detail(dl,'Уверенность OCR',record.conf===null||record.conf===undefined?'Не указана':Math.round(number(record.conf)*100)+'%');detail(dl,'Внешнее уведомление','Доставка не подтверждена');body.append(dl);
+    const evidence=node('div',null,'evidence-grid');body.append(evidence);const kinds=selectedModule==='yellow'?[['detected','Кадр при обнаружении'],['fixed','Кадр при фиксации']]:[['enter','Кадр въезда'],['exit','Кадр выезда']];
+    for(const [kind,label]of kinds){const figure=node('figure',null,'evidence');figure.dataset.evidence=kind;const placeholder=node('div','Загрузка кадра…','placeholder');figure.append(placeholder,node('figcaption',label));evidence.append(figure);loadEvidence(base+'/'+encodeURIComponent(id)+'/evidence/'+kind,figure,placeholder,label,kind,cardVersion,controller.signal);}
+    body.append(node('p',selectedModule==='yellow'?'Материалы предназначены для проверки уполномоченным сотрудником. Отсутствующие кадры не заменяются другими изображениями.':'Начисленная сумма взята из базы. Статус доставки и факт оплаты этим экраном не подтверждаются.','notice dialog-note'));
+  }catch(error){if(error.name==='AbortError'||cardVersion!==state.cardId||!state.token)return;$('recordBody').replaceChildren(node('p',errorText(error),'error-box'));}
 }
-
-function renderStats(){
-  const el=document.getElementById('stats'), ex=document.getElementById('extraStats');
-  if(module==='ylg'){
-    const total=violations.filter(v=>v.status==='fixed').length;
-    const detected=violations.length;
-    const cured=violations.filter(v=>v.status==='cured').length;
-    const curedPct=detected?Math.round(cured/detected*100):0;
-    const plates=violations.filter(v=>v.status==='fixed'&&v.plate).map(v=>v.plate);
-    const repeat=plates.filter((p,i)=>plates.indexOf(p)!==i);
-    el.innerHTML=stat(total,'Зафиксировано нарушений')+stat(detected,'Всего обнаружений')
-      +stat(curedPct+'%','Устранено за 1 мин')+stat(new Set(repeat).size,'Повторных нарушителей');
-    const brk=camsOfModule().map(c=>`${c.id}: <b>${camCount(c)}</b>`).join(' · ');
-    ex.innerHTML=`Разбивка по камерам (${camsOfModule().length}): ${brk}. Период: текущие сутки (демо).<br>
-      Повторные нарушители — по совпадению ГРНЗ. Сводный отчёт выгружается в Excel/PDF.`;
-    document.getElementById('barsTitle').textContent='Зафиксированные нарушения по часам суток';
-  } else {
-    const total=parkings.length;
-    const revenue=parkings.reduce((s,v)=>s+v.amount,0);
-    const paid=parkings.filter(v=>v.amount>0).length;
-    const freeCnt=total-paid;
-    el.innerHTML=stat(total,'Всего стоянок')+stat(revenue+' ₸','Начислено за период')
-      +stat(paid,'Платных стоянок')+stat(freeCnt,'Бесплатных (≤15 мин)');
-    const free=Math.max(0,7-(window._occupied||0));
-    ex.innerHTML=`Свободных мест сейчас: <b>${free} / 7</b>. Средний чек: <b>${paid?Math.round(revenue/paid):0} ₸</b>.
-      Загруженность по часам — на графике. Все суммы подтверждены кадрами въезда/выезда.`;
-    document.getElementById('barsTitle').textContent='Загруженность зоны по часам (кол-во стоянок)';
-  }
-  const max=Math.max(1,...hourHist);
-  document.getElementById('bars').innerHTML=hourHist.map((v,h)=>
-    `<div class="b" style="height:${v/max*100}%" title="${h}:00 — ${v}"><span>${h%3===0?h:''}</span></div>`).join('');
+async function loadEvidence(path,figure,placeholder,label,kind,cardVersion,signal){
+  try{
+    const response=await serverFetch(path,{headers:{Authorization:'Bearer '+state.token},cache:'no-store',credentials:'same-origin',signal});
+    if(response.status===401){expireSession();return;}if(cardVersion!==state.cardId||!state.token)return;
+    if(response.status===404){placeholder.textContent='Кадр отсутствует в хранилище.';placeholder.dataset.state='missing';return;}if(!response.ok)throw new Error('Кадр недоступен ('+response.status+').');
+    const blob=await response.blob();if(cardVersion!==state.cardId||!state.token)return;if(!blob.type.startsWith('image/'))throw new Error('Сервер вернул файл, который не является изображением.');
+    const url=URL.createObjectURL(blob);state.objectUrls.push(url);const img=node('img');img.id='evidence-'+kind;img.alt=label;img.src=url;img.addEventListener('error',()=>{if(img.parentNode){const missing=node('div','Не удалось прочитать изображение.','placeholder');missing.dataset.state='error';img.replaceWith(missing);}});placeholder.replaceWith(img);
+  }catch(error){if(error.name==='AbortError'||cardVersion!==state.cardId)return;placeholder.textContent=error instanceof TypeError?'Не удалось загрузить кадр. Проверьте соединение.':errorText(error);placeholder.dataset.state='error';}
 }
-function stat(v,l){return `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`;}
-
-function renderFeed(){
-  const el=document.getElementById('feed');
-  el.innerHTML=notifications.slice(0,20).map(n=>`
-    <div class="note">
-      ${n.img?`<img src="${n.img}">`:''}
-      <div><div class="t"><b>${n.title}</b> <span class="chan">${n.chan}</span></div>
-      <div class="m">${n.msg}</div>
-      <div class="m" style="opacity:.6">${fmtClock(n.t)} · ${CFG.camId}</div></div>
-    </div>`).join('') || `<div class="mini" style="padding:6px">Оповещения появятся при фиксации событий.</div>`;
-}
-
-function renderAbout(){
-  document.getElementById('about').innerHTML=`
-  <b>Назначение.</b> Два модуля на общем ядре распознавания: <b>Yellow Line Guard</b> (контроль остановки/стоянки на жёлтой линии)
-  и <b>Smart Parking</b> (учёт платной парковки и расчёт оплаты).<br><br>
-  <b>Свободный стек (без платных API):</b><br>
-  • Детекция ТС — <b>YOLOv8 / YOLO11</b> (Ultralytics, AGPL-3.0)<br>
-  • Распознавание ГРНЗ РК — <b>fast-alpr</b> (YOLOv9 + OCR, <b>MIT</b>), запас — EasyOCR (Apache-2.0)<br>
-  • Формат РК: 3 цифры + 3 буквы + регион (<b>20 — Ұлытау</b>, 09 — legacy)<br>
-  • Трекинг — ByteTrack; voting по кадрам; видео — OpenCV, RTSP<br>
-  • Бэкенд — FastAPI (MIT), БД — PostgreSQL/SQLite, очередь событий<br>
-  • Оповещения — Telegram Bot API, SMTP (e-mail)<br>
-  • Фронтенд — этот веб-интерфейс (оператор/админ)<br><br>
-  <b>Соответствие ограничениям ТЗ:</b> все модели и библиотеки — открытые с бесплатной лицензией для Заказчика;
-  зоны/порог/тариф задаются в настройках, не в коде; доступ по логину; каждое событие подтверждено кадрами и временем.`;
-}
-
-function openCard(evt){
-  let html;
-  if(module==='ylg'){
-    const v=violations.find(x=>x.evt===evt); if(!v)return;
-    html=`<div class="inner"><h3>🪪 Карточка нарушения №${v.evt} <button class="ghost small" style="margin-left:auto" onclick="closeModal()">✕</button></h3>
-      <div class="pad">
-        <div class="kv">
-          <div class="k">ГРНЗ</div><div><span class="plate ${v.plate?'':'unread'}">${v.plate||'номер не распознан'}</span></div>
-          <div class="k">Статус</div><div><span class="st ${v.status}">${stLabel(v.status)}</span></div>
-          <div class="k">Обнаружено</div><div>${fmtClock(v.detectedT)}</div>
-          <div class="k">Зафиксировано (+1 мин)</div><div>${v.fixedT?fmtClock(v.fixedT):'—'}</div>
-          <div class="k">Место</div><div>${v.camId} · ${v.zone}</div>
-          <div class="k">Адрес</div><div>${v.address}</div>
-        </div>
-        <div class="shots">
-          <figure><img src="${v.shotDetect}"><figcaption>Кадр в момент обнаружения</figcaption></figure>
-          <figure><img src="${v.shotFix||v.shotDetect}"><figcaption>Кадр по истечении 1 минуты</figcaption></figure>
-        </div>
-        ${correctionBlock('ylg', v)}
-        <div class="row" style="margin-top:14px">
-          <button class="ghost small" onclick="toast('Отправлено сотруднику, оформляющему штрафы')">📨 Передать на оформление</button>
-          <button class="ghost small" onclick="printCard(${v.evt})">🖨 PDF карточки</button>
-        </div>
-        <div class="mini" style="margin-top:10px">Система не выносит штраф — готовит карточку для уполномоченного сотрудника.</div>
-      </div></div>`;
-  } else {
-    const v=parkings.find(x=>x.evt===evt); if(!v)return;
-    html=`<div class="inner"><h3>🧾 Чек стоянки №${v.evt} <button class="ghost small" style="margin-left:auto" onclick="closeModal()">✕</button></h3>
-      <div class="pad">
-        <div class="kv">
-          <div class="k">ГРНЗ</div><div><span class="plate ${v.plate?'':'unread'}">${v.plate||'номер не распознан'}</span></div>
-          <div class="k">Зона</div><div>${v.zone} · ${v.camId}</div>
-          <div class="k">Въезд</div><div>${fmtClock(v.enterT)}</div>
-          <div class="k">Выезд</div><div>${fmtClock(v.exitT)}</div>
-          <div class="k">Длительность</div><div>${fmtDur(v.durationSec)}</div>
-          <div class="k">Платное время</div><div>${v.paidMin?Math.round(v.paidMin)+' мин':'0 мин'}</div>
-          <div class="k">Сумма к оплате</div><div><b style="font-size:16px;color:var(--accent)">${v.amount} ₸</b></div>
-        </div>
-        <div class="shots">
-          <figure><img src="${v.shotIn}"><figcaption>Кадр въезда</figcaption></figure>
-          <figure><img src="${v.shotOut}"><figcaption>Кадр выезда</figcaption></figure>
-        </div>
-        ${correctionBlock('sp', v)}
-        <div class="mini" style="margin-top:12px">Запись отправлена в личный кабинет и на внешний канал (Telegram). Приём оплаты в задачу не входит.</div>
-      </div></div>`;
-  }
-  const m=document.createElement('div'); m.className='modal'; m.id='modal'; m.innerHTML=html;
-  m.addEventListener('click',e=>{if(e.target===m)closeModal();});
-  document.body.appendChild(m);
-}
-function closeModal(){const m=document.getElementById('modal');if(m)m.remove();}
-
-function exportCSV(){
-  let rows,head,name;
-  if(module==='ylg'){
-    head=['№','ГРНЗ','Статус','Обнаружено','Зафиксировано','Камера','Зона','Адрес'];
-    rows=violations.map(v=>[v.evt,v.plate||'не распознан',stLabel(v.status),fmtClock(v.detectedT),v.fixedT?fmtClock(v.fixedT):'',v.camId,v.zone,v.address]);
-    name='yellow_line_guard_report.csv';
-  } else {
-    head=['№','ГРНЗ','Въезд','Выезд','Длительность_сек','Платные_мин','Сумма_тенге','Камера'];
-    rows=parkings.map(v=>[v.evt,v.plate||'не распознан',fmtClock(v.enterT),fmtClock(v.exitT),Math.round(v.durationSec),Math.round(v.paidMin),v.amount,v.camId]);
-    name='smart_parking_report.csv';
-  }
-  const csv='﻿'+[head,...rows].map(r=>r.map(c=>`"${c}"`).join(';')).join('\n');
-  dl(csv,name,'text/csv');
-  toast('Сводный отчёт выгружен (CSV/Excel)');
-}
-function exportPDF(){ window.print(); }
-function printCard(evt){ window.print(); }
-function dl(content,name,type){
-  const b=new Blob([content],{type}); const a=document.createElement('a');
-  a.href=URL.createObjectURL(b); a.download=name; a.click();
-}
-
-let toastSeq=0;
-function toast(msg){
-  const t=document.createElement('div'); t.className='t'; t.textContent=msg;
-  document.getElementById('toast').appendChild(t);
-  setTimeout(()=>t.remove(),4200);
-}
-
-function toggleSim(){
-  simOn=!simOn;
-  document.getElementById('btnPlay').innerHTML=simOn?'⏸ Пауза':'▶ Старт';
-}
-function setSpeed(){ speed=+document.getElementById('speed').value;
-  document.getElementById('speedTag').textContent=speed+'×'; }
-function openSettings(){
-  const html=`<div class="inner"><h3>⚙️ Настройки (задаются в интерфейсе, не в коде) <button class="ghost small" style="margin-left:auto" onclick="closeModal()">✕</button></h3>
-    <div class="pad">
-      <div class="kv">
-        <div class="k">Камера (ID)</div><div><input id="s_cam" value="${CFG.camId}"></div>
-        <div class="k">Адрес камеры</div><div><input id="s_addr" value="${CFG.address}" style="width:100%"></div>
-        <div class="k">Порог N, сек (YLG)</div><div><input type="number" id="s_thr" value="${CFG.thrN}"></div>
-        <div class="k">Время на устранение, сек</div><div><input type="number" id="s_cure" value="${CFG.cure}"></div>
-        <div class="k">Бесплатно, мин (SP)</div><div><input type="number" id="s_free" value="${CFG.freeMin}"></div>
-        <div class="k">Тариф ₸/час (SP)</div><div><input type="number" id="s_tar" value="${CFG.tariff}"></div>
-      </div>
-      <button class="btn" style="width:auto;padding:9px 16px" onclick="saveSettings()">Сохранить</button>
-      <div class="mini" style="margin-top:10px">Админ настраивает камеры, зоны, порог, тариф, бесплатное время и получателей оповещений.</div>
-    </div></div>`;
-  const m=document.createElement('div'); m.className='modal'; m.id='modal'; m.innerHTML=html;
-  document.body.appendChild(m);
-}
-function saveSettings(){
-  CFG.camId=document.getElementById('s_cam').value;
-  CFG.address=document.getElementById('s_addr').value;
-  CFG.thrN=+document.getElementById('s_thr').value;
-  CFG.cure=+document.getElementById('s_cure').value;
-  CFG.freeMin=+document.getElementById('s_free').value;
-  CFG.tariff=+document.getElementById('s_tar').value;
-  document.getElementById('thrN').value=CFG.thrN;
-  document.getElementById('camId').textContent=CFG.camId;
-  closeModal(); renderLegend(); toast('Настройки сохранены ✔');
-}
-document.getElementById('thrN').addEventListener('change',e=>{CFG.thrN=+e.target.value;renderLegend();});
-
-function applyModuleUI(){
-  document.getElementById('tab-ylg').classList.toggle('active',module==='ylg');
-  document.getElementById('tab-sp').classList.toggle('active',module==='sp');
-  document.getElementById('modeTag').innerHTML='<b>'+(module==='ylg'?'Yellow Line Guard':'Smart Parking')+'</b>';
-  document.getElementById('thrWrap').style.display=module==='ylg'?'':'none';
-}
-function switchModule(m){
-  module=m;
-  const cams=camsOfModule();
-  activeCam = cams.length?cams[0].id:activeCam;
-  const c=camById(activeCam); if(c){ CFG.camId=c.id; CFG.address=c.addr; document.getElementById('camId').textContent=c.id; }
-  applyModuleUI(); cars=[]; defaultZones(); renderCamSelect(); render();
-  toast(m==='ylg'?'Модуль: Yellow Line Guard — контроль жёлтой линии':'Модуль: Smart Parking — платная парковка');
-}
-function setActiveCam(id){
-  const c=camById(id); if(!c) return;
-  const need=c.role==='parking'?'sp':'ylg';
-  if(module!==need){ module=need; applyModuleUI(); }
-  activeCam=id; CFG.camId=c.id; CFG.address=c.addr;
-  document.getElementById('camId').textContent=c.id;
-  cars=[]; defaultZones(); renderCamSelect(); render();
-  toast('Активная камера: '+c.id+' · '+c.addr);
-}
-function renderCamSelect(){
-  const sel=document.getElementById('camSelect');
-  sel.innerHTML=camsOfModule().map(c=>`<option value="${c.id}" ${c.id===activeCam?'selected':''}>${c.id} · ${c.addr}</option>`).join('');
-}
-
-// ---------- кадр-заглушка для архивных/фоновых событий ----------
-function placeholderShot(text){
-  const cc=document.createElement('canvas'); cc.width=240; cc.height=140;
-  const x=cc.getContext('2d');
-  x.fillStyle='#0c1424'; x.fillRect(0,0,240,140);
-  x.strokeStyle='#24324e'; x.strokeRect(4,4,232,132);
-  x.fillStyle='#8ea0c4'; x.font='12px system-ui'; x.fillText('Кадр камеры (архив)',12,24);
-  x.fillStyle='#e8eefb'; x.font='bold 20px "Courier New",monospace'; x.fillText(text||'не распознан',12,82);
-  return cc.toDataURL('image/jpeg',0.6);
-}
-
-// ---------- событие с НЕактивной камеры (данные на общий дашборд) ----------
-function emitEvent(cam, atTime){
-  const unread=Math.random()<0.12, plate=unread?null:kzPlate();
-  const conf=genConf(unread), gate=gateOf(conf,!!plate);
-  if(cam.role==='yellow_line'){
-    const shot=placeholderShot(plate||'не распознан');
-    const v={evt:eventSeq++, plate, status:'fixed', conf, gate, corrected:false,
-      camId:cam.id, zone:'Зона 1 (жёлтая линия)', address:cam.addr,
-      detectedT:atTime, fixedT:atTime+60, clearedT:null,
-      shotDetect:shot, shotFix:shot, hour:Math.floor(atTime/3600)%24, carRef:0};
-    if(gate!=='AUTO') learnPool.push(v);
-    violations.push(v); hourHist[v.hour]++; return v;
-  } else {
-    const dur=(5+Math.random()*180)*60, fee=calcFee(dur), shot=placeholderShot(plate||'не распознан');
-    const rec={evt:eventSeq++, plate, conf, gate, corrected:false,
-      zone:'Платная зона A', camId:cam.id, enterT:atTime, exitT:atTime+dur,
-      durationSec:dur, paidMin:fee.paidMin, amount:fee.amount,
-      shotIn:shot, shotOut:shot, sent:true, hour:Math.floor(atTime/3600)%24};
-    if(gate!=='AUTO') learnPool.push(rec);
-    parkings.push(rec); hourHist[rec.hour]++; return rec;
-  }
-}
-function seedHistory(){
-  CAMS.forEach(cam=>{
-    if(cam.id===activeCam) return;
-    const base = cam.role==='parking'? 4+Math.floor(Math.random()*8) : 2+Math.floor(Math.random()*13);
-    for(let i=0;i<base;i++) emitEvent(cam, 8*3600 - Math.random()*6*3600);
-  });
-}
-let _emitTimer=null;
-function startEmitters(){
-  if(_emitTimer) clearInterval(_emitTimer);
-  _emitTimer=setInterval(()=>{
-    if(!simOn) return;
-    const others=CAMS.filter(c=>c.id!==activeCam);
-    if(!others.length) return;
-    const cam=others[Math.floor(Math.random()*others.length)];
-    const rec=emitEvent(cam, simTime);
-    notifications.unshift({
-      title: cam.role==='parking'?'Запись о платной стоянке':'⚠ Нарушение зафиксировано',
-      msg:`${rec.plate||'номер не распознан'} · ${cam.id} · ${cam.addr}`,
-      img: cam.role==='parking'?rec.shotOut:rec.shotFix, chan:'Telegram', t:simTime, ref:rec});
-    renderAll();
-  }, 4000);
-}
-
-// ---------- управление камерами ----------
-function openCams(){
-  const rows=CAMS.map(c=>`<tr>
-    <td><b>${c.id}</b>${c.id===activeCam?' <span class="gate AUTO">актив.</span>':''}</td>
-    <td>${c.addr}</td>
-    <td>${c.role==='parking'?'Парковка':'Жёлтая линия'}</td>
-    <td style="font-size:11px;color:var(--muted)">${c.rtsp||'—'}</td>
-    <td>${camCount(c)}</td>
-    <td><button class="ghost small" onclick="setActiveCam('${c.id}');closeModal()">Открыть</button>
-        <button class="ghost small" onclick="deleteCam('${c.id}')">🗑</button></td></tr>`).join('');
-  const html=`<div class="inner" style="width:720px"><h3>🎥 Камеры сети <span class="k" style="margin-left:auto"></span><button class="ghost small" onclick="closeModal()">✕</button></h3>
-    <div class="pad">
-      <table style="margin-bottom:14px"><tr><th>ID</th><th>Адрес</th><th>Роль</th><th>RTSP-поток</th><th>Событий</th><th></th></tr>${rows}</table>
-      <div style="border-top:1px solid var(--line);padding-top:12px">
-        <h3 style="font-size:14px;margin-bottom:10px">➕ Добавить камеру</h3>
-        <div class="kv">
-          <div class="k">ID камеры</div><div><input id="nc_id" value="CAM-0${CAMS.length+1}"></div>
-          <div class="k">Адрес (что в кадре)</div><div><input id="nc_addr" placeholder="ул. …, что видит камера" style="width:100%"></div>
-          <div class="k">RTSP-поток</div><div><input id="nc_rtsp" placeholder="rtsp://логин:пароль@host:554/…" style="width:100%"></div>
-          <div class="k">Роль</div><div><select id="nc_role"><option value="yellow_line">Жёлтая линия (нарушения)</option><option value="parking">Платная парковка</option></select></div>
-        </div>
-        <button class="btn" style="width:auto;padding:9px 16px" onclick="addCam()">Добавить камеру</button>
-        <div class="mini" style="margin-top:10px">В демо новая камера сразу начинает присылать данные на дашборд (симуляция). У заказчика по этому RTSP поднимается воркер детекции на реальный поток.</div>
-      </div>
-    </div></div>`;
-  const m=document.createElement('div'); m.className='modal'; m.id='modal'; m.innerHTML=html;
-  m.addEventListener('click',e=>{if(e.target===m)closeModal();});
-  document.body.appendChild(m);
-}
-function addCam(){
-  const id=(document.getElementById('nc_id').value||'').trim();
-  const addr=(document.getElementById('nc_addr').value||'').trim();
-  const rtsp=(document.getElementById('nc_rtsp').value||'').trim();
-  const role=document.getElementById('nc_role').value;
-  if(!id||!addr){ toast('Укажите ID и адрес камеры'); return; }
-  if(camById(id)){ toast('Камера с таким ID уже есть'); return; }
-  const lat=47.775+Math.random()*0.02, lng=67.690+Math.random()*0.03;
-  const sx=180+Math.random()*460, sy=90+Math.random()*180;
-  const cam={id,addr,role,rtsp,lat,lng,sx,sy};
-  CAMS.push(cam);
-  for(let i=0;i<(role==='parking'?3:2);i++) emitEvent(cam, 8*3600 - Math.random()*4*3600);
-  closeModal();
-  if((role==='yellow_line')===(module==='ylg')) { renderCamSelect(); }
-  render();
-  toast('Камера '+id+' добавлена → данные идут на дашборд');
-}
-function deleteCam(id){
-  if(CAMS.length<=1){ toast('Нельзя удалить последнюю камеру'); return; }
-  CAMS=CAMS.filter(c=>c.id!==id);
-  violations=violations.filter(v=>v.camId!==id);
-  parkings=parkings.filter(p=>p.camId!==id);
-  if(activeCam===id){ const cams=camsOfModule(); activeCam=(cams[0]||CAMS[0]).id; const c=camById(activeCam); if(c){CFG.camId=c.id;CFG.address=c.addr;} }
-  closeModal(); openCams(); renderCamSelect(); render();
-  toast('Камера '+id+' удалена');
-}
-
-function init(){
-  simTime=START_SECONDS;
-  document.getElementById('simdate').textContent=new Date().toLocaleDateString('ru-RU');
-  const c=camById(activeCam); if(c){ CFG.camId=c.id; CFG.address=c.addr; document.getElementById('camId').textContent=c.id; }
-  seedHistory(); renderCamSelect();
-  defaultZones(); setSpeed(); render();
-  setTimeout(initMap, 300);
-  requestAnimationFrame(loop);
-  simOn=true; document.getElementById('btnPlay').innerHTML='⏸ Пауза';
-  startEmitters();
-  toast('Система запущена · '+CAMS.length+' камер в сети. Детекция активна (демо-симуляция).');
-}
+$('timezoneHint').textContent='Время браузера: '+Intl.DateTimeFormat().resolvedOptions().timeZone+'. Пустые даты — весь период.';
+if(location.protocol==='file:'){$('demoLink').href='./demo.html';showError('loginError','Для реальных данных откройте этот интерфейс через FastAPI. HTML-файл сам по себе не запускает сервер.');}
+window.addEventListener('beforeunload',()=>{cancelRequests();revokeImages();});
 </script>
 </body>
 </html>

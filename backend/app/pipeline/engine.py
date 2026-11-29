@@ -1,6 +1,8 @@
 from __future__ import annotations
-import time, os
+import time, os, logging
 from dataclasses import dataclass, field
+from pathlib import Path
+from uuid import uuid4
 
 from .detector import VehicleDetector
 from .tracker import IoUTracker
@@ -8,11 +10,14 @@ from .alpr import PlateRecognizer
 from .temporal import TemporalVoter
 from .confidence import route, Gate
 from .zones import ZoneSet, Zone
+from .kz_plate import is_valid_kz
 from ..logic.yellow_line import TrackState, update_track, VState
 from ..logic.parking import calc_fee
 from ..learning import active_learning
 from .. import db, config
 from ..notify import channels
+
+logger = logging.getLogger(__name__)
 
 @dataclass
 class EngineStats:
@@ -22,14 +27,14 @@ class EngineStats:
 
 class VisionEngine:
     def __init__(self, camera_id: str, role: str, zoneset: ZoneSet,
-                 frames_dir: str = "data/frames",
+                 frames_dir: str | os.PathLike | None = None,
                  detector: VehicleDetector | None = None,
                  recognizer: PlateRecognizer | None = None):
         self.camera_id = camera_id
         self.role = role
         self.zoneset = zoneset
-        self.frames_dir = frames_dir
-        os.makedirs(frames_dir, exist_ok=True)
+        self.frames_dir = os.fspath(frames_dir if frames_dir is not None else config.frames_path())
+        os.makedirs(self.frames_dir, exist_ok=True)
         self.detector = detector or VehicleDetector(
             conf=config.get("recognition.vehicle_conf", 0.35))
         self.recognizer = recognizer or PlateRecognizer()
@@ -43,13 +48,21 @@ class VisionEngine:
         self._last_plate: dict[int, tuple] = {}
 
     def _save_frame(self, frame, tag: str) -> str:
-        path = os.path.join(self.frames_dir, f"{self.camera_id}_{tag}_{int(time.time()*1000)}.jpg")
+        path = Path(self.frames_dir) / f"{self.camera_id}_{tag}_{uuid4().hex}.jpg"
         try:
             import cv2
-            cv2.imwrite(path, frame)
+            if not cv2.imwrite(str(path), frame):
+                raise OSError("OpenCV did not write the frame")
+            if not path.is_file() or path.stat().st_size == 0:
+                raise OSError("The saved frame is missing or empty")
         except Exception:
-            open(path, "a").close()
-        return path
+            logger.warning("Could not save evidence frame %s", path, exc_info=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove incomplete evidence frame %s", path)
+            return ""
+        return str(path)
 
     def _frame_wh(self, frame):
         try:
@@ -83,7 +96,7 @@ class VisionEngine:
                     self.stats.plates_read += 1
                 self.voter.observe(track_id, reading.text, reading.conf, reading.char_confs)
             plate, conf, nvotes = self.voter.result(track_id)
-            valid = bool(plate)
+            valid = is_valid_kz(plate) if plate else False
             decision = route(conf, valid,
                              auto_thr=config.get("recognition.auto_gate", 0.85),
                              low_thr=config.get("recognition.review_gate", 0.55))
@@ -118,7 +131,7 @@ class VisionEngine:
             fee = calc_fee(total, free_min=config.get("parking.free_minutes", 15),
                            tariff=config.get("parking.tariff_per_hour", 100))
             pid = db.insert("parkings", {
-                "plate": plate or "", "plate_valid": int(bool(plate)), "conf": conf,
+                "plate": plate or "", "plate_valid": int(is_valid_kz(plate or "")), "conf": conf,
                 "camera_id": self.camera_id, "zone": rec["zone"],
                 "enter_t": rec["enter_t"], "exit_t": last_t, "duration_sec": total,
                 "paid_min": fee.paid_minutes, "amount": fee.amount,
@@ -146,7 +159,7 @@ class VisionEngine:
             if e["type"] == "detected":
                 shot = self._save_frame(frame, f"detect_{track_id}") if frame is not None else ""
                 vid = db.insert("violations", {
-                    "plate": plate or "", "plate_valid": int(bool(plate)), "conf": conf,
+                    "plate": plate or "", "plate_valid": int(is_valid_kz(plate or "")), "conf": conf,
                     "gate": decision.gate.value, "status": "detected",
                     "camera_id": self.camera_id, "zone": zone.name if zone else "",
                     "address": self._address(), "detected_t": t, "fixed_t": None,
@@ -165,7 +178,11 @@ class VisionEngine:
                 vid = self._violation_rows.get(track_id)
                 shot = self._save_frame(frame, f"fix_{track_id}") if frame is not None else ""
                 if vid:
-                    db.update("violations", vid, {"status": "fixed", "fixed_t": t, "shot_fix": shot})
+                    db.update("violations", vid, {
+                        "status": "fixed", "fixed_t": t, "shot_fix": shot,
+                        "plate": plate or "", "plate_valid": int(is_valid_kz(plate or "")),
+                        "conf": conf, "gate": decision.gate.value,
+                    })
                     self._notify_violation(vid, plate, t, shot)
                     out.append({"type": "fixed", "id": vid, "plate": plate})
         return out
@@ -185,7 +202,7 @@ class VisionEngine:
                            tariff=config.get("parking.tariff_per_hour", 100))
             shot_out = self._save_frame(frame, f"out_{track_id}") if frame is not None else ""
             pid = db.insert("parkings", {
-                "plate": plate or "", "plate_valid": int(bool(plate)), "conf": conf,
+                "plate": plate or "", "plate_valid": int(is_valid_kz(plate or "")), "conf": conf,
                 "camera_id": self.camera_id, "zone": open_rec["zone"],
                 "enter_t": open_rec["enter_t"], "exit_t": t, "duration_sec": total,
                 "paid_min": fee.paid_minutes, "amount": fee.amount,

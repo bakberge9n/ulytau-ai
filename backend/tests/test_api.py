@@ -1,0 +1,224 @@
+import json
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import auth, config, db
+from backend.app.main import app
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def login(client, username="operator"):
+    response = client.post("/api/login", json={"username": username, "password": username + "-test"})
+    assert response.status_code == 200
+    return {"Authorization": "Bearer " + response.json()["token"]}
+
+
+def violation_row(**changes):
+    row = dict(plate="689 BAK 20", plate_valid=1, conf=0.9, gate="auto", status="fixed",
+               camera_id="CAM-01", zone="Test zone", address="Test address", detected_t=100,
+               fixed_t=160, cleared_t=None, shot_detect=None, shot_fix=None, hour=0, created_at=100)
+    row.update(changes)
+    return db.insert("violations", row)
+
+
+def parking_row(**changes):
+    row = dict(plate="123 ABC 20", plate_valid=1, conf=0.9, camera_id="CAM-02", zone="Parking",
+               enter_t=100, exit_t=1000, duration_sec=900, paid_min=0, amount=0,
+               shot_in=None, shot_out=None, sent=0, hour=0, created_at=1000)
+    row.update(changes)
+    return db.insert("parkings", row)
+
+
+@pytest.mark.parametrize("url", [
+    "/api/violations", "/api/violations/1", "/api/violations/1/evidence/detected",
+    "/api/parkings", "/api/parkings/1", "/api/parkings/1/evidence/enter",
+    "/api/analytics", "/api/settings", "/api/learning/stats",
+])
+def test_private_routes_require_valid_token(client, url):
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers={"Authorization": "Bearer invalid"}).status_code == 401
+
+
+def test_login_and_empty_database_do_not_generate_events(client):
+    assert client.post("/api/login", json={"username": "operator", "password": "wrong"}).status_code == 401
+    headers = login(client)
+    assert client.get("/api/violations", headers=headers).json() == []
+    assert client.get("/api/parkings", headers=headers).json() == []
+    totals = client.get("/api/analytics", headers=headers).json()
+    assert totals["violations_detected"] == 0
+    assert totals["violations_fixed"] == 0
+    assert totals["parking_revenue"] == 0
+    assert client.get("/api/health").json()["vision_status"] == "not_reported"
+
+
+def test_unicode_passwords_are_verified_without_server_errors(client, monkeypatch):
+    assert client.post("/api/login", json={"username": "operator", "password": "неверный пароль"}).status_code == 401
+    monkeypatch.setitem(auth.USERS, "operator", "пароль-только-для-теста")
+    assert client.post("/api/login", json={"username": "operator", "password": "пароль-только-для-теста"}).status_code == 200
+
+
+def test_period_camera_filters_share_analytics_boundaries(client):
+    first = violation_row(detected_t=100)
+    cured = violation_row(detected_t=150, status="cured", fixed_t=None, cleared_t=180)
+    second = violation_row(detected_t=199)
+    violation_row(detected_t=99)
+    violation_row(detected_t=200)
+    violation_row(detected_t=110, camera_id="CAM-02")
+    params = {"from_t": 100, "to_t": 200, "camera_id": "CAM-01"}
+    headers = login(client)
+    rows = client.get("/api/violations", params=params, headers=headers).json()
+    assert {row["id"] for row in rows} == {first, cured, second}
+    totals = client.get("/api/analytics", params=params, headers=headers).json()
+    assert totals["violations_detected"] == 3
+    assert totals["violations_fixed"] == 2
+    assert totals["violations_cured"] == 1
+    assert totals["cured_pct"] == 33.3
+    assert totals["repeat_offenders"] == 1
+    assert totals["by_camera"] == {"CAM-01": 2}
+    assert totals["by_hour"] == {"0": 2}
+    filtered = client.get("/api/violations", params=dict(params, q="BAK", status="cured"), headers=headers).json()
+    assert [row["id"] for row in filtered] == [cured]
+
+
+def test_invalid_and_unknown_plates_do_not_count_as_repeat_offenders(client):
+    for _ in range(2):
+        violation_row(plate="689 BAK 99", plate_valid=0)
+        violation_row(plate="", plate_valid=0)
+    assert client.get("/api/analytics", headers=login(client)).json()["repeat_offenders"] == 0
+
+
+def test_parking_period_uses_entry_time_and_camera(client):
+    included = parking_row(enter_t=100, exit_t=5000, amount=100)
+    parking_row(enter_t=200, amount=200)
+    parking_row(enter_t=150, camera_id="CAM-01", amount=300)
+    headers = login(client)
+    params = {"from_t": 100, "to_t": 200, "camera_id": "CAM-02"}
+    rows = client.get("/api/parkings", params=params, headers=headers).json()
+    assert [row["id"] for row in rows] == [included]
+    assert client.get(f"/api/parkings/{included}", headers=headers).json()["amount"] == 100
+    totals = client.get("/api/analytics", params=params, headers=headers).json()
+    assert totals["parking_count"] == 1
+    assert totals["parking_revenue"] == 100
+
+
+@pytest.mark.parametrize("params", [
+    {"from_t": 200, "to_t": 100}, {"from_t": 100, "to_t": 100},
+    {"from_t": "nan"}, {"to_t": "inf"}, {"from_t": -1},
+])
+def test_invalid_period_is_rejected(client, params):
+    assert client.get("/api/analytics", params=params, headers=login(client)).status_code == 422
+
+
+def test_settings_never_disclose_secrets_and_roundtrip_preserves_references(client, app_state, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "synthetic-telegram-secret")
+    monkeypatch.setenv("SMTP_PASSWORD", "synthetic-smtp-secret")
+    raw = json.loads(app_state.config_path.read_text())
+    raw["cameras"][0]["stream_url"] = "rtsp://synthetic-user:synthetic-pass@camera.example/stream"
+    app_state.config_path.write_text(json.dumps(raw))
+    config.load(force=True)
+    public = client.get("/api/settings", headers=login(client)).json()
+    encoded = json.dumps(public)
+    for forbidden in ("synthetic-", "stream_url", "telegram_bot_token", "smtp", "notifications"):
+        assert forbidden not in encoded
+    public["yellow_line"]["threshold_n_sec"] = 125
+    assert client.put("/api/settings", headers=login(client), json=public).status_code == 403
+    response = client.put("/api/settings", headers=login(client, "admin"), json=public)
+    assert response.status_code == 200
+    assert response.json()["worker_restart_required"] is True
+    saved = json.loads(app_state.config_path.read_text())
+    assert saved["notifications"] == raw["notifications"]
+    assert saved["cameras"][0]["stream_url"] == raw["cameras"][0]["stream_url"]
+    assert saved["yellow_line"]["threshold_n_sec"] == 125
+    assert saved["recognition"] == raw["recognition"]
+    assert "synthetic-telegram-secret" not in app_state.config_path.read_text()
+
+
+@pytest.mark.parametrize("payload", [
+    {"notifications": {"telegram_bot_token": "do-not-store"}},
+    {"yellow_line": {"threshold_n_sec": -1}},
+    {"yellow_line": {"unexpected": 12}},
+    {"zones": [{"id": "z", "name": "z", "kind": "forbidden", "camera_id": "missing",
+                 "polygon": [[0, 0], [1, 0], [1, 1]]}]},
+    {"zones": [{"id": "z", "name": "z", "kind": "forbidden", "camera_id": "CAM-01",
+                 "polygon": [[0, 0], [1, 0], [2, 1]]}]},
+    {"zones": [{"id": "z", "name": "z", "kind": "forbidden", "camera_id": "CAM-01",
+                 "polygon": [[0, 0], [0.5, 0.5], [1, 1]]}]},
+])
+def test_invalid_settings_cannot_replace_configuration(client, app_state, payload):
+    before = app_state.config_path.read_bytes()
+    assert client.put("/api/settings", headers=login(client, "admin"), json=payload).status_code == 422
+    assert app_state.config_path.read_bytes() == before
+
+
+def test_public_settings_cannot_resolve_arbitrary_environment_variables(client, app_state, monkeypatch):
+    monkeypatch.setenv("ULYTAU_REVIEW_SECRET", "synthetic-do-not-disclose")
+    raw = json.loads(app_state.config_path.read_text())
+    raw["zones"][0]["name"] = "ENV:ULYTAU_REVIEW_SECRET"
+    app_state.config_path.write_text(json.dumps(raw))
+    public = client.get("/api/settings", headers=login(client)).json()
+    assert "synthetic-do-not-disclose" not in json.dumps(public)
+    assert public["zones"][0]["name"] == "ENV:ULYTAU_REVIEW_SECRET"
+    before = app_state.config_path.read_bytes()
+    assert client.put("/api/settings", headers=login(client, "admin"), json=public).status_code == 422
+    assert app_state.config_path.read_bytes() == before
+
+
+def test_evidence_requires_login_and_returns_the_actual_frame(client, app_state):
+    frame = np.full((12, 18, 3), 80, dtype=np.uint8)
+    path = app_state.frames / "detected.jpg"
+    assert cv2.imwrite(str(path), frame)
+    vid = violation_row(shot_detect=str(path))
+    pid = parking_row(shot_in=str(path))
+    headers = login(client)
+    record = client.get(f"/api/violations/{vid}", headers=headers).json()
+    url = f"/api/violations/{vid}/evidence/detected"
+    assert record["shot_detect"] == url
+    assert str(app_state.frames) not in json.dumps(record)
+    assert client.get(url).status_code == 401
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200
+    assert response.content == path.read_bytes()
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert client.get(f"/api/violations/{vid}/evidence/fixed", headers=headers).status_code == 404
+    assert client.get(f"/api/parkings/{pid}/evidence/enter", headers=headers).content == path.read_bytes()
+
+
+@pytest.mark.parametrize("kind", ["missing", "empty", "not-jpeg", "outside", "symlink"])
+def test_evidence_never_serves_invalid_or_outside_files(client, app_state, tmp_path, kind):
+    path = app_state.frames / "candidate.jpg"
+    if kind == "empty":
+        path.touch()
+    elif kind == "not-jpeg":
+        path.write_text("not an image")
+    elif kind in ("outside", "symlink"):
+        outside = tmp_path / "private.jpg"
+        assert cv2.imwrite(str(outside), np.zeros((4, 4, 3), dtype=np.uint8))
+        if kind == "symlink":
+            path.symlink_to(outside)
+        else:
+            path = outside
+    vid = violation_row(shot_detect=str(path))
+    response = client.get(f"/api/violations/{vid}/evidence/detected", headers=login(client))
+    assert response.status_code == 404
+
+
+def test_unknown_record_and_evidence_kind_return_404(client):
+    headers = login(client)
+    assert client.get("/api/violations/123", headers=headers).status_code == 404
+    assert client.get("/api/parkings/123", headers=headers).status_code == 404
+    assert client.get("/api/violations/123/evidence/config", headers=headers).status_code == 404
+
+
+def test_text_search_is_parameterized(client):
+    violation_row()
+    rows = client.get("/api/violations", params={"q": "' OR 1=1 --"}, headers=login(client)).json()
+    assert rows == []
