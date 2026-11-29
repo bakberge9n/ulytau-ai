@@ -101,15 +101,16 @@ def run(chromium: str | None, screenshots: Path | None):
                         connection.execute(sql, ("689 BAK 99", 0, 0.95, "defer", "detected", "CAM-TEST-02",
                             "Synthetic second zone", "Synthetic test address", start + 600,
                             None, None, int((start + 600) // 3600) % 24, start + 600))
-                    page.locator("#refreshButton").click()
-                    expect(page.locator("#journalBody tr[data-record-id]")).to_have_count(2)
+                    # The next polling cycle must discover real database rows without a button click.
+                    expect(page.locator("#journalBody tr[data-record-id]")).to_have_count(2, timeout=12000)
+                    checks.append("polling_reads_inserted_database_records")
                     expect(page.locator('#journalBody tr[data-record-id="2"]')).to_contain_text("Не подтверждён")
                     page.locator('button[data-open-record="1"]').click()
                     expect(page.locator("#evidence-detected")).to_be_visible()
                     expect(page.locator('figure[data-evidence="fixed"] .placeholder[data-state="missing"]')).to_be_visible()
                     expect(page.locator("#recordBody")).to_contain_text('<img src=x onerror="window.uiInjected=1">')
                     assert page.evaluate("window.uiInjected === undefined")
-                    assert page.locator("#evidence-detected").evaluate("img => img.naturalWidth") == 320
+                    expect(page.locator("#evidence-detected")).to_have_js_property("naturalWidth", 320)
                     if screenshots:
                         screenshots.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(screenshots / "live-card.png"), full_page=True)
@@ -140,10 +141,16 @@ def run(chromium: str | None, screenshots: Path | None):
                         page.screenshot(path=str(screenshots / "live-mobile.png"), full_page=True)
                     checks.append("mobile_layout_without_page_overflow")
 
+                    expect(page.locator("#hourBars .hour-column")).to_have_count(24)
                     context.route("**/api/violations?*", lambda route: route.abort())
-                    page.locator("#refreshButton").click()
+                    page.locator("#fromTime").fill(datetime.fromtimestamp(start + 1200, zone).strftime("%Y-%m-%dT%H:%M"))
+                    page.locator("#applyFilters").click()
                     expect(page.locator("#requestError")).to_be_visible()
                     expect(page.locator("#connectionStatus")).to_contain_text("ошибка")
+                    expect(page.locator("#hourBars .hour-column")).to_have_count(0)
+                    expect(page.locator("#hourlyNote")).to_contain_text("ещё не загружены")
+                    expect(page.locator("#stats .stat-value")).to_have_text(["—", "—", "—", "—"])
+                    checks.append("failed_filter_change_does_not_show_previous_hourly_data")
                     assert "seedHistory" not in page.content()
                     context.unroute("**/api/violations?*")
                     context.route("**/api/analytics?*", lambda route: route.fulfill(
@@ -152,6 +159,24 @@ def run(chromium: str | None, screenshots: Path | None):
                     expect(page.locator("#loginScreen")).to_be_visible()
                     expect(page.locator("#dashboard")).to_be_hidden()
                     checks.append("api_failure_and_session_expiry_without_demo_fallback")
+
+                    context.unroute("**/api/analytics?*")
+                    context.route("**/api/settings", lambda route: route.fulfill(
+                        status=503, content_type="application/json", body='{"detail":"Test unavailable configuration"}'))
+                    page.locator("#password").fill("browser-test-password")
+                    page.locator("#loginButton").click()
+                    expect(page.locator("#connectionStatus")).to_contain_text("доступен")
+                    expect(page.locator("#cameraList")).to_contain_text("Конфигурация недоступна")
+                    expect(page.locator("#cameraCount")).to_have_text("—")
+                    expect(page.locator("#cameraFilter")).to_be_disabled()
+                    expect(page.locator("#settingsSummary dd")).to_have_text("Недоступны")
+                    page.locator("#tab-parking").click()
+                    expect(page.locator("#pageTitle")).to_have_text("Smart Parking")
+                    expect(page.locator("#cameraList")).to_contain_text("Конфигурация недоступна")
+                    expect(page.locator("#cameraCount")).to_have_text("—")
+                    expect(page.locator("#cameraFilter")).to_be_disabled()
+                    expect(page.locator("#settingsSummary dd")).to_have_text("Недоступны")
+                    checks.append("unavailable_configuration_stays_unknown_after_module_switch")
                     assert not errors, errors
                     browser.close()
             except Exception:
