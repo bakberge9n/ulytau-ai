@@ -166,7 +166,11 @@
     <button class="tab" id="tab-sp" onclick="switchModule('sp')"><span class="dot">●</span> Smart Parking</button>
   </div>
   <div class="spacer"></div>
-  <span class="chip">🎥 <span data-i="camlbl">Камера</span>: <b id="camId">CAM-01</b></span>
+  <span class="chip">🎥 <span data-i="camlbl">Камера</span>:
+    <select id="camSelect" onchange="setActiveCam(this.value)" style="background:transparent;border:none;color:var(--txt);font-weight:700;font-size:12px;cursor:pointer"></select>
+  </span>
+  <button class="ghost" onclick="openCams()" style="padding:7px 12px">➕ <span data-i="managecams">Камеры</span></button>
+  <span class="chip" id="camId" style="display:none">CAM-01</span>
   <span class="chip">🧠 YOLOv8 + EasyOCR <span style="color:var(--green)">●</span></span>
   <div class="lang">
     <button id="l-ru" class="active" onclick="setLang('ru')">RU</button>
@@ -212,6 +216,7 @@
       <div class="toolbar">
         <input id="search" placeholder="Поиск по ГРНЗ…" oninput="renderJournal()" style="flex:1;min-width:120px;background:#0c1424;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:7px 10px;font-size:12.5px">
         <select id="statusFilter" onchange="renderJournal()"><option value="">Все статусы</option></select>
+        <select id="camFilter" onchange="renderJournal()"><option value="">Все камеры</option></select>
         <button class="ghost small" onclick="exportCSV()">⬇ Excel/CSV</button>
         <button class="ghost small" onclick="exportPDF()">⬇ PDF</button>
       </div>
@@ -273,12 +278,12 @@ const I18N = {
     enter:"Войти в систему",demohint:"Демо-доступ: operator / ulytau2026 · Доступ к журналам и кадрам только после входа.",
     camlbl:"Камера",camtitle:"Видеопоток камеры",speed:"Скорость",speedc:"Скорость",start:"Старт",stop:"Пауза",
     drawzone:"Нарисовать зону",clearzones:"Очистить зоны",thr:"Порог N, сек",settings:"Настройки",
-    analytics:"Аналитика и сводные данные",notif:"Оповещения",about:"О системе / стек",logout:"Выйти",learn:"Самообучение (active learning)",map:"Карта нарушений по камерам"},
+    analytics:"Аналитика и сводные данные",notif:"Оповещения",about:"О системе / стек",logout:"Выйти",learn:"Самообучение (active learning)",map:"Карта нарушений по камерам",managecams:"Камеры"},
   kz:{loginsub:"ЖИ негізіндегі ЖҚЕ және тұрақ бақылау платформасы · Ұлытау ЦТБ",user:"Логин",pass:"Құпиясөз",
     enter:"Жүйеге кіру",demohint:"Демо-қолжетімділік: operator / ulytau2026 · Журналдар мен кадрларға тек кіргеннен кейін.",
     camlbl:"Камера",camtitle:"Камера бейне ағыны",speed:"Жылдамдық",speedc:"Жылдамдық",start:"Бастау",stop:"Кідірту",
     drawzone:"Аймақ салу",clearzones:"Аймақтарды тазарту",thr:"Табалдырық N, сек",settings:"Баптаулар",
-    analytics:"Аналитика және жиынтық",notif:"Хабарламалар",about:"Жүйе туралы / стек",logout:"Шығу",learn:"Өзін-өзі оқыту (active learning)",map:"Камералар бойынша бұзушылықтар картасы"}
+    analytics:"Аналитика және жиынтық",notif:"Хабарламалар",about:"Жүйе туралы / стек",logout:"Шығу",learn:"Өзін-өзі оқыту (active learning)",map:"Камералар бойынша бұзушылықтар картасы",managecams:"Камералар"}
 };
 let lang='ru';
 function setLang(l){lang=l;document.getElementById('l-ru').classList.toggle('active',l==='ru');
@@ -602,16 +607,21 @@ function notify(mod,kind,rec,car){
 
 function renderAll(){ renderJournal(); renderStats(); renderFeed(); renderLearning(); renderMap(); }
 
-const CAMERAS=[
-  {id:'CAM-01', addr:'пр. Алашахана, 23', lat:47.788, lng:67.700, live:true, base:0, sx:430, sy:170},
-  {id:'CAM-02', addr:'ул. Мира (платная парковка)', lat:47.783, lng:67.712, base:8, sx:585, sy:120},
-  {id:'CAM-03', addr:'ул. Гагарина, 11', lat:47.779, lng:67.695, base:3, sx:300, sy:235},
-  {id:'CAM-04', addr:'пр. Независимости, 4', lat:47.792, lng:67.715, base:14, sx:645, sy:235},
-  {id:'CAM-05', addr:'ул. Сейфуллина, 30', lat:47.775, lng:67.708, base:6, sx:205, sy:135},
+let CAMS=[
+  {id:'CAM-01', addr:'пр. Алашахана, 23', role:'yellow_line', rtsp:'rtsp://cam/Streaming/Channels/101', lat:47.788, lng:67.700, sx:430, sy:170},
+  {id:'CAM-02', addr:'ул. Мира, платная парковка', role:'parking', rtsp:'rtsp://cam/Streaming/Channels/201', lat:47.783, lng:67.712, sx:585, sy:120},
+  {id:'CAM-03', addr:'ул. Гагарина, 11', role:'yellow_line', rtsp:'', lat:47.779, lng:67.695, sx:300, sy:235},
+  {id:'CAM-04', addr:'пр. Независимости, 4', role:'yellow_line', rtsp:'', lat:47.792, lng:67.715, sx:645, sy:235},
+  {id:'CAM-05', addr:'ул. Сейфуллина, 30', role:'yellow_line', rtsp:'', lat:47.775, lng:67.708, sx:205, sy:135},
 ];
+let activeCam='CAM-01';
+function camById(id){ return CAMS.find(c=>c.id===id); }
+function camsOfModule(){ return CAMS.filter(c=> module==='ylg' ? c.role==='yellow_line' : c.role==='parking'); }
 let _map=null, _mapLayer=null, _mapReady=false, _tilesOk=false;
 function camCount(c){
-  return c.live ? violations.filter(v=>v.status==='fixed').length : c.base;
+  return c.role==='parking'
+    ? parkings.filter(p=>p.camId===c.id).length
+    : violations.filter(v=>v.camId===c.id && v.status==='fixed').length;
 }
 function camColor(n){ return n>=12?'#ff4d5e':n>=6?'#ff7a1a':n>=1?'#ffd23f':'#4aa8ff'; }
 function useFallbackMap(){
@@ -640,18 +650,21 @@ function initMap(){
   }catch(e){ useFallbackMap(); }
 }
 function renderMap(){
-  const total=CAMERAS.reduce((s,c)=>s+camCount(c),0);
+  const cams=camsOfModule();
+  const total=cams.reduce((s,c)=>s+camCount(c),0);
+  const unit=module==='ylg'?'нарушений':'стоянок';
   document.getElementById('mapLegend').innerHTML=
-    `Точки — камеры по адресам, размер и цвет — число зафиксированных нарушений. Всего по сети: <b>${total}</b>. `+
-    `<span style="color:#ffd23f">●</span> мало · <span style="color:#ff7a1a">●</span> средне · <span style="color:#ff4d5e">●</span> много. CAM-01 обновляется в реальном времени.`;
+    `Точки — камеры по адресам, размер и цвет — число событий (${unit}). Всего по сети: <b>${total}</b> с ${cams.length} камер. `+
+    `<span style="color:#ffd23f">●</span> мало · <span style="color:#ff7a1a">●</span> средне · <span style="color:#ff4d5e">●</span> много. Активная камера обновляется в реальном времени.`;
   if(_mapReady && _mapLayer){
     _mapLayer.clearLayers();
-    CAMERAS.forEach(c=>{
-      const n=camCount(c), r=9+Math.min(26,n*1.6);
-      const mk=L.circleMarker([c.lat,c.lng],{radius:r,color:camColor(n),weight:2.5,
+    cams.forEach(c=>{
+      const n=camCount(c), r=9+Math.min(26,n*1.6), isA=c.id===activeCam;
+      const mk=L.circleMarker([c.lat,c.lng],{radius:r,color:isA?'#ff7a1a':camColor(n),weight:isA?3.5:2.5,
         fillColor:camColor(n),fillOpacity:.5}).addTo(_mapLayer);
       mk.bindTooltip(String(n),{permanent:true,direction:'center',className:'cam-tip'});
-      mk.bindPopup(`<b>${c.id}</b>${c.live?' · активная (реальное время)':''}<br>${c.addr}<br>Нарушений: <b>${n}</b>`);
+      mk.bindPopup(`<b>${c.id}</b>${isA?' · активная (реальное время)':''}<br>${c.addr}<br>Событий: <b>${n}</b>`);
+      mk.on('click',()=>setActiveCam(c.id));
     });
   } else {
     renderMapFallback();
@@ -675,12 +688,12 @@ function renderMapFallback(){
   g+='<text x="20" y="52" fill="#8ea0c4" font-size="12" font-family="system-ui">область Ұлытау</text>';
   g+='<g transform="translate(715,40)"><circle r="16" fill="#0b1424" stroke="#2a3c5e"/><path d="M0 -12 L5 4 L0 0 L-5 4 Z" fill="#ff7a1a"/><text y="20" text-anchor="middle" fill="#8ea0c4" font-size="9" font-family="system-ui">С</text></g>';
   // камеры
-  CAMERAS.forEach(c=>{
-    const n=camCount(c), r=10+Math.min(26,n*1.4), col=camColor(n);
-    if(c.live){ g+=`<circle cx="${c.sx}" cy="${c.sy}" r="${r+8}" fill="none" stroke="${col}" stroke-width="2" opacity="0.5"><animate attributeName="r" from="${r}" to="${r+16}" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" from="0.6" to="0" dur="1.6s" repeatCount="indefinite"/></circle>`; }
-    g+=`<circle cx="${c.sx}" cy="${c.sy}" r="${r}" fill="${col}" fill-opacity="0.45" stroke="${col}" stroke-width="2.5"/>`;
+  camsOfModule().forEach(c=>{
+    const n=camCount(c), r=10+Math.min(26,n*1.4), col=camColor(n), isA=c.id===activeCam;
+    if(isA){ g+=`<circle cx="${c.sx}" cy="${c.sy}" r="${r+8}" fill="none" stroke="#ff7a1a" stroke-width="2" opacity="0.5"><animate attributeName="r" from="${r}" to="${r+16}" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" from="0.6" to="0" dur="1.6s" repeatCount="indefinite"/></circle>`; }
+    g+=`<circle cx="${c.sx}" cy="${c.sy}" r="${r}" fill="${col}" fill-opacity="0.45" stroke="${isA?'#ff7a1a':col}" stroke-width="${isA?3:2.5}" style="cursor:pointer" onclick="setActiveCam('${c.id}')"/>`;
     g+=`<text x="${c.sx}" y="${c.sy+4}" text-anchor="middle" class="cam-dot-lbl">${n}</text>`;
-    g+=`<text x="${c.sx}" y="${c.sy+r+15}" text-anchor="middle" fill="#9fb0d0" font-size="11" font-family="system-ui">${c.id}${c.live?' ●':''}</text>`;
+    g+=`<text x="${c.sx}" y="${c.sy+r+15}" text-anchor="middle" fill="#9fb0d0" font-size="11" font-family="system-ui">${c.id}${isA?' ●':''}</text>`;
   });
   svg.innerHTML=g;
 }
@@ -712,29 +725,42 @@ function renderJournal(){
   const thead=document.querySelector('#journal thead'), tbody=document.querySelector('#journal tbody');
   const q=(document.getElementById('search').value||'').toUpperCase().trim();
   const sf=document.getElementById('statusFilter').value;
+  const cf=document.getElementById('camFilter').value;
+  const camSel=document.getElementById('camFilter');
+  const wantCams=camsOfModule().map(c=>c.id).join(',');
+  if(camSel.dataset.cams!==wantCams){
+    const keep=camSel.value;
+    camSel.innerHTML='<option value="">Все камеры</option>'+camsOfModule().map(c=>`<option value="${c.id}">${c.id}</option>`).join('');
+    camSel.value = camsOfModule().some(c=>c.id===keep)?keep:'';
+    camSel.dataset.cams=wantCams;
+  }
   if(module==='ylg'){
     document.getElementById('journalTitle').textContent='📋 Журнал нарушений (Yellow Line Guard)';
-    thead.innerHTML=`<tr><th>№</th><th>ГРНЗ</th><th>Уверенность</th><th>Статус</th><th>Обнаружено</th><th>Зафиксир.</th><th></th></tr>`;
+    thead.innerHTML=`<tr><th>№</th><th>ГРНЗ</th><th>Камера</th><th>Увер.</th><th>Статус</th><th>Обнаружено</th><th>Зафиксир.</th><th></th></tr>`;
     let rows=violations.slice().reverse();
     if(q) rows=rows.filter(v=>(v.plate||'').toUpperCase().includes(q));
     if(sf) rows=rows.filter(v=>v.status===sf);
+    if(cf) rows=rows.filter(v=>v.camId===cf);
     tbody.innerHTML=rows.map(v=>`<tr>
       <td>${v.evt}</td>
       <td><span class="plate ${v.plate?'':'unread'}">${v.plate||'не распознан'}</span>${v.corrected?' ✎':''}</td>
+      <td style="font-size:11px;color:var(--muted)">${v.camId}</td>
       <td>${confCell(v.conf,v.gate)}</td>
       <td><span class="st ${v.status}">${stLabel(v.status)}</span></td>
       <td>${fmtClock(v.detectedT)}</td>
       <td>${v.fixedT?fmtClock(v.fixedT):'—'}</td>
       <td><button class="ghost small" onclick="openCard(${v.evt})">Карточка</button></td></tr>`).join('')
-      || `<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:18px">Запустите симуляцию ▶ — события появятся здесь</td></tr>`;
+      || `<tr><td colspan="8" style="color:var(--muted);text-align:center;padding:18px">Запустите симуляцию ▶ — события появятся здесь</td></tr>`;
   } else {
     document.getElementById('journalTitle').textContent='📋 Журнал платной парковки (Smart Parking)';
-    thead.innerHTML=`<tr><th>№</th><th>ГРНЗ</th><th>Увер.</th><th>Въезд</th><th>Выезд</th><th>Длит.</th><th>Платно</th><th>Сумма</th><th>Отпр.</th><th></th></tr>`;
+    thead.innerHTML=`<tr><th>№</th><th>ГРНЗ</th><th>Камера</th><th>Увер.</th><th>Въезд</th><th>Выезд</th><th>Длит.</th><th>Платно</th><th>Сумма</th><th>Отпр.</th><th></th></tr>`;
     let rows=parkings.slice().reverse();
     if(q) rows=rows.filter(v=>(v.plate||'').toUpperCase().includes(q));
+    if(cf) rows=rows.filter(v=>v.camId===cf);
     tbody.innerHTML=rows.map(v=>`<tr>
       <td>${v.evt}</td>
       <td><span class="plate ${v.plate?'':'unread'}">${v.plate||'не распознан'}</span>${v.corrected?' ✎':''}</td>
+      <td style="font-size:11px;color:var(--muted)">${v.camId}</td>
       <td>${confCell(v.conf,v.gate)}</td>
       <td>${fmtClock(v.enterT)}</td>
       <td>${fmtClock(v.exitT)}</td>
@@ -743,7 +769,7 @@ function renderJournal(){
       <td><b>${v.amount} ₸</b></td>
       <td><span class="st sent">отправлено</span></td>
       <td><button class="ghost small" onclick="openCard(${v.evt})">Чек</button></td></tr>`).join('')
-      || `<tr><td colspan="10" style="color:var(--muted);text-align:center;padding:18px">Запустите симуляцию ▶ — записи появятся здесь</td></tr>`;
+      || `<tr><td colspan="11" style="color:var(--muted);text-align:center;padding:18px">Запустите симуляцию ▶ — записи появятся здесь</td></tr>`;
   }
   const self=document.getElementById('statusFilter');
   if(module==='ylg' && self.options.length<=1){
@@ -798,8 +824,9 @@ function renderStats(){
     const repeat=plates.filter((p,i)=>plates.indexOf(p)!==i);
     el.innerHTML=stat(total,'Зафиксировано нарушений')+stat(detected,'Всего обнаружений')
       +stat(curedPct+'%','Устранено за 1 мин')+stat(new Set(repeat).size,'Повторных нарушителей');
-    ex.innerHTML=`Разбивка по камерам: <b>${CFG.camId}</b> — ${total}. Период: текущие сутки (демо).
-      Повторные нарушители определяются по совпадению ГРНЗ. Сводный отчёт выгружается в Excel/PDF.`;
+    const brk=camsOfModule().map(c=>`${c.id}: <b>${camCount(c)}</b>`).join(' · ');
+    ex.innerHTML=`Разбивка по камерам (${camsOfModule().length}): ${brk}. Период: текущие сутки (демо).<br>
+      Повторные нарушители — по совпадению ГРНЗ. Сводный отчёт выгружается в Excel/PDF.`;
     document.getElementById('barsTitle').textContent='Зафиксированные нарушения по часам суток';
   } else {
     const total=parkings.length;
@@ -963,24 +990,158 @@ function saveSettings(){
 }
 document.getElementById('thrN').addEventListener('change',e=>{CFG.thrN=+e.target.value;renderLegend();});
 
+function applyModuleUI(){
+  document.getElementById('tab-ylg').classList.toggle('active',module==='ylg');
+  document.getElementById('tab-sp').classList.toggle('active',module==='sp');
+  document.getElementById('modeTag').innerHTML='<b>'+(module==='ylg'?'Yellow Line Guard':'Smart Parking')+'</b>';
+  document.getElementById('thrWrap').style.display=module==='ylg'?'':'none';
+}
 function switchModule(m){
   module=m;
-  document.getElementById('tab-ylg').classList.toggle('active',m==='ylg');
-  document.getElementById('tab-sp').classList.toggle('active',m==='sp');
-  document.getElementById('modeTag').innerHTML='<b>'+(m==='ylg'?'Yellow Line Guard':'Smart Parking')+'</b>';
-  document.getElementById('thrWrap').style.display=m==='ylg'?'':'none';
-  cars=[]; defaultZones(); render();
+  const cams=camsOfModule();
+  activeCam = cams.length?cams[0].id:activeCam;
+  const c=camById(activeCam); if(c){ CFG.camId=c.id; CFG.address=c.addr; document.getElementById('camId').textContent=c.id; }
+  applyModuleUI(); cars=[]; defaultZones(); renderCamSelect(); render();
   toast(m==='ylg'?'Модуль: Yellow Line Guard — контроль жёлтой линии':'Модуль: Smart Parking — платная парковка');
+}
+function setActiveCam(id){
+  const c=camById(id); if(!c) return;
+  const need=c.role==='parking'?'sp':'ylg';
+  if(module!==need){ module=need; applyModuleUI(); }
+  activeCam=id; CFG.camId=c.id; CFG.address=c.addr;
+  document.getElementById('camId').textContent=c.id;
+  cars=[]; defaultZones(); renderCamSelect(); render();
+  toast('Активная камера: '+c.id+' · '+c.addr);
+}
+function renderCamSelect(){
+  const sel=document.getElementById('camSelect');
+  sel.innerHTML=camsOfModule().map(c=>`<option value="${c.id}" ${c.id===activeCam?'selected':''}>${c.id} · ${c.addr}</option>`).join('');
+}
+
+// ---------- кадр-заглушка для архивных/фоновых событий ----------
+function placeholderShot(text){
+  const cc=document.createElement('canvas'); cc.width=240; cc.height=140;
+  const x=cc.getContext('2d');
+  x.fillStyle='#0c1424'; x.fillRect(0,0,240,140);
+  x.strokeStyle='#24324e'; x.strokeRect(4,4,232,132);
+  x.fillStyle='#8ea0c4'; x.font='12px system-ui'; x.fillText('Кадр камеры (архив)',12,24);
+  x.fillStyle='#e8eefb'; x.font='bold 20px "Courier New",monospace'; x.fillText(text||'не распознан',12,82);
+  return cc.toDataURL('image/jpeg',0.6);
+}
+
+// ---------- событие с НЕактивной камеры (данные на общий дашборд) ----------
+function emitEvent(cam, atTime){
+  const unread=Math.random()<0.12, plate=unread?null:kzPlate();
+  const conf=genConf(unread), gate=gateOf(conf,!!plate);
+  if(cam.role==='yellow_line'){
+    const shot=placeholderShot(plate||'не распознан');
+    const v={evt:eventSeq++, plate, status:'fixed', conf, gate, corrected:false,
+      camId:cam.id, zone:'Зона 1 (жёлтая линия)', address:cam.addr,
+      detectedT:atTime, fixedT:atTime+60, clearedT:null,
+      shotDetect:shot, shotFix:shot, hour:Math.floor(atTime/3600)%24, carRef:0};
+    if(gate!=='AUTO') learnPool.push(v);
+    violations.push(v); hourHist[v.hour]++; return v;
+  } else {
+    const dur=(5+Math.random()*180)*60, fee=calcFee(dur), shot=placeholderShot(plate||'не распознан');
+    const rec={evt:eventSeq++, plate, conf, gate, corrected:false,
+      zone:'Платная зона A', camId:cam.id, enterT:atTime, exitT:atTime+dur,
+      durationSec:dur, paidMin:fee.paidMin, amount:fee.amount,
+      shotIn:shot, shotOut:shot, sent:true, hour:Math.floor(atTime/3600)%24};
+    if(gate!=='AUTO') learnPool.push(rec);
+    parkings.push(rec); hourHist[rec.hour]++; return rec;
+  }
+}
+function seedHistory(){
+  CAMS.forEach(cam=>{
+    if(cam.id===activeCam) return;
+    const base = cam.role==='parking'? 4+Math.floor(Math.random()*8) : 2+Math.floor(Math.random()*13);
+    for(let i=0;i<base;i++) emitEvent(cam, 8*3600 - Math.random()*6*3600);
+  });
+}
+let _emitTimer=null;
+function startEmitters(){
+  if(_emitTimer) clearInterval(_emitTimer);
+  _emitTimer=setInterval(()=>{
+    if(!simOn) return;
+    const others=CAMS.filter(c=>c.id!==activeCam);
+    if(!others.length) return;
+    const cam=others[Math.floor(Math.random()*others.length)];
+    const rec=emitEvent(cam, simTime);
+    notifications.unshift({
+      title: cam.role==='parking'?'Запись о платной стоянке':'⚠ Нарушение зафиксировано',
+      msg:`${rec.plate||'номер не распознан'} · ${cam.id} · ${cam.addr}`,
+      img: cam.role==='parking'?rec.shotOut:rec.shotFix, chan:'Telegram', t:simTime, ref:rec});
+    renderAll();
+  }, 4000);
+}
+
+// ---------- управление камерами ----------
+function openCams(){
+  const rows=CAMS.map(c=>`<tr>
+    <td><b>${c.id}</b>${c.id===activeCam?' <span class="gate AUTO">актив.</span>':''}</td>
+    <td>${c.addr}</td>
+    <td>${c.role==='parking'?'Парковка':'Жёлтая линия'}</td>
+    <td style="font-size:11px;color:var(--muted)">${c.rtsp||'—'}</td>
+    <td>${camCount(c)}</td>
+    <td><button class="ghost small" onclick="setActiveCam('${c.id}');closeModal()">Открыть</button>
+        <button class="ghost small" onclick="deleteCam('${c.id}')">🗑</button></td></tr>`).join('');
+  const html=`<div class="inner" style="width:720px"><h3>🎥 Камеры сети <span class="k" style="margin-left:auto"></span><button class="ghost small" onclick="closeModal()">✕</button></h3>
+    <div class="pad">
+      <table style="margin-bottom:14px"><tr><th>ID</th><th>Адрес</th><th>Роль</th><th>RTSP-поток</th><th>Событий</th><th></th></tr>${rows}</table>
+      <div style="border-top:1px solid var(--line);padding-top:12px">
+        <h3 style="font-size:14px;margin-bottom:10px">➕ Добавить камеру</h3>
+        <div class="kv">
+          <div class="k">ID камеры</div><div><input id="nc_id" value="CAM-0${CAMS.length+1}"></div>
+          <div class="k">Адрес (что в кадре)</div><div><input id="nc_addr" placeholder="ул. …, что видит камера" style="width:100%"></div>
+          <div class="k">RTSP-поток</div><div><input id="nc_rtsp" placeholder="rtsp://логин:пароль@host:554/…" style="width:100%"></div>
+          <div class="k">Роль</div><div><select id="nc_role"><option value="yellow_line">Жёлтая линия (нарушения)</option><option value="parking">Платная парковка</option></select></div>
+        </div>
+        <button class="btn" style="width:auto;padding:9px 16px" onclick="addCam()">Добавить камеру</button>
+        <div class="mini" style="margin-top:10px">В демо новая камера сразу начинает присылать данные на дашборд (симуляция). У заказчика по этому RTSP поднимается воркер детекции на реальный поток.</div>
+      </div>
+    </div></div>`;
+  const m=document.createElement('div'); m.className='modal'; m.id='modal'; m.innerHTML=html;
+  m.addEventListener('click',e=>{if(e.target===m)closeModal();});
+  document.body.appendChild(m);
+}
+function addCam(){
+  const id=(document.getElementById('nc_id').value||'').trim();
+  const addr=(document.getElementById('nc_addr').value||'').trim();
+  const rtsp=(document.getElementById('nc_rtsp').value||'').trim();
+  const role=document.getElementById('nc_role').value;
+  if(!id||!addr){ toast('Укажите ID и адрес камеры'); return; }
+  if(camById(id)){ toast('Камера с таким ID уже есть'); return; }
+  const lat=47.775+Math.random()*0.02, lng=67.690+Math.random()*0.03;
+  const sx=180+Math.random()*460, sy=90+Math.random()*180;
+  const cam={id,addr,role,rtsp,lat,lng,sx,sy};
+  CAMS.push(cam);
+  for(let i=0;i<(role==='parking'?3:2);i++) emitEvent(cam, 8*3600 - Math.random()*4*3600);
+  closeModal();
+  if((role==='yellow_line')===(module==='ylg')) { renderCamSelect(); }
+  render();
+  toast('Камера '+id+' добавлена → данные идут на дашборд');
+}
+function deleteCam(id){
+  if(CAMS.length<=1){ toast('Нельзя удалить последнюю камеру'); return; }
+  CAMS=CAMS.filter(c=>c.id!==id);
+  violations=violations.filter(v=>v.camId!==id);
+  parkings=parkings.filter(p=>p.camId!==id);
+  if(activeCam===id){ const cams=camsOfModule(); activeCam=(cams[0]||CAMS[0]).id; const c=camById(activeCam); if(c){CFG.camId=c.id;CFG.address=c.addr;} }
+  closeModal(); openCams(); renderCamSelect(); render();
+  toast('Камера '+id+' удалена');
 }
 
 function init(){
   simTime=START_SECONDS;
   document.getElementById('simdate').textContent=new Date().toLocaleDateString('ru-RU');
+  const c=camById(activeCam); if(c){ CFG.camId=c.id; CFG.address=c.addr; document.getElementById('camId').textContent=c.id; }
+  seedHistory(); renderCamSelect();
   defaultZones(); setSpeed(); render();
   setTimeout(initMap, 300);
   requestAnimationFrame(loop);
   simOn=true; document.getElementById('btnPlay').innerHTML='⏸ Пауза';
-  toast('Система запущена. Детекция и распознавание активны (демо-симуляция).');
+  startEmitters();
+  toast('Система запущена · '+CAMS.length+' камер в сети. Детекция активна (демо-симуляция).');
 }
 </script>
 </body>
