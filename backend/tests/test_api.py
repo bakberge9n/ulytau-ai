@@ -120,9 +120,9 @@ def test_invalid_period_is_rejected(client, params):
 def test_settings_never_disclose_secrets_and_roundtrip_preserves_references(client, app_state, monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "synthetic-telegram-secret")
     monkeypatch.setenv("SMTP_PASSWORD", "synthetic-smtp-secret")
-    raw = json.loads(app_state.config_path.read_text())
+    raw = json.loads(app_state.config_path.read_text(encoding="utf-8"))
     raw["cameras"][0]["stream_url"] = "rtsp://synthetic-user:synthetic-pass@camera.example/stream"
-    app_state.config_path.write_text(json.dumps(raw))
+    app_state.config_path.write_text(json.dumps(raw), encoding="utf-8")
     config.load(force=True)
     public = client.get("/api/settings", headers=login(client)).json()
     encoded = json.dumps(public)
@@ -133,12 +133,12 @@ def test_settings_never_disclose_secrets_and_roundtrip_preserves_references(clie
     response = client.put("/api/settings", headers=login(client, "admin"), json=public)
     assert response.status_code == 200
     assert response.json()["worker_restart_required"] is True
-    saved = json.loads(app_state.config_path.read_text())
+    saved = json.loads(app_state.config_path.read_text(encoding="utf-8"))
     assert saved["notifications"] == raw["notifications"]
     assert saved["cameras"][0]["stream_url"] == raw["cameras"][0]["stream_url"]
     assert saved["yellow_line"]["threshold_n_sec"] == 125
     assert saved["recognition"] == raw["recognition"]
-    assert "synthetic-telegram-secret" not in app_state.config_path.read_text()
+    assert "synthetic-telegram-secret" not in app_state.config_path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("payload", [
@@ -160,9 +160,9 @@ def test_invalid_settings_cannot_replace_configuration(client, app_state, payloa
 
 def test_public_settings_cannot_resolve_arbitrary_environment_variables(client, app_state, monkeypatch):
     monkeypatch.setenv("ULYTAU_REVIEW_SECRET", "synthetic-do-not-disclose")
-    raw = json.loads(app_state.config_path.read_text())
+    raw = json.loads(app_state.config_path.read_text(encoding="utf-8"))
     raw["zones"][0]["name"] = "ENV:ULYTAU_REVIEW_SECRET"
-    app_state.config_path.write_text(json.dumps(raw))
+    app_state.config_path.write_text(json.dumps(raw), encoding="utf-8")
     public = client.get("/api/settings", headers=login(client)).json()
     assert "synthetic-do-not-disclose" not in json.dumps(public)
     assert public["zones"][0]["name"] == "ENV:ULYTAU_REVIEW_SECRET"

@@ -163,7 +163,7 @@ def test_bootstrap_creates_private_unique_credentials_without_printing_them(tmp_
     args = [sys.executable, str(script), "--directory", str(tmp_path)]
     result = subprocess.run(args, capture_output=True, text=True, check=True)
     path = tmp_path / ".env"
-    data = dict(line.split("=", 1) for line in path.read_text().splitlines()
+    data = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()
                 if line and not line.startswith("#"))
     auth.validate_configuration(data)
     for key in ("ULYTAU_SECRET", "ULYTAU_OPERATOR_PW", "ULYTAU_ADMIN_PW", "ULYTAU_INSPECTOR_PW"):
@@ -172,7 +172,7 @@ def test_bootstrap_creates_private_unique_credentials_without_printing_them(tmp_
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert (tmp_path / "data" / "frames").is_dir()
     assert (tmp_path / "data" / "runtime").is_dir()
-    assert json.loads((tmp_path / "config" / "settings.json").read_text())["notifications"]["telegram_enabled"] is False
+    assert json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))["notifications"]["telegram_enabled"] is False
     before = path.read_bytes()
     repeated = subprocess.run(args, capture_output=True, text=True)
     assert repeated.returncode != 0
@@ -193,11 +193,27 @@ def test_bootstrap_preserves_existing_configuration(tmp_path):
     script = Path(__file__).resolve().parents[2] / "scripts" / "init_instance.py"
     config_path = tmp_path / "config" / "settings.json"
     config_path.parent.mkdir()
-    original = '{"existing": "local configuration"}\n'
-    config_path.write_text(original)
+    original = '{"existing": "локальная конфигурация", "zones": [{"id": "measured-local-zone"}]}\n'
+    config_path.write_text(original, encoding="utf-8")
     subprocess.run([sys.executable, str(script), "--directory", str(tmp_path)],
                    capture_output=True, text=True, check=True)
-    assert config_path.read_text() == original
+    assert config_path.read_text(encoding="utf-8") == original
+
+
+def test_bootstrap_new_copy_does_not_inherit_template_polygons(tmp_path, monkeypatch):
+    from scripts import init_instance
+    template = tmp_path / "template"
+    (template / "config").mkdir(parents=True)
+    original = {"zones": [{"id": "unmeasured-demo-zone"}],
+                "notifications": {"telegram_enabled": True, "email_enabled": True}}
+    (template / "config/settings.json").write_text(json.dumps(original), encoding="utf-8")
+    monkeypatch.setattr(init_instance, "PROJECT_ROOT", template)
+    instance = tmp_path / "instance"
+    init_instance.initialize(instance, "http://127.0.0.1:8000")
+    created = json.loads((instance / "config/settings.json").read_text(encoding="utf-8"))
+    assert created["zones"] == []
+    assert created["notifications"] == {"telegram_enabled": False, "email_enabled": False}
+    assert json.loads((template / "config/settings.json").read_text(encoding="utf-8")) == original
 
 
 def test_bootstrap_refuses_env_symlink(tmp_path):

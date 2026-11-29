@@ -17,6 +17,9 @@ def app_state(tmp_path, monkeypatch):
     cfg_path = tmp_path / "settings.json"
     source = Path(__file__).resolve().parents[2] / "config" / "settings.json"
     settings = json.loads(source.read_text(encoding="utf-8"))
+    # Test geometry is explicit synthetic data, never shipped as an active
+    # production zone in a fresh customer installation.
+    settings["zones"] = json.loads((Path(__file__).parent / "fixtures/zones.json").read_text(encoding="utf-8"))
     settings["notifications"]["telegram_enabled"] = False
     settings["notifications"]["email_enabled"] = False
     cfg_path.write_text(json.dumps(settings), encoding="utf-8")

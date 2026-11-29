@@ -13,7 +13,7 @@ import time
 
 from . import config
 
-STATES = {'initializing', 'running', 'completed', 'stopped', 'error', 'config_changed'}
+STATES = {'initializing', 'preview', 'running', 'completed', 'stopped', 'error', 'config_changed'}
 ERRORS = {None, 'missing_cv', 'detector_unavailable', 'ocr_unavailable', 'source_unavailable',
           'stream_interrupted', 'invalid_clock', 'processing_failed', 'config_changed',
           'shutdown', 'file_completed'}
@@ -82,7 +82,7 @@ def read_statuses(*, now: float | None = None, stale_after: float = 30.0) -> dic
             # Explicit fields only: never forward arbitrary file content to API.
             item = {key: saved.get(key, default) for key, default in empty.items()}
             item['last_state'] = item['state']
-            if (item['state'] in {'initializing', 'running'} and
+            if (item['state'] in {'initializing', 'preview', 'running'} and
                     (timestamp - item['updated_at'] > stale_after or item['updated_at'] > timestamp + 5)):
                 item['state'] = 'stale'
             result[camera_id] = item

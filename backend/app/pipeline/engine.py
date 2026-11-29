@@ -10,7 +10,7 @@ from .alpr import PlateRecognizer, PlateReading
 from .temporal import TemporalVoter
 from .confidence import route, Gate
 from .zones import ZoneSet, Zone
-from .kz_plate import is_valid_kz
+from .kz_plate import parse_plate
 from ..logic.yellow_line import TrackState, update_track, VState
 from ..logic.parking import calc_fee
 from ..learning import active_learning
@@ -18,6 +18,12 @@ from .. import db, config, evidence
 from ..notify import outbox
 
 logger = logging.getLogger(__name__)
+
+
+def _is_exact_plate(raw: str | None) -> bool:
+    """Event/identity decisions never silently repair an OCR observation."""
+    return parse_plate(raw, allow_ocr_correction=False).valid
+
 
 @dataclass
 class EngineStats:
@@ -113,7 +119,7 @@ class VisionEngine:
                 box = (0, 0, 1, 1)
             db.insert("episode_guards", {
                 "camera_id": self.camera_id, "zone_id": "legacy:" + zone.id if zone else "legacy:*",
-                "plate": row["plate"] if is_valid_kz(row["plate"] or "") else "",
+                "plate": row["plate"] if _is_exact_plate(row["plate"] or "") else "",
                 "box": json.dumps(box), "violation_id": row["id"],
                 "updated_t": row["fixed_t"] or row["detected_t"] or 0})
 
@@ -125,7 +131,15 @@ class VisionEngine:
             (self.camera_id,))
         if len(rows) > 1024:
             raise RuntimeError("Too many unresolved episodes; operator review required")
-        self._guards = {row["id"]: dict(row, box=tuple(json.loads(row["box"]))) for row in rows}
+        self._guards = {}
+        for row in rows:
+            parsed = parse_plate(row["plate"], allow_ocr_correction=False)
+            # Guards written by earlier versions may contain a repaired raw
+            # candidate or different spacing. Unknown identity must keep its
+            # occupancy guard; it cannot prove that an arriving car is new.
+            self._guards[row["id"]] = dict(
+                row, plate=parsed.normalized if parsed.valid else "",
+                box=tuple(json.loads(row["box"])))
         if startup:
             for guard in self._guards.values():
                 if guard["status"] == "detected":
@@ -145,7 +159,7 @@ class VisionEngine:
 
     def _insert_detection(self, track_id, data, zone, plate, t):
         guard_data = {"camera_id": self.camera_id, "zone_id": zone.id,
-                      "plate": plate if is_valid_kz(plate or "") else "",
+                      "plate": plate if _is_exact_plate(plate or "") else "",
                       "box": json.dumps(self._boxes[track_id]), "updated_t": t}
         connection = db.conn()
         # A crash or failed guard write must not leave a new unguarded card.
@@ -169,7 +183,7 @@ class VisionEngine:
                 box = self._boxes.get(track_id, guard["box"])
                 plate, confidence = self._last_plate.get(track_id, (guard["plate"], 0))
                 # An unknown late reading must not erase an established identity.
-                plate = plate if is_valid_kz(plate or "") and confidence >= .85 else guard["plate"]
+                plate = plate if _is_exact_plate(plate or "") and confidence >= .85 else guard["plate"]
                 db.update("episode_guards", guard["id"], {
                     "box": json.dumps(box), "plate": plate, "updated_t": t})
                 guard.update(box=box, plate=plate, updated_t=t)
@@ -228,7 +242,7 @@ class VisionEngine:
     def _blocked_by_guard(self, track_id, box, zone, plate, conf, nvotes, t):
         bound = self._guard_bindings.setdefault(track_id, set())
         bound.intersection_update(self._guards)
-        known = bool(plate and is_valid_kz(plate) and conf >= .85 and nvotes >= 3)
+        known = bool(plate and _is_exact_plate(plate) and conf >= .85 and nvotes >= 3)
         for guard_id, guard in self._guards.items():
             if self._violation_rows.get(track_id) == guard["violation_id"]:
                 continue
@@ -293,16 +307,22 @@ class VisionEngine:
                 crop = self._crop(frame, box)
                 if crop is not None and getattr(crop, "size", 0):
                     reading = self.recognizer.read(crop)
-                if reading.text:
+                # Raw provenance is authoritative even if an adapter supplies a
+                # repaired canonical suggestion. Exact observations may normalize
+                # case/spacing; repaired or unsupported strings remain candidates.
+                raw = reading.raw_text if reading.raw_text is not None else reading.text
+                parsed = parse_plate(raw, allow_ocr_correction=False)
+                candidate = parsed.normalized if parsed.valid else raw
+                if candidate:
                     self.stats.plates_read += 1
                 old_plate, old_conf, old_votes = self.voter.result(track_id)
-                contradictory = (old_plate and is_valid_kz(old_plate) and old_conf >= .85
-                                 and old_votes >= 3 and reading.text and is_valid_kz(reading.text)
-                                 and reading.conf >= .85 and reading.text != old_plate)
+                contradictory = (old_plate and _is_exact_plate(old_plate) and old_conf >= .85
+                                 and old_votes >= 3 and candidate and _is_exact_plate(candidate)
+                                 and reading.conf >= .85 and candidate != old_plate)
                 if contradictory:
-                    candidate, count = self._identity_candidates.get(track_id, (reading.text, 0))
-                    count = count + 1 if candidate == reading.text else 1
-                    self._identity_candidates[track_id] = (reading.text, count)
+                    previous_candidate, count = self._identity_candidates.get(track_id, (candidate, 0))
+                    count = count + 1 if previous_candidate == candidate else 1
+                    self._identity_candidates[track_id] = (candidate, count)
                     if count < 3:
                         # Do not fix an old plate while a different identity is
                         # being observed; a single OCR typo need not discard it.
@@ -315,10 +335,10 @@ class VisionEngine:
                     trk.centroid_hist = [self.tracker._centroid(box)]
                 else:
                     self._identity_candidates.pop(track_id, None)
-                self.voter.observe(track_id, reading.text, reading.conf, reading.char_confs)
+                self.voter.observe(track_id, candidate, reading.conf, reading.char_confs)
             plate, conf, nvotes = self.voter.result(track_id)
-            valid = is_valid_kz(plate) if plate else False
-            decision = route(conf, valid,
+            valid = _is_exact_plate(plate) if plate else False
+            decision = route(conf, valid and nvotes >= 3,
                              auto_thr=config.get("recognition.auto_gate", 0.85),
                              low_thr=config.get("recognition.review_gate", 0.55))
             trk = self.tracker.get(track_id)
@@ -368,7 +388,7 @@ class VisionEngine:
             if e["type"] == "detected":
                 shot = self._save_frame(frame, f"detect_{track_id}") if frame is not None else ""
                 vid = self._insert_detection(track_id, {
-                    "plate": plate or "", "plate_valid": int(is_valid_kz(plate or "")), "conf": conf,
+                    "plate": plate or "", "plate_valid": int(_is_exact_plate(plate or "")), "conf": conf,
                     "gate": decision.gate.value, "status": "detected",
                     "camera_id": self.camera_id, "zone": zone.name if zone else "",
                     "address": self._address(), "detected_t": t, "fixed_t": None,
@@ -400,7 +420,7 @@ class VisionEngine:
                         changed = connection.execute(
                             "UPDATE violations SET status='fixed', fixed_t=?, shot_fix=?, plate=?, "
                             "plate_valid=?, conf=?, gate=? WHERE id=? AND status='detected'",
-                            (t, shot, plate or "", int(is_valid_kz(plate or "")), conf, decision.gate.value, vid)
+                            (t, shot, plate or "", int(_is_exact_plate(plate or "")), conf, decision.gate.value, vid)
                         ).rowcount
                         if changed:
                             self._notify_violation(vid, plate, t, shot)
@@ -445,7 +465,7 @@ class VisionEngine:
             reason = ("entry_not_observed" if not observed_entry
                       else "" if valid_image else "evidence_missing")
             pid = db.insert("parkings", {
-                "plate": plate or "", "plate_valid": int(is_valid_kz(plate or "")), "conf": conf,
+                "plate": plate or "", "plate_valid": int(_is_exact_plate(plate or "")), "conf": conf,
                 "camera_id": self.camera_id, "zone": zone.name, "enter_t": t,
                 "exit_t": None, "duration_sec": None, "paid_min": None, "amount": None,
                 "shot_in": shot, "shot_out": None, "sent": 0,
@@ -477,6 +497,19 @@ class VisionEngine:
                 if changed:
                     out.append({"type": "review", "table": "parkings", "id": pid,
                                 "reason": "evidence_missing"})
+            elif (not _is_exact_plate(plate) or
+                  conf < config.get("recognition.auto_gate", .85) or
+                  self.voter.result(track_id)[2] < 3):
+                # A visible trajectory does not establish an account identity.
+                # Keep the raw candidate/evidence, with no bill or notification.
+                changed = db.conn().execute(
+                    "UPDATE parkings SET status='review', review_reason='plate_unverified', "
+                    "plate=?, plate_valid=0, conf=?, shot_out=? WHERE id=? AND status='open'",
+                    (plate or "", conf, shot_out, pid)).rowcount
+                db.conn().commit()
+                if changed:
+                    out.append({"type": "review", "table": "parkings", "id": pid,
+                                "reason": "plate_unverified"})
             else:
                 factor = config.get("parking.accelerated_time_factor", 1)
                 total = (t - open_rec["enter_t"]) * factor
@@ -487,7 +520,7 @@ class VisionEngine:
                         "UPDATE parkings SET status='completed', exit_t=?, duration_sec=?, paid_min=?, "
                         "amount=?, shot_out=?, plate=?, plate_valid=?, conf=? WHERE id=? AND status='open'",
                         (t, total, fee.paid_minutes, fee.amount, shot_out, plate or "",
-                         int(is_valid_kz(plate or "")), conf, pid)).rowcount
+                         int(_is_exact_plate(plate or "")), conf, pid)).rowcount
                     if changed:
                         self._notify_parking(pid, plate, fee.amount, total)
                 if changed:

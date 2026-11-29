@@ -365,11 +365,11 @@ def camera_frame(camera_id: str, user=Depends(require_user)):
     if camera_id not in {cam["id"] for cam in config.get("cameras", [])}:
         raise HTTPException(404, "Камера не найдена")
     try:
-        data = evidence.read_jpeg(str(runtime.snapshot_path(camera_id)))
+        data, captured_mtime = evidence.read_jpeg_snapshot(str(runtime.snapshot_path(camera_id)))
     except (OSError, ValueError, RuntimeError, TypeError, SyntaxError, Warning):
         raise HTTPException(404, "Реальный кадр камеры ещё не получен") from None
     return Response(data, media_type="image/jpeg", headers={
-        "X-Frame-Timestamp": str(runtime.snapshot_path(camera_id).stat().st_mtime),
+        "X-Frame-Timestamp": str(captured_mtime),
     })
 
 

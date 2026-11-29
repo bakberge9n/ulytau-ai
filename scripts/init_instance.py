@@ -75,6 +75,9 @@ def initialize(directory: Path, public_url: str) -> Path:
     if not cfg_path.exists():
         settings = json.loads((PROJECT_ROOT / "config" / "settings.json").read_text(encoding="utf-8"))
         settings.setdefault("notifications", {}).update(telegram_enabled=False, email_enabled=False)
+        # A fresh customer camera has no measured geometry yet. Example or
+        # developer polygons must never authorize events at an installation.
+        settings["zones"] = []
         with cfg_path.open("x", encoding="utf-8") as output:
             json.dump(settings, output, ensure_ascii=False, indent=2)
             output.write("\n")
@@ -116,6 +119,7 @@ def main(argv=None) -> int:
     print(f"Created private configuration: {result}")
     print("Read role passwords locally; do not paste the file into chats, reports or Git.")
     print("External channels remain disabled in newly created settings. Configure cameras before running workers.")
+    print("Fresh installations have no zones. Draw and save zones on the actual camera preview before processing events.")
     return 0
 
 

@@ -4,6 +4,7 @@ Decoder validity is not authenticity: validly re-encoded or edited images cannot
 be detected without a separate capture signature/integrity record.
 """
 from pathlib import Path
+import os
 
 import simplejpeg
 
@@ -14,6 +15,11 @@ MAX_JPEG_PIXELS = 24_000_000
 
 
 def read_jpeg(stored_path: str) -> bytes:
+    return read_jpeg_snapshot(stored_path)[0]
+
+
+def read_jpeg_snapshot(stored_path: str) -> tuple[bytes, float]:
+    """Return validated bytes and mtime from the same opened file descriptor."""
     candidate = Path(stored_path)
     if not candidate.is_absolute():
         candidate = config.PROJECT_ROOT / candidate
@@ -22,6 +28,7 @@ def read_jpeg(stored_path: str) -> bytes:
         raise ValueError("Outside evidence directory")
     with candidate.open("rb") as source:
         content = source.read(MAX_JPEG_BYTES + 1)
+        captured_mtime = os.fstat(source.fileno()).st_mtime
     if len(content) > MAX_JPEG_BYTES or not content.startswith(b"\xff\xd8\xff") or not content.endswith(b"\xff\xd9"):
         raise ValueError("Incomplete or oversized JPEG")
     height, width, colorspace, _ = simplejpeg.decode_jpeg_header(content, strict=True)
@@ -35,4 +42,4 @@ def read_jpeg(stored_path: str) -> bytes:
     pixels = simplejpeg.decode_jpeg(content, colorspace=output_colorspace, strict=True)
     if pixels.shape[:2] != (height, width):
         raise ValueError("Decoded image dimensions differ from its header")
-    return content
+    return content, captured_mtime

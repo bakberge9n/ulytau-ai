@@ -12,6 +12,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -101,21 +102,46 @@ def summarize(rows, predictions, confidences):
         length = lengths.setdefault(str(len(target)), {"count": 0, "exact": 0})
         length["count"] += 1
         length["exact"] += int(is_exact)
-        target_gate = parse_plate(target)
+        target_gate = parse_plate(target, allow_ocr_correction=False)
         subgroup = target_gate.plate_type if target_gate.valid else "unsupported_by_current_gate"
         fmt = formats.setdefault(subgroup, {"count": 0, "exact": 0})
         fmt["count"] += 1
         fmt["exact"] += int(is_exact)
         gate["ground_truth_supported"] += int(target_gate.valid)
         parsed = parse_plate(prediction)
+        gate["prediction_requires_review"] += int(parsed.requires_review)
         if parsed.valid:
             gate["prediction_valid"] += 1
             if confidence >= 0.85:
                 gate["single_crop_confidence_ge_0.85_and_valid"] += 1
                 gate["single_crop_confidence_ge_0.85_and_valid_wrong"] += int(
                     normalized_text(parsed.normalized) != normalized_text(target))
+                if parsed.is_exact:
+                    gate["single_crop_confidence_ge_0.85_and_exact_format"] += 1
+                    gate["single_crop_confidence_ge_0.85_and_exact_format_wrong"] += int(
+                        normalized_text(parsed.normalized) != normalized_text(target))
         groups.setdefault(row["group_id"], []).append(is_exact)
     count = len(rows)
+    confidence_thresholds, confidence_bins = [], []
+    for threshold in (0.85, 0.90, 0.95, 0.99):
+        indexes = [i for i, score in enumerate(confidences)
+                   if math.isfinite(score) and threshold <= score <= 1]
+        correct = sum(exact[i] for i in indexes)
+        confidence_thresholds.append({
+            "threshold": threshold, "returned": len(indexes), "coverage": len(indexes) / count,
+            "raw_exact_correct": correct, "raw_exact_errors": len(indexes) - correct,
+            "raw_exact_accuracy_among_returned": correct / len(indexes) if indexes else None,
+            "error_rate_among_returned": (len(indexes) - correct) / len(indexes) if indexes else None})
+    edges = (0.0, 0.85, 0.90, 0.95, 0.99, 1.0)
+    for index, (lower, upper) in enumerate(zip(edges, edges[1:])):
+        indexes = [i for i, score in enumerate(confidences)
+                   if math.isfinite(score) and lower <= score and (score < upper or index == 4 and score <= upper)]
+        correct = sum(exact[i] for i in indexes)
+        confidence_bins.append({
+            "lower_inclusive": lower, "upper": upper, "upper_inclusive": index == 4,
+            "samples": len(indexes), "raw_exact_correct": correct,
+            "raw_exact_errors": len(indexes) - correct,
+            "raw_exact_accuracy": correct / len(indexes) if indexes else None})
     report = {
         "samples": count, "groups": len(groups), "raw_exact_correct": sum(exact),
         "raw_exact_accuracy": sum(exact) / count,
@@ -127,6 +153,9 @@ def summarize(rows, predictions, confidences):
         "by_ground_truth_length": lengths, "by_current_format_gate": formats,
         "current_format_gate": dict(gate),
         "format_gate_note": "Diagnostic at fixed 0.85 confidence on one crop, not temporal voting/event accuracy.",
+        "confidence_thresholds": confidence_thresholds, "confidence_bins": confidence_bins,
+        "invalid_confidence_samples": sum(not math.isfinite(score) or not 0 <= score <= 1 for score in confidences),
+        "confidence_note": "Uncalibrated mean of per-position maximum probabilities, including padding slots. Scores are not accuracy probabilities. These fixed secondary thresholds were declared before test and are not used to select checkpoints or tune on test. No format filtering in this OCR-only table.",
     }
     return report, {"exact": exact, "normalized": normalized}
 
@@ -178,6 +207,15 @@ def evaluate(rows, model, config, threads=2, batch_size=32):
     return metrics, paired
 
 
+def validate_selection(selection, model, config, directory):
+    expected = {"candidate_onnx_sha256": digest(model),
+                "candidate_config_sha256": digest(config),
+                "dataset_manifest_sha256": digest(Path(directory) / "manifest.json")}
+    if (any(selection.get(key) != value for key, value in expected.items())
+            or selection.get("selection_split") != "val" or selection.get("test_read") is not False):
+        raise ValueError("Candidate, config or dataset differs from the locked validation selection")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split-dir", type=Path, required=True)
@@ -200,8 +238,10 @@ def main(argv=None):
         if not args.candidate_model or not args.selection_record:
             parser.error("Final test requires a fixed candidate and validation selection record")
         selection = json.loads(args.selection_record.read_text())
-        if selection.get("candidate_onnx_sha256") != digest(args.candidate_model):
-            parser.error("Candidate differs from the locked validation selection")
+        try:
+            validate_selection(selection, args.candidate_model, args.candidate_config, args.split_dir)
+        except ValueError as error:
+            parser.error(str(error))
         # Exclusive marker makes an accidental repeat visible; a failed run may
         # be recovered explicitly by a human, never silently overwritten.
         marker = args.report.with_suffix(".test-started.json")
@@ -213,8 +253,12 @@ def main(argv=None):
               "split": args.split, "started_at": datetime.now(timezone.utc).isoformat(),
               "camera_deployment_validated": False, "raw_plate_text_logged": False,
               "threads": args.threads, "python": platform.python_version(),
+              "logical_cpus_reported": os.cpu_count(), "execution_provider": "CPUExecutionProvider",
               "versions": {n: version(n) for n in ["fast-plate-ocr", "onnxruntime", "numpy", "opencv-python-headless"]},
+              "format_gate_source_sha256": digest(ROOT / "backend/app/pipeline/kz_plate.py"),
               "normalization": "Uppercase, visual Cyrillic-to-Latin mapping, remove spaces/hyphens only; no truncation, guessed digits, prefix or suffix stripping."}
+    if args.selection_record:
+        report["selection_record_sha256"] = digest(args.selection_record)
     save_json(args.report, report)
     try:
         rows, manifest = read_split(args.split_dir, args.split)

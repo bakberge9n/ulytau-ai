@@ -12,8 +12,13 @@ class Detection:
     xyxy: tuple
 
 class VehicleDetector:
-    def __init__(self, weights: str | None = None, conf: float = 0.35, device: str = "cpu"):
+    def __init__(self, weights: str | None = None, conf: float = 0.35, device: str = "cpu",
+                 imgsz: int | None = None):
         self.conf = conf
+        requested_size = imgsz if imgsz is not None else os.environ.get("ULYTAU_VEHICLE_IMGSZ", "640")
+        if isinstance(requested_size, bool) or str(requested_size) not in {"640", "960", "1280"}:
+            raise ValueError("Vehicle input size must be 640, 960 or 1280")
+        self.imgsz = int(requested_size)
         self._model = None
         self._available = False
         try:
@@ -35,7 +40,8 @@ class VehicleDetector:
     def detect(self, frame) -> list[Detection]:
         if not self._available:
             return []
-        res = self._model.predict(frame, conf=self.conf, verbose=False, classes=list(VEHICLE_CLASSES))
+        res = self._model.predict(frame, conf=self.conf, imgsz=self.imgsz,
+                                  verbose=False, classes=list(VEHICLE_CLASSES))
         out: list[Detection] = []
         for r in res:
             for b in r.boxes:

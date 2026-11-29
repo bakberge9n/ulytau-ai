@@ -36,7 +36,8 @@ def enqueue(table: str, record_id: int, text: str | None = None, image_path: str
         event_t = row.get("fixed_t") if table == "violations" else row.get("exit_t")
         stamp = datetime.fromtimestamp(event_t, timezone.utc).isoformat() if event_t is not None else "неизвестно"
         heading = "Нарушение жёлтой линии" if table == "violations" else "Завершение парковки"
-        text = (f"{heading} · №{record_id}\nГРНЗ: {row.get('plate') or 'номер не распознан'}\n"
+        plate_label = "ГРНЗ" if row.get("plate_valid") else "Кандидат OCR (требует проверки)"
+        text = (f"{heading} · №{record_id}\n{plate_label}: {row.get('plate') or 'номер не распознан'}\n"
                 f"Камера: {row.get('camera_id', '')}\nВремя события UTC: {stamp}\n"
                 f"{row.get('address') or row.get('zone') or ''}")
         if table == "parkings":

@@ -5,7 +5,7 @@ import math
 import os
 from pathlib import Path
 from statistics import mean
-from .kz_plate import parse_plate
+from .kz_plate import parse_plate, KZ_ALLOWED_LETTERS
 
 @dataclass
 class PlateReading:
@@ -15,6 +15,10 @@ class PlateReading:
     char_confs: list = field(default_factory=list)
     valid_kz: bool = False
     box: tuple | None = None
+    requires_review: bool = True
+    parse_status: str = "unsupported_format"
+    corrections: int = 0
+    normalized_candidate: str | None = None
 
 class PlateRecognizer:
     def __init__(self,
@@ -95,19 +99,29 @@ class PlateRecognizer:
                     else:
                         box = None
                 readings.append(PlateReading(
-                    text=parsed.normalized if parsed else None, raw_text=raw,
+                    # The temporal voter must never turn an OCR substitution
+                    # into an apparently exact vehicle identity. Preserve raw
+                    # review candidates; expose the suggestion separately.
+                    text=parsed.normalized if parsed and parsed.is_exact else raw, raw_text=raw,
                     conf=conf, char_confs=char_confs,
-                    valid_kz=bool(parsed and parsed.valid), box=box,
+                    valid_kz=bool(parsed and parsed.is_exact), box=box,
+                    requires_review=not bool(parsed and parsed.is_exact),
+                    parse_status=parsed.parse_status if parsed else "unsupported_format",
+                    corrections=parsed.corrections if parsed else 0,
+                    normalized_candidate=parsed.normalized if parsed else None,
                 ))
             return max(readings, key=lambda item: (item.valid_kz, item.conf))
-        res = self._reader.readtext(vehicle_crop, allowlist="ABCEHKMOPTXY0123456789")
+        res = self._reader.readtext(vehicle_crop, allowlist=KZ_ALLOWED_LETTERS + "0123456789")
         if not res:
             return PlateReading(None, None, 0.0)
         res.sort(key=lambda x: x[2], reverse=True)
         raw = res[0][1]
         conf, _ = _confidence(res[0][2])
         parsed = parse_plate(raw)
-        return PlateReading(parsed.normalized, raw, conf, valid_kz=parsed.valid)
+        return PlateReading(parsed.normalized if parsed.is_exact else raw, raw, conf,
+                            valid_kz=parsed.is_exact, requires_review=parsed.requires_review,
+                            parse_status=parsed.parse_status, corrections=parsed.corrections,
+                            normalized_candidate=parsed.normalized)
 
 
 def _confidence(value) -> tuple[float, list[float]]:

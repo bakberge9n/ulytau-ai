@@ -1,0 +1,18 @@
+# Optional CPU training/export environment used for the KZ CCT experiment.
+# Separate from the production runtime. Set KERAS_BACKEND=torch before imports.
+# No TensorFlow, hosted training service, GPU wheel or paid API is required.
+-r requirements-cpu-lock.txt
+
+keras==3.15.1
+absl-py==2.5.1
+h5py==3.14.0
+ml_dtypes==0.7.0
+namex==0.1.0
+optree==0.20.0
+albumentations==2.0.8
+albucore==0.0.24
+simsimd==6.5.16
+stringzilla==5.3.2
+onnx==1.23.2
+onnxscript==0.7.2
+onnx-ir==1.1.0

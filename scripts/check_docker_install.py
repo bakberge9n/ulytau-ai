@@ -41,6 +41,12 @@ def docker(*arguments, timeout=90, check=True):
     return result
 
 
+def published_origin(container):
+    binding = docker("port", container, "8000/tcp").stdout.strip()
+    require(bool(re.fullmatch(r"127\.0\.0\.1:\d+", binding)), "Unexpected published port binding")
+    return "http://" + binding
+
+
 class Api:
     def __init__(self, origin):
         self.origin = origin
@@ -111,10 +117,9 @@ def run(image):
                    "--mount", f"type=bind,src={instance / 'config'},dst=/app/config",
                    "--mount", f"type=bind,src={instance / 'data'},dst=/app/data",
                    "--publish", "127.0.0.1::8000", image)
-            binding = docker("port", container, "8000/tcp").stdout.strip()
-            require(bool(re.fullmatch(r"127\.0\.0\.1:\d+", binding)), "Unexpected published port binding")
-            api = Api("http://" + binding)
+            api = Api(published_origin(container))
             api.ready()
+            print("Production API became ready before installation checks", flush=True)
             require(docker("inspect", "--format", "{{.HostConfig.ReadonlyRootfs}}", container).stdout.strip() == "true",
                     "Container root filesystem is not read-only")
             docker("exec", container, "python", "-c", """
@@ -142,9 +147,10 @@ else:
 
             settings, original_headers = api.json("/api/settings")
             original_etag = original_headers.get("ETag")
-            require(original_etag and settings["zones"], "Settings version or example zones missing")
-            zones = settings["zones"]
-            zones[0]["name"] = "Synthetic installation zone"
+            require(original_etag and settings["zones"] == [], "Fresh installation must have a version and no active example zones")
+            zones = [{"id": "ci-zone", "name": "Synthetic installation zone",
+                      "camera_id": "CAM-01", "kind": "forbidden",
+                      "polygon": [[.1, .1], [.8, .1], [.8, .8], [.1, .8]]}]
             patch = {"zones": zones}
             api.request("/api/settings", method="PUT", payload=patch, status=428)
             _, changed_headers = api.json("/api/settings", method="PUT", payload=patch,
@@ -186,6 +192,10 @@ db.insert('violations', dict(plate='689 BAK 20', plate_valid=1, conf=.9,
             checks.append("camera_and_notification_status_remain_honest")
 
             docker("restart", "--time", "5", container)
+            # Docker may allocate a different host port when restarting a
+            # container whose --publish specification requested a random port.
+            # Read the actual binding again instead of probing the old port.
+            api.origin = published_origin(container)
             api.ready()
             restored, _ = api.json("/api/settings")
             restored_rows, _ = api.json("/api/violations?status=review")
@@ -193,6 +203,7 @@ db.insert('violations', dict(plate='689 BAK 20', plate_valid=1, conf=.9,
                     "Configuration or SQLite event did not survive the container restart")
             checks.append("container_restart_preserves_configuration_and_database")
         except Exception:
+            print("Completed installation checks: " + ", ".join(checks), file=sys.stderr)
             # Restrict diagnostics to application logs, redacting generated
             # values. Never dump .env, docker inspect, or a request/token object.
             logs = docker("logs", "--tail", "60", container, check=False).stderr

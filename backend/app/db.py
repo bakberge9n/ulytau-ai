@@ -5,6 +5,7 @@ from pathlib import Path
 _DB_PATH = Path(os.environ.get("ULYTAU_DB",
                Path(__file__).resolve().parents[2] / "data" / "ulytau.db"))
 _local = threading.local()
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS violations(
@@ -69,7 +70,7 @@ def _migrate(c: sqlite3.Connection) -> None:
             for name, definition in additions.items():
                 if name not in columns:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
-        c.execute("PRAGMA user_version=2")
+        c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         c.commit()
     except Exception:
         c.rollback()
@@ -81,10 +82,16 @@ def conn() -> sqlite3.Connection:
         _DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         c = sqlite3.connect(_DB_PATH, check_same_thread=False, timeout=15)
         c.row_factory = sqlite3.Row
-        c.execute("PRAGMA busy_timeout=15000")
-        c.execute("PRAGMA journal_mode=WAL")
-        c.executescript(SCHEMA)
-        _migrate(c)
+        try:
+            if c.execute("PRAGMA user_version").fetchone()[0] > SCHEMA_VERSION:
+                raise RuntimeError("Database schema is newer than this application; use the matching release")
+            c.execute("PRAGMA busy_timeout=15000")
+            c.execute("PRAGMA journal_mode=WAL")
+            c.executescript(SCHEMA)
+            _migrate(c)
+        except Exception:
+            c.close()
+            raise
         _local.c = c
     return c
 

@@ -2,14 +2,14 @@
   "cameras": [
     {
       "id": "CAM-01",
-      "address": "г. Жезказган, пр. Алашахана, 23",
+      "address": "Укажите адрес камеры жёлтой линии",
       "stream_url": "rtsp://LOGIN:PASSWORD@HOST:554/Streaming/Channels/101",
       "fps_process": 5,
       "role": "yellow_line"
     },
     {
       "id": "CAM-02",
-      "address": "г. Жезказган, ул. Мира, платная парковка",
+      "address": "Укажите адрес камеры парковки",
       "stream_url": "rtsp://LOGIN:PASSWORD@HOST:554/Streaming/Channels/201",
       "fps_process": 5,
       "role": "parking"
@@ -44,54 +44,5 @@
       "to": ""
     }
   },
-  "zones": [
-    {
-      "id": "z-ylg-1",
-      "name": "Жёлтая линия — въезд",
-      "kind": "forbidden",
-      "camera_id": "CAM-01",
-      "polygon": [
-        [
-          0.15,
-          0.55
-        ],
-        [
-          0.75,
-          0.55
-        ],
-        [
-          0.75,
-          0.68
-        ],
-        [
-          0.15,
-          0.68
-        ]
-      ]
-    },
-    {
-      "id": "z-sp-1",
-      "name": "Платная зона A",
-      "kind": "paid",
-      "camera_id": "CAM-02",
-      "polygon": [
-        [
-          0.12,
-          0.55
-        ],
-        [
-          0.95,
-          0.55
-        ],
-        [
-          0.95,
-          0.8
-        ],
-        [
-          0.12,
-          0.8
-        ]
-      ]
-    }
-  ]
+  "zones": []
 }

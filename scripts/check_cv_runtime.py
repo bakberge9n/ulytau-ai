@@ -137,7 +137,7 @@ def run_check(image_path=None, weights=None):
                              "onnx_available_providers": ort.get_available_providers(),
                              "execution_device": "cpu"}
         from backend.app.pipeline.detector import VehicleDetector
-        from backend.app.pipeline.alpr import PlateRecognizer, _confidence, configure_model_cache
+        from backend.app.pipeline.alpr import PlateRecognizer, _confidence, configure_model_cache, explicit_ocr_paths
         from fast_alpr import ALPR
         import numpy as np
 
@@ -154,8 +154,16 @@ def run_check(image_path=None, weights=None):
         options.intra_op_num_threads = 2
         options.inter_op_num_threads = 1
         configure_model_cache()
+        custom_paths = explicit_ocr_paths()
+        ocr_options = {"ocr_model": OCR_MODEL}
+        if custom_paths:
+            ocr_options.update(ocr_model=None, ocr_model_path=str(custom_paths[0]),
+                               ocr_config_path=str(custom_paths[1]))
+            report["models"]["ocr"] = custom_paths[0].name
+            report["models"]["ocr_source"] = "explicit_local"
+            report["models"]["ocr_config_sha256"] = hashlib.sha256(custom_paths[1].read_bytes()).hexdigest()
         current = time.perf_counter()
-        alpr = ALPR(detector_model=PLATE_MODEL, ocr_model=OCR_MODEL, ocr_device="cpu",
+        alpr = ALPR(detector_model=PLATE_MODEL, **ocr_options, ocr_device="cpu",
                     detector_providers=["CPUExecutionProvider"], ocr_providers=["CPUExecutionProvider"],
                     detector_sess_options=options, ocr_sess_options=options)
         report["stages"]["alpr_load"] = {"seconds": round(time.perf_counter() - current, 4), "ok": True}

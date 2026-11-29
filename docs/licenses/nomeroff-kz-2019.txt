@@ -1,0 +1,10 @@
+AUTO.RIA Numberplate OCR KZ Dataset
+
+All data provided by the Habr.com community.
+Special thanks to @pan_danil (https://habr.com/ru/users/pan_danil/), @tolegen95 (https://habr.com/ru/users/tolegen95/)
+
+AUTO.RIA Numberplate Dataset is licensed under a
+Creative Commons Attribution 4.0 International License.
+
+You should have received a copy of the license along with this
+work. If not, see <http://creativecommons.org/licenses/by/4.0/>.

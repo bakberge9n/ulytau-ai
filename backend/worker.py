@@ -97,7 +97,8 @@ def build_zoneset() -> ZoneSet:
 
 
 def resolve_camera(camera_id: str, source: str | None = None,
-                   role: str | None = None, *, require_live: bool = False):
+                   role: str | None = None, *, require_live: bool = False,
+                   preview_only: bool = False):
     cfg = config.load(force=True)
     matching = [c for c in cfg.get("cameras", []) if c.get("id") == camera_id]
     if len(matching) != 1:
@@ -129,6 +130,10 @@ def resolve_camera(camera_id: str, source: str | None = None,
     if (os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production"
             and cfg.get("parking", {}).get("accelerated_time_factor", 1) != 1):
         raise ValueError("Ускорение парковочного времени запрещено в рабочем режиме")
+    if preview_only:
+        # A real first frame is needed before any camera-specific polygon can
+        # be drawn. Preview mode never constructs the event engine.
+        return chosen_source, chosen_role, fps_process
     zones = [z for z in cfg.get("zones", []) if z.get("camera_id") == camera_id and z.get("kind") == kind]
     if not zones:
         raise ValueError("Для камеры нет настроенной зоны соответствующего типа")
@@ -150,19 +155,26 @@ def resolve_camera(camera_id: str, source: str | None = None,
 
 
 def run(camera_id: str, source: str | None = None, role: str | None = None,
-        accel: float = 1.0, simulate_time: bool = False, *, require_live: bool = False):
-    source, role, fps_process = resolve_camera(camera_id, source, role, require_live=require_live)
+        accel: float = 1.0, simulate_time: bool = False, *, require_live: bool = False,
+        preview_only: bool = False):
+    if preview_only and (simulate_time or accel != 1.0):
+        raise ValueError("Предпросмотр не использует симуляцию времени")
+    source, role, fps_process = resolve_camera(camera_id, source, role,
+                                              require_live=require_live, preview_only=preview_only)
     auth.validate_configuration()
     live = _is_live_source(source)
     FrameClock(live=live, epoch_anchor=0.0, accel=accel, simulate_time=simulate_time)
     with runtime.camera_lock(camera_id):
-        _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time)
+        _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time,
+                    preview_only=preview_only)
 
 
-def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time):
+def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time,
+                *, preview_only=False):
     engine = None
     cap = None
     state, reason = "error", "processing_failed"
+    processed_frames = 0
     started_revision = runtime.config_revision()
     runtime.write_status(camera_id, "initializing")
     try:
@@ -175,18 +187,19 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
             reason = "missing_cv"
             logger.error("OpenCV не установлен — установите CV-зависимости")
             raise SystemExit(1)
-        with runtime.initializing_heartbeat(camera_id):
-            engine = VisionEngine(camera_id, role, build_zoneset())
-        if not engine.detector.available:
-            reason = "detector_unavailable"
-            logger.error("[%s] Детектор ТС недоступен; обработка не запущена. Проверьте модели и CV-зависимости.", camera_id)
-            raise SystemExit(3)
-        if not engine.recognizer.available:
-            if os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production":
-                reason = "ocr_unavailable"
-                logger.error("[%s] OCR-модель не готова; рабочий режим требует успешной загрузки моделей.", camera_id)
+        if not preview_only:
+            with runtime.initializing_heartbeat(camera_id):
+                engine = VisionEngine(camera_id, role, build_zoneset())
+            if not engine.detector.available:
+                reason = "detector_unavailable"
+                logger.error("[%s] Детектор ТС недоступен; обработка не запущена. Проверьте модели и CV-зависимости.", camera_id)
                 raise SystemExit(3)
-            logger.warning("[%s] OCR недоступен: события будут сохраняться с нераспознанным номером.", camera_id)
+            if not engine.recognizer.available:
+                if os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production":
+                    reason = "ocr_unavailable"
+                    logger.error("[%s] OCR-модель не готова; рабочий режим требует успешной загрузки моделей.", camera_id)
+                    raise SystemExit(3)
+                logger.warning("[%s] OCR недоступен: события будут сохраняться с нераспознанным номером.", camera_id)
         if live and all(hasattr(cv2, attr) for attr in (
                 "CAP_FFMPEG", "CAP_PROP_OPEN_TIMEOUT_MSEC", "CAP_PROP_READ_TIMEOUT_MSEC")):
             cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG, [
@@ -210,9 +223,12 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
             logger.warning("[%s] СИМУЛЯЦИЯ ВРЕМЕНИ: временная шкала файла умножается на %sx.", camera_id, accel)
         if src_fps is None:
             logger.warning("[%s] FPS источника неизвестен; кадры обрабатываются без пропуска.", camera_id)
-        logger.info("[%s] role=%s source_fps=%s process=%s fps detector=ON alpr=%s",
-                    camera_id, role, src_fps, fps_process,
-                    "ON" if engine.recognizer.available else "OFF")
+        if preview_only:
+            logger.info("[%s] Предпросмотр для настройки зон: модели и формирование событий отключены.", camera_id)
+        else:
+            logger.info("[%s] role=%s source_fps=%s process=%s fps detector=ON alpr=%s",
+                        camera_id, role, src_fps, fps_process,
+                        "ON" if engine.recognizer.available else "OFF")
         idx = 0
         next_status = 0.0
         next_preview = 0.0
@@ -229,7 +245,7 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
                     reason = "stream_interrupted"
                     logger.warning("[%s] Видеопоток прерван; worker остановлен, новые события не формируются.", camera_id)
                     raise SystemExit(5)
-                if engine.stats.frames == 0:
+                if processed_frames == 0:
                     reason = "source_unavailable"
                     logger.error("[%s] Источник не предоставил обрабатываемых кадров", camera_id)
                     raise SystemExit(2)
@@ -238,27 +254,33 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
             idx += 1
             if (idx - 1) % step:
                 continue
-            try:
-                event_t = clock.timestamp(
-                    frame_index=idx - 1,
-                    position_msec=None if live else cap.get(cv2.CAP_PROP_POS_MSEC),
-                    monotonic_now=time.monotonic() if live else None,
-                )
-            except ValueError:
-                reason = "invalid_clock"
-                logger.error("[%s] Недостоверная временная шкала источника", camera_id)
-                raise SystemExit(4)
-            for event in engine.process(frame, t=event_t):
-                # Plate text is personal data. The journal is available through
-                # the authenticated API, ordinary logs only carry event IDs.
-                logger.info("[%s] event=%s id=%s", camera_id, event.get("type"), event.get("id"))
+            if not preview_only:
+                try:
+                    event_t = clock.timestamp(
+                        frame_index=idx - 1,
+                        position_msec=None if live else cap.get(cv2.CAP_PROP_POS_MSEC),
+                        monotonic_now=time.monotonic() if live else None,
+                    )
+                except ValueError:
+                    reason = "invalid_clock"
+                    logger.error("[%s] Недостоверная временная шкала источника", camera_id)
+                    raise SystemExit(4)
+                for event in engine.process(frame, t=event_t):
+                    # Plate text is personal data. The journal is available through
+                    # the authenticated API, ordinary logs only carry event IDs.
+                    logger.info("[%s] event=%s id=%s", camera_id, event.get("type"), event.get("id"))
+            processed_frames += 1
             now = time.monotonic()
             if now >= next_preview:
-                runtime.write_preview(camera_id, frame)
+                saved = runtime.write_preview(camera_id, frame)
+                if preview_only and not saved:
+                    logger.error("[%s] Не удалось сохранить настоящий кадр предпросмотра", camera_id)
+                    raise SystemExit(7)
                 next_preview = now + 2.0
             if now >= next_status:
-                runtime.write_status(camera_id, "running", frames=engine.stats.frames,
-                                     detector_ready=True, ocr_ready=engine.recognizer.available)
+                runtime.write_status(camera_id, "preview" if preview_only else "running",
+                                     frames=processed_frames, detector_ready=not preview_only,
+                                     ocr_ready=bool(engine and engine.recognizer.available))
                 next_status = now + 5.0
     except KeyboardInterrupt:
         state, reason = "stopped", "shutdown"
@@ -275,7 +297,7 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
             engine.invalidate(reason)
         runtime.write_status(
             camera_id, state, error_code=reason,
-            frames=getattr(getattr(engine, "stats", None), "frames", 0),
+            frames=processed_frames,
             detector_ready=bool(getattr(getattr(engine, "detector", None), "available", False)),
             ocr_ready=bool(getattr(getattr(engine, "recognizer", None), "available", False)),
         )
@@ -288,6 +310,8 @@ def main():
     ap.add_argument("--source", help="Переопределение источника; обычно берётся из локальной конфигурации")
     ap.add_argument("--role", choices=["yellow_line", "parking"], help="По умолчанию из конфигурации камеры")
     ap.add_argument("--require-live-source", action="store_true", help="Запретить локальные файлы в сервисе с автоперезапуском")
+    ap.add_argument("--preview-only", action="store_true",
+                    help="Только настоящий кадр для настройки зон; без моделей, событий и начислений")
     ap.add_argument("--accel", type=float, default=1.0,
                     help="Множитель времени файла; кроме 1 требует --simulate-time")
     ap.add_argument("--simulate-time", action="store_true",
@@ -295,7 +319,8 @@ def main():
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda signum, frame: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
-        run(a.camera, a.source, a.role, a.accel, a.simulate_time, require_live=a.require_live_source)
+        run(a.camera, a.source, a.role, a.accel, a.simulate_time,
+            require_live=a.require_live_source, preview_only=a.preview_only)
     except (ValueError, RuntimeError) as exc:
         ap.error(str(exc))
 

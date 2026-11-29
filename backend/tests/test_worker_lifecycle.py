@@ -187,3 +187,101 @@ def test_empty_recording_is_not_reported_as_success(fake_run, monkeypatch):
     assert exc.value.code == 2
     from backend.app import runtime
     assert runtime.read_statuses()['CAM-01']['state'] == 'error'
+
+
+def test_preview_configures_empty_zones_without_constructing_models_or_events(fake_run, monkeypatch):
+    from backend.app import runtime
+    cfg = config.load()
+    cfg['zones'] = []
+    config.save(cfg)
+    with pytest.raises(ValueError, match='зоны'):
+        worker.run('CAM-01', 'recording.mp4')
+    assert fake_run.opened == []
+
+    def forbidden_engine(*args, **kwargs):
+        pytest.fail('Preview mode must not construct the event engine or models')
+
+    monkeypatch.setattr(worker, 'VisionEngine', forbidden_engine)
+    saved = []
+    monkeypatch.setattr(runtime, 'write_preview', lambda camera, frame: saved.append((camera, frame)) or True)
+    statuses = []
+    original_write = runtime.write_status
+
+    def record_status(camera, state, **kwargs):
+        statuses.append((state, kwargs))
+        return original_write(camera, state, **kwargs)
+
+    monkeypatch.setattr(runtime, 'write_status', record_status)
+    worker.run('CAM-01', 'recording.mp4', preview_only=True)
+    assert saved and all(camera == 'CAM-01' for camera, _ in saved)
+    assert fake_run.engine.stats.frames == 0
+    assert fake_run.engine.invalidations == []
+    assert fake_run.cap.released
+    active = [value for state, value in statuses if state == 'preview']
+    assert active and all(not item['detector_ready'] and not item['ocr_ready'] for item in active)
+    assert not any(state == 'running' for state, _ in statuses)
+    final = runtime.read_statuses()['CAM-01']
+    assert final['state'] == 'completed'
+    assert final['frames'] == 2
+    assert final['detector_ready'] is False and final['ocr_ready'] is False
+
+
+def test_preview_write_failure_never_reports_a_ready_preview(fake_run, monkeypatch):
+    from backend.app import runtime
+    monkeypatch.setattr(runtime, 'write_preview', lambda *args: False)
+    with pytest.raises(SystemExit) as exc:
+        worker.run('CAM-01', 'recording.mp4', preview_only=True)
+    assert exc.value.code == 7
+    assert fake_run.engine.stats.frames == 0
+    status = runtime.read_statuses()['CAM-01']
+    assert status['state'] == 'error'
+    assert status['detector_ready'] is False and status['ocr_ready'] is False
+
+
+def test_preview_live_interruption_is_failure_and_source_secrets_are_not_logged(fake_run, monkeypatch, caplog):
+    from backend.app import runtime
+    monkeypatch.setattr(runtime, 'write_preview', lambda *args: True)
+    with pytest.raises(SystemExit) as exc:
+        worker.run('CAM-01', preview_only=True, require_live=True)
+    assert exc.value.code == 5
+    assert fake_run.engine.stats.frames == 0
+    assert fake_run.engine.invalidations == []
+    assert 'private-password' not in caplog.text
+    assert 'private-user' not in caplog.text
+
+
+def test_preview_is_exclusive_and_becomes_stale_when_heartbeat_stops(fake_run, monkeypatch):
+    from backend.app import runtime
+    with runtime.camera_lock('CAM-01'):
+        with pytest.raises(RuntimeError, match='already'):
+            worker.run('CAM-01', preview_only=True)
+    assert fake_run.opened == []
+    runtime.write_status('CAM-01', 'preview', frames=4, now=100)
+    status = runtime.read_statuses(now=131)['CAM-01']
+    assert status['state'] == 'stale'
+    assert status['last_state'] == 'preview'
+    assert status['detector_ready'] is False
+
+
+def test_saving_initial_zones_stops_preview_before_normal_worker_can_start(fake_run, monkeypatch):
+    from backend.app import runtime
+    cfg = config.load()
+    initial_zones = cfg['zones']
+    cfg['zones'] = []
+    config.save(cfg)
+
+    def save_zone_on_preview(*args):
+        changed = config.load()
+        changed['zones'] = initial_zones
+        config.save(changed)
+        return True
+
+    monkeypatch.setattr(runtime, 'write_preview', save_zone_on_preview)
+    with pytest.raises(SystemExit) as exc:
+        worker.run('CAM-01', 'recording.mp4', preview_only=True)
+    assert exc.value.code == 6
+    assert fake_run.engine.stats.frames == 0
+    assert runtime.read_statuses()['CAM-01']['state'] == 'config_changed'
+    # The exclusive lock is released even though configuration ended the mode.
+    with runtime.camera_lock('CAM-01'):
+        pass

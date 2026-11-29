@@ -14,6 +14,9 @@ def report_text(value):
     return _XML_UNSAFE.sub("�", str(value))
 STATUS_NAMES = {"detected": "Обнаружено", "fixed": "Зафиксировано", "cured": "Устранено",
                 "review": "Нужна проверка", "dismissed": "Отклонено", "completed": "Завершено", "open": "На парковке"}
+REVIEW_REASON_NAMES = {
+    "plate_unverified": "Номер автомобиля не подтверждён точными повторными чтениями; начисление не выполнено.",
+}
 VIOLATION_COLUMNS = [("id", "ID"), ("plate", "Номер / кандидат OCR"), ("plate_valid", "Номер подтверждён"),
     ("camera_id", "Камера"), ("zone", "Зона"), ("status", "Статус"), ("detected_t", "Обнаружено UTC"),
     ("fixed_t", "Зафиксировано UTC"), ("cleared_t", "Устранено UTC"), ("review_reason", "Причина проверки")]
@@ -35,6 +38,8 @@ def value(row, key):
         return STATUS_NAMES.get(item, item or "")
     if key == "plate_valid":
         return "Да" if item == 1 else "Нет"
+    if key == "review_reason":
+        return report_text(REVIEW_REASON_NAMES.get(item, item or ""))
     return report_text(item) if isinstance(item, str) else item if item is not None else ""
 
 

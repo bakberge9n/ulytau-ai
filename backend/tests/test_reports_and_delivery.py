@@ -60,6 +60,20 @@ def test_review_parking_is_not_revenue():
     assert result["parking_revenue"] == 100
 
 
+def test_unverified_parking_report_explains_absent_charge():
+    parking_row(plate="6O9BAK2O", plate_valid=0, status="review", amount=None,
+                duration_sec=None, paid_min=None, exit_t=None, review_reason="plate_unverified")
+    with TestClient(app) as client:
+        result = client.get("/api/reports/parkings.xlsx", headers=login(client))
+    assert result.status_code == 200
+    page = load_workbook(BytesIO(result.content))["События"]
+    assert page.cell(2, 2).value == "6O9BAK2O"
+    assert page.cell(2, 3).value == "Нет"
+    assert page.cell(2, 10).value is None
+    assert "Номер автомобиля не подтверждён" in page.cell(2, 11).value
+    assert "начисление не выполнено" in page.cell(2, 11).value
+
+
 def test_notification_is_enqueued_once_and_only_acknowledgement_marks_sent(app_state, monkeypatch):
     enable_channel(app_state)
     monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://parking.example")
