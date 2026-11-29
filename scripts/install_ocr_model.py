@@ -25,6 +25,8 @@ MAX_ZIP_BYTES = 50 * 1024 * 1024
 MAX_CONTENT_BYTES = 100 * 1024 * 1024
 MAX_FILES = 200
 DIGEST = re.compile(r'[a-f0-9]{64}')
+PORTABLE_PATH = re.compile(r'[A-Za-z0-9._/-]+')
+WINDOWS_DEVICE = re.compile(r'(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])', re.IGNORECASE)
 
 
 def sha256(path: Path) -> str:
@@ -36,25 +38,47 @@ def sha256(path: Path) -> str:
 
 
 def relative_name(name: str) -> str:
-    if not isinstance(name, str) or not name or '\\' in name or ':' in name or '\x00' in name:
+    # These paths are later written as literal KEY=VALUE values. Portable ASCII
+    # excludes newlines/control characters, shell interpolation and Windows
+    # alternate streams/device names, even when verifying a ZIP on Linux.
+    if not isinstance(name, str) or not PORTABLE_PATH.fullmatch(name):
         raise ValueError('Invalid artifact filename')
     path = PurePosixPath(name)
     if path.is_absolute() or '..' in path.parts or '.' in name.split('/') or '' in name.split('/'):
         raise ValueError('Artifact paths must stay inside their directory')
+    if any(part.endswith('.') or WINDOWS_DEVICE.fullmatch(part.split('.')[0]) for part in path.parts):
+        raise ValueError('Artifact filename is not portable to Windows')
     return name
+
+
+def is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
+def regular_member(directory: Path, name: str) -> Path:
+    """Reject links in an existing version, including parent junctions."""
+    current = directory
+    for part in PurePosixPath(relative_name(name)).parts:
+        current /= part
+        if is_link(current):
+            raise ValueError('Existing model version contains a link; it will not be overwritten')
+    if not current.resolve().is_relative_to(directory.resolve()) or not current.is_file():
+        raise ValueError('Existing model version is not a regular file tree; it will not be overwritten')
+    return current
 
 
 def read_manifest(archive: zipfile.ZipFile) -> tuple[dict, bytes]:
     entries = archive.infolist()
     if len(entries) > MAX_FILES or sum(e.file_size for e in entries) > MAX_CONTENT_BYTES:
         raise ValueError('Artifact exceeds the supported size or file count')
-    names = set()
+    names, portable_names = set(), set()
     for entry in entries:
         name = entry.filename.rstrip('/') if entry.is_dir() else entry.filename
         relative_name(name)
-        if entry.filename in names or stat.S_ISLNK(entry.external_attr >> 16):
+        if name.casefold() in portable_names or stat.S_ISLNK(entry.external_attr >> 16):
             raise ValueError('Duplicate archive name or symbolic link')
         names.add(entry.filename)
+        portable_names.add(name.casefold())
     if 'manifest.json' not in names or archive.getinfo('manifest.json').file_size > 1024 * 1024:
         raise ValueError('A bounded root manifest.json is required')
     raw = archive.read('manifest.json')
@@ -64,6 +88,7 @@ def read_manifest(archive: zipfile.ZipFile) -> tuple[dict, bytes]:
     identifier = manifest.get('artifact_id', '')
     if manifest.get('schema') != 1 or not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,79}', identifier):
         raise ValueError('Unsupported artifact schema or identifier')
+    relative_name(identifier)
     files = manifest.get('files')
     if not isinstance(files, dict) or not files:
         raise ValueError('Manifest has no file checksums')
@@ -86,14 +111,13 @@ def read_manifest(archive: zipfile.ZipFile) -> tuple[dict, bytes]:
 
 
 def verify_installed(directory: Path, manifest: dict, manifest_bytes: bytes) -> None:
-    if directory.is_symlink() or not directory.is_dir():
+    if is_link(directory) or not directory.is_dir():
         raise ValueError('Existing model version is not a regular directory')
-    if (directory / 'manifest.json').read_bytes() != manifest_bytes:
+    if regular_member(directory, 'manifest.json').read_bytes() != manifest_bytes:
         raise ValueError('Existing model version differs; it will not be overwritten')
     for name, meta in manifest['files'].items():
-        path = directory / name
-        if (path.is_symlink() or not path.resolve().is_relative_to(directory.resolve())
-                or not path.is_file() or path.stat().st_size != meta['bytes']
+        path = regular_member(directory, name)
+        if (path.stat().st_size != meta['bytes']
                 or sha256(path) != meta['sha256']):
             raise ValueError('Existing model version failed verification; it will not be overwritten')
 
@@ -104,8 +128,10 @@ def activate(instance: Path, directory: Path, manifest: dict, selection: str) ->
     config = manifest.get(prefix + 'config_file')
     if model not in manifest['files'] or config not in manifest['files']:
         raise ValueError('Requested model selection is absent from the artifact')
+    relative_name(model)
+    relative_name(config)
     environment = instance / '.env'
-    if environment.is_symlink() or not environment.is_file() or environment.stat().st_size > 1024 * 1024:
+    if is_link(environment) or not environment.is_file() or environment.stat().st_size > 1024 * 1024:
         raise ValueError('Initialize a regular private .env before activating a model')
     before = environment.read_bytes()
     content = before.decode('utf-8-sig')
@@ -137,11 +163,15 @@ def install(bundle: Path, instance: Path, expected_sha256: str, *, select: str |
         raise ValueError('ZIP checksum or size does not match the published artifact')
     instance = instance.expanduser().resolve()
     models = instance / 'models'
+    if is_link(models):
+        raise ValueError('The model directory must not be a symbolic link or junction')
     models.mkdir(parents=True, exist_ok=True)
+    if is_link(models) or not models.resolve().is_relative_to(instance):
+        raise ValueError('The model directory must stay inside the selected instance')
     with zipfile.ZipFile(bundle) as archive:
         manifest, raw = read_manifest(archive)
         destination = models / manifest['artifact_id']
-        if destination.exists() or destination.is_symlink():
+        if destination.exists() or is_link(destination):
             verify_installed(destination, manifest, raw)
         else:
             with tempfile.TemporaryDirectory(prefix='.ocr-install-', dir=models) as temporary:
@@ -155,16 +185,19 @@ def install(bundle: Path, instance: Path, expected_sha256: str, *, select: str |
                     if target.stat().st_size != meta['bytes'] or sha256(target) != meta['sha256']:
                         raise ValueError('Extracted file checksum mismatch')
                 (staged / 'manifest.json').write_bytes(raw)
-                if destination.exists() or destination.is_symlink():
+                if destination.exists() or is_link(destination):
                     raise ValueError('Model version appeared concurrently; nothing was replaced')
                 staged.rename(destination)
     if select is not None:
         if select not in {'candidate', 'baseline'}:
             raise ValueError('Unsupported model selection')
         activate(instance, destination, manifest, select)
+    prefix = 'baseline_' if select == 'baseline' else ''
     return {'artifact_id': manifest['artifact_id'], 'directory': str(destination),
             'verified_files': len(manifest['files']), 'selected': select,
             'model_sha256': manifest['model_sha256'],
+            'selected_model_sha256': manifest['files'][manifest[prefix + 'model_file']]['sha256'] if select else None,
+            'selected_config_sha256': manifest['files'][manifest[prefix + 'config_file']]['sha256'] if select else None,
             'restart_worker_required': select is not None,
             'customer_deployment_validated': False}
 

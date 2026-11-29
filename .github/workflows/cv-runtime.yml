@@ -24,8 +24,12 @@ concurrency:
 
 jobs:
   cpu-models:
-    name: Load and execute the real CPU models on a synthetic image
-    runs-on: ubuntu-latest
+    name: Real CPU inference (${{ matrix.os }}, Python 3.12)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
       ULYTAU_ENV: development
@@ -45,18 +49,30 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-cpu-lock.txt
+          cache-dependency-path: |
+            requirements-cpu-lock.txt
+            requirements.txt
+            requirements-core.txt
       - name: Install the resolved Linux CPU dependency set
+        if: runner.os == 'Linux'
         run: python -m pip install -r requirements-cpu-lock.txt
+      - name: Install official Windows CPU PyTorch wheels
+        if: runner.os == 'Windows'
+        run: python -m pip install torch==2.14.1+cpu torchvision==0.29.1+cpu --index-url https://download.pytorch.org/whl/cpu
+      - name: Install Windows direct runtime requirements
+        if: runner.os == 'Windows'
+        run: python -m pip install -r requirements.txt
       - name: Verify dependency compatibility
         run: python -m pip check
+      - name: Verify the installed PyTorch build is CPU only
+        run: python -c "import torch; assert torch.version.cuda is None, 'A CUDA build was installed'; print('CPU build', torch.__version__)"
       - name: Execute vehicle detection, plate detection and OCR on synthetic input
         run: python scripts/check_cv_runtime.py --report data/cv-runtime-check.json --timeout-seconds 600
       - name: Retain only runtime metadata and the synthetic-run initialization log
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: cpu-runtime-metadata
+          name: cpu-runtime-metadata-${{ runner.os }}
           path: |
             data/cv-runtime-check.json
             data/cv-runtime-check.log
