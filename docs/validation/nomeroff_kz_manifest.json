@@ -1,0 +1,94 @@
+{
+  "dataset": "AUTO.RIA Numberplate OCR KZ Dataset 2019-04-26",
+  "source_url": "https://github.com/ria-com/nomeroff-net",
+  "download_url": "https://nomeroff.net.ua/datasets/autoriaNumberplateOcrKz-2019-04-26.zip",
+  "license": "CC-BY-4.0",
+  "license_file": "LICENSE_DATASET.txt",
+  "attribution": "Habr.com community; @pan_danil and @tolegen95; published by AUTO.RIA / Nomeroff Net",
+  "archives_sha256": {
+    "2019": "8da114bb19f73e1a03caf4e8437c0cc3dbb1a2bdc1644fae17f37ee90b3434cc",
+    "2022": "352fa960d58207ee6a2912d6e87f458e433dc37ca8404cf8ec4fa5dc02abbf76"
+  },
+  "split_seed": "yellow-line-kz-group-v1",
+  "split_proportions": {
+    "train": 0.8,
+    "val": 0.1,
+    "test": 0.1
+  },
+  "split_counts": {
+    "train": 8029,
+    "val": 943,
+    "test": 923
+  },
+  "accepted_count": 9895,
+  "excluded_count": 27,
+  "excluded_reasons": {
+    "later_annotation_not_moderated": 11,
+    "label_changed_in_later_release": 16
+  },
+  "group_count": 8172,
+  "largest_component": 39,
+  "near_duplicate_edges": 81,
+  "near_duplicate_method": "dHash 256 bits, Hamming <= 8, exact BK-tree search",
+  "group_rules": [
+    "identical raw plate text",
+    "inferred source image/listing ID",
+    "identical file SHA256",
+    "identical decoded RGB pixels",
+    "perceptual neighbor"
+  ],
+  "label_normalization": "Identity only. Original labels already uppercase ASCII A-Z and 0-9; no transliteration, guessed text, regex correction, or pseudo-labels.",
+  "limitations": [
+    "OCR crops only; no vehicle/plate detection ground truth or event timings",
+    "Camera and sequence IDs absent; grouping cannot prove scene independence",
+    "Public data may overlap pretrained model training data; this is not a proven unseen benchmark",
+    "Perceptual hashing does not detect every possible transformed duplicate",
+    "Historic Kazakhstan formats include 6, 7 and 8 characters; format gate is a separate metric"
+  ],
+  "files_sha256": {
+    "records.jsonl": "a118779c692f2901c341550648156550f31dd18738419995a0fe34a0bce56b1e",
+    "train.csv": "1500a3995186c116e4689f36b5a49ebf42d9df51fcf1ca6b440e040013934574",
+    "val.csv": "22684768f5ab34dd4df1231da7869308d6e43c2300b8946d780e139e702c6186",
+    "test.csv": "b689d12da92eac4c85c22f3b9340c8b89220fb3eeee95fb2f2e09281bd41be55",
+    "LICENSE_DATASET.txt": "dfbb3d51b11a7607c155b04646a3c2c4874819bde0ddf1355c01148a7f8725c3",
+    "excluded.json": "c2ea05dda6559d39845de3761314138d09abd95cb2e01210e3979fff9ad50519"
+  },
+  "portable_split_sha256": "146bd1bc9d2d0efda4863c3eb200bf5d892298d4ab65d894b5698b6bcb2a0f77",
+  "verification": {
+    "cross_split_plate_text": 0,
+    "cross_split_source_group": 0,
+    "cross_split_sha256": 0,
+    "cross_split_pixel_sha256": 0,
+    "cross_split_group_id": 0,
+    "cross_split_dhash_le8": 0,
+    "bad_image_sha256": 0,
+    "plate_lengths": {
+      "train": {
+        "7": 1386,
+        "8": 6585,
+        "6": 58
+      },
+      "val": {
+        "8": 787,
+        "7": 152,
+        "6": 4
+      },
+      "test": {
+        "8": 746,
+        "6": 6,
+        "7": 171
+      }
+    },
+    "sizes": {
+      "min_width": 76,
+      "min_height": 16,
+      "max_width": 717,
+      "max_height": 156
+    },
+    "csv_counts": {
+      "train": 8029,
+      "val": 943,
+      "test": 923
+    }
+  }
+}

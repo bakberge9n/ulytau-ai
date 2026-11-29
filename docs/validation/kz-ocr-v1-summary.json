@@ -1,0 +1,544 @@
+{
+  "schema": 1,
+  "scope": "real_cropped_KZ_OCR_training_and_evaluation",
+  "customer_deployment_validated": false,
+  "automatically_activated": false,
+  "selected_epoch": 8,
+  "training_samples": 8029,
+  "validation_samples": 943,
+  "test_samples": 923,
+  "test_groups": 807,
+  "test_run_count": 1,
+  "test_used_for_checkpoint_selection": false,
+  "validation": {
+    "baseline": {
+      "samples": 943,
+      "groups": 790,
+      "raw_exact_correct": 562,
+      "raw_exact_accuracy": 0.5959703075291622,
+      "character_edit_errors": 673,
+      "ground_truth_characters": 7384,
+      "character_error_rate": 0.0911430119176598,
+      "model_sha256": "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44",
+      "config_sha256": "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6",
+      "model_bytes": 3344292,
+      "batch_one_latency_ms": {
+        "samples": 150,
+        "median": 3.804331000083039,
+        "p95": 4.879461000200536
+      },
+      "confidence_thresholds": [
+        {
+          "threshold": 0.85,
+          "returned": 805,
+          "coverage": 0.8536585365853658,
+          "raw_exact_correct": 554,
+          "raw_exact_errors": 251,
+          "raw_exact_accuracy_among_returned": 0.6881987577639752,
+          "error_rate_among_returned": 0.31180124223602484
+        },
+        {
+          "threshold": 0.9,
+          "returned": 747,
+          "coverage": 0.792152704135737,
+          "raw_exact_correct": 541,
+          "raw_exact_errors": 206,
+          "raw_exact_accuracy_among_returned": 0.7242302543507363,
+          "error_rate_among_returned": 0.2757697456492637
+        },
+        {
+          "threshold": 0.95,
+          "returned": 611,
+          "coverage": 0.647932131495228,
+          "raw_exact_correct": 486,
+          "raw_exact_errors": 125,
+          "raw_exact_accuracy_among_returned": 0.795417348608838,
+          "error_rate_among_returned": 0.20458265139116202
+        },
+        {
+          "threshold": 0.99,
+          "returned": 376,
+          "coverage": 0.3987274655355249,
+          "raw_exact_correct": 340,
+          "raw_exact_errors": 36,
+          "raw_exact_accuracy_among_returned": 0.9042553191489362,
+          "error_rate_among_returned": 0.09574468085106383
+        }
+      ],
+      "confidence_bins": [
+        {
+          "lower_inclusive": 0.0,
+          "upper": 0.85,
+          "upper_inclusive": false,
+          "samples": 138,
+          "raw_exact_correct": 8,
+          "raw_exact_errors": 130,
+          "raw_exact_accuracy": 0.057971014492753624
+        },
+        {
+          "lower_inclusive": 0.85,
+          "upper": 0.9,
+          "upper_inclusive": false,
+          "samples": 58,
+          "raw_exact_correct": 13,
+          "raw_exact_errors": 45,
+          "raw_exact_accuracy": 0.22413793103448276
+        },
+        {
+          "lower_inclusive": 0.9,
+          "upper": 0.95,
+          "upper_inclusive": false,
+          "samples": 136,
+          "raw_exact_correct": 55,
+          "raw_exact_errors": 81,
+          "raw_exact_accuracy": 0.40441176470588236
+        },
+        {
+          "lower_inclusive": 0.95,
+          "upper": 0.99,
+          "upper_inclusive": false,
+          "samples": 235,
+          "raw_exact_correct": 146,
+          "raw_exact_errors": 89,
+          "raw_exact_accuracy": 0.6212765957446809
+        },
+        {
+          "lower_inclusive": 0.99,
+          "upper": 1.0,
+          "upper_inclusive": true,
+          "samples": 376,
+          "raw_exact_correct": 340,
+          "raw_exact_errors": 36,
+          "raw_exact_accuracy": 0.9042553191489362
+        }
+      ],
+      "by_ground_truth_length": {
+        "8": {
+          "count": 787,
+          "exact": 452
+        },
+        "7": {
+          "count": 152,
+          "exact": 106
+        },
+        "6": {
+          "count": 4,
+          "exact": 4
+        }
+      },
+      "current_format_gate": {
+        "ground_truth_supported": 823,
+        "prediction_requires_review": 388,
+        "prediction_valid": 591,
+        "single_crop_confidence_ge_0.85_and_valid": 562,
+        "single_crop_confidence_ge_0.85_and_valid_wrong": 87,
+        "single_crop_confidence_ge_0.85_and_exact_format": 535,
+        "single_crop_confidence_ge_0.85_and_exact_format_wrong": 80
+      }
+    },
+    "candidate": {
+      "samples": 943,
+      "groups": 790,
+      "raw_exact_correct": 932,
+      "raw_exact_accuracy": 0.9883351007423118,
+      "character_edit_errors": 11,
+      "ground_truth_characters": 7384,
+      "character_error_rate": 0.0014897074756229686,
+      "model_sha256": "1cc8afbd9d812234e6e8b1a861743ec7cbb1c6751ec0430c79c2f30e1f7b6bf4",
+      "config_sha256": "c347ab0c877e29cc69e541e29fa0cadf9fe678589b444e88af77b8a601d26e71",
+      "model_bytes": 2891747,
+      "batch_one_latency_ms": {
+        "samples": 150,
+        "median": 5.46621800003777,
+        "p95": 6.536036950137712
+      },
+      "confidence_thresholds": [
+        {
+          "threshold": 0.85,
+          "returned": 943,
+          "coverage": 1.0,
+          "raw_exact_correct": 932,
+          "raw_exact_errors": 11,
+          "raw_exact_accuracy_among_returned": 0.9883351007423118,
+          "error_rate_among_returned": 0.01166489925768823
+        },
+        {
+          "threshold": 0.9,
+          "returned": 943,
+          "coverage": 1.0,
+          "raw_exact_correct": 932,
+          "raw_exact_errors": 11,
+          "raw_exact_accuracy_among_returned": 0.9883351007423118,
+          "error_rate_among_returned": 0.01166489925768823
+        },
+        {
+          "threshold": 0.95,
+          "returned": 934,
+          "coverage": 0.9904559915164369,
+          "raw_exact_correct": 927,
+          "raw_exact_errors": 7,
+          "raw_exact_accuracy_among_returned": 0.9925053533190579,
+          "error_rate_among_returned": 0.007494646680942184
+        },
+        {
+          "threshold": 0.99,
+          "returned": 866,
+          "coverage": 0.9183457051961824,
+          "raw_exact_correct": 863,
+          "raw_exact_errors": 3,
+          "raw_exact_accuracy_among_returned": 0.9965357967667436,
+          "error_rate_among_returned": 0.003464203233256351
+        }
+      ],
+      "confidence_bins": [
+        {
+          "lower_inclusive": 0.0,
+          "upper": 0.85,
+          "upper_inclusive": false,
+          "samples": 0,
+          "raw_exact_correct": 0,
+          "raw_exact_errors": 0,
+          "raw_exact_accuracy": null
+        },
+        {
+          "lower_inclusive": 0.85,
+          "upper": 0.9,
+          "upper_inclusive": false,
+          "samples": 0,
+          "raw_exact_correct": 0,
+          "raw_exact_errors": 0,
+          "raw_exact_accuracy": null
+        },
+        {
+          "lower_inclusive": 0.9,
+          "upper": 0.95,
+          "upper_inclusive": false,
+          "samples": 9,
+          "raw_exact_correct": 5,
+          "raw_exact_errors": 4,
+          "raw_exact_accuracy": 0.5555555555555556
+        },
+        {
+          "lower_inclusive": 0.95,
+          "upper": 0.99,
+          "upper_inclusive": false,
+          "samples": 68,
+          "raw_exact_correct": 64,
+          "raw_exact_errors": 4,
+          "raw_exact_accuracy": 0.9411764705882353
+        },
+        {
+          "lower_inclusive": 0.99,
+          "upper": 1.0,
+          "upper_inclusive": true,
+          "samples": 866,
+          "raw_exact_correct": 863,
+          "raw_exact_errors": 3,
+          "raw_exact_accuracy": 0.9965357967667436
+        }
+      ],
+      "by_ground_truth_length": {
+        "8": {
+          "count": 787,
+          "exact": 777
+        },
+        "7": {
+          "count": 152,
+          "exact": 151
+        },
+        "6": {
+          "count": 4,
+          "exact": 4
+        }
+      },
+      "current_format_gate": {
+        "ground_truth_supported": 823,
+        "prediction_requires_review": 119,
+        "prediction_valid": 824,
+        "single_crop_confidence_ge_0.85_and_valid": 824,
+        "single_crop_confidence_ge_0.85_and_valid_wrong": 9,
+        "single_crop_confidence_ge_0.85_and_exact_format": 824,
+        "single_crop_confidence_ge_0.85_and_exact_format_wrong": 9
+      }
+    }
+  },
+  "test": {
+    "baseline": {
+      "samples": 923,
+      "groups": 807,
+      "raw_exact_correct": 564,
+      "raw_exact_accuracy": 0.6110509209100758,
+      "character_edit_errors": 658,
+      "ground_truth_characters": 7201,
+      "character_error_rate": 0.09137619775031246,
+      "model_sha256": "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44",
+      "config_sha256": "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6",
+      "model_bytes": 3344292,
+      "batch_one_latency_ms": {
+        "samples": 150,
+        "median": 3.552771499471419,
+        "p95": 4.0077251506318134
+      },
+      "confidence_thresholds": [
+        {
+          "threshold": 0.85,
+          "returned": 786,
+          "coverage": 0.8515709642470206,
+          "raw_exact_correct": 555,
+          "raw_exact_errors": 231,
+          "raw_exact_accuracy_among_returned": 0.7061068702290076,
+          "error_rate_among_returned": 0.29389312977099236
+        },
+        {
+          "threshold": 0.9,
+          "returned": 715,
+          "coverage": 0.7746478873239436,
+          "raw_exact_correct": 540,
+          "raw_exact_errors": 175,
+          "raw_exact_accuracy_among_returned": 0.7552447552447552,
+          "error_rate_among_returned": 0.24475524475524477
+        },
+        {
+          "threshold": 0.95,
+          "returned": 568,
+          "coverage": 0.6153846153846154,
+          "raw_exact_correct": 478,
+          "raw_exact_errors": 90,
+          "raw_exact_accuracy_among_returned": 0.8415492957746479,
+          "error_rate_among_returned": 0.15845070422535212
+        },
+        {
+          "threshold": 0.99,
+          "returned": 351,
+          "coverage": 0.38028169014084506,
+          "raw_exact_correct": 333,
+          "raw_exact_errors": 18,
+          "raw_exact_accuracy_among_returned": 0.9487179487179487,
+          "error_rate_among_returned": 0.05128205128205128
+        }
+      ],
+      "confidence_bins": [
+        {
+          "lower_inclusive": 0.0,
+          "upper": 0.85,
+          "upper_inclusive": false,
+          "samples": 137,
+          "raw_exact_correct": 9,
+          "raw_exact_errors": 128,
+          "raw_exact_accuracy": 0.06569343065693431
+        },
+        {
+          "lower_inclusive": 0.85,
+          "upper": 0.9,
+          "upper_inclusive": false,
+          "samples": 71,
+          "raw_exact_correct": 15,
+          "raw_exact_errors": 56,
+          "raw_exact_accuracy": 0.2112676056338028
+        },
+        {
+          "lower_inclusive": 0.9,
+          "upper": 0.95,
+          "upper_inclusive": false,
+          "samples": 147,
+          "raw_exact_correct": 62,
+          "raw_exact_errors": 85,
+          "raw_exact_accuracy": 0.4217687074829932
+        },
+        {
+          "lower_inclusive": 0.95,
+          "upper": 0.99,
+          "upper_inclusive": false,
+          "samples": 217,
+          "raw_exact_correct": 145,
+          "raw_exact_errors": 72,
+          "raw_exact_accuracy": 0.6682027649769585
+        },
+        {
+          "lower_inclusive": 0.99,
+          "upper": 1.0,
+          "upper_inclusive": true,
+          "samples": 351,
+          "raw_exact_correct": 333,
+          "raw_exact_errors": 18,
+          "raw_exact_accuracy": 0.9487179487179487
+        }
+      ],
+      "by_ground_truth_length": {
+        "8": {
+          "count": 746,
+          "exact": 436
+        },
+        "6": {
+          "count": 6,
+          "exact": 6
+        },
+        "7": {
+          "count": 171,
+          "exact": 122
+        }
+      },
+      "current_format_gate": {
+        "ground_truth_supported": 800,
+        "prediction_requires_review": 368,
+        "prediction_valid": 572,
+        "single_crop_confidence_ge_0.85_and_valid": 541,
+        "single_crop_confidence_ge_0.85_and_valid_wrong": 74,
+        "single_crop_confidence_ge_0.85_and_exact_format": 528,
+        "single_crop_confidence_ge_0.85_and_exact_format_wrong": 73
+      }
+    },
+    "candidate": {
+      "samples": 923,
+      "groups": 807,
+      "raw_exact_correct": 911,
+      "raw_exact_accuracy": 0.9869989165763814,
+      "character_edit_errors": 17,
+      "ground_truth_characters": 7201,
+      "character_error_rate": 0.0023607832245521455,
+      "model_sha256": "1cc8afbd9d812234e6e8b1a861743ec7cbb1c6751ec0430c79c2f30e1f7b6bf4",
+      "config_sha256": "c347ab0c877e29cc69e541e29fa0cadf9fe678589b444e88af77b8a601d26e71",
+      "model_bytes": 2891747,
+      "batch_one_latency_ms": {
+        "samples": 150,
+        "median": 4.742006000014953,
+        "p95": 6.280491049983537
+      },
+      "confidence_thresholds": [
+        {
+          "threshold": 0.85,
+          "returned": 921,
+          "coverage": 0.9978331527627302,
+          "raw_exact_correct": 911,
+          "raw_exact_errors": 10,
+          "raw_exact_accuracy_among_returned": 0.98914223669924,
+          "error_rate_among_returned": 0.010857763300760043
+        },
+        {
+          "threshold": 0.9,
+          "returned": 919,
+          "coverage": 0.9956663055254604,
+          "raw_exact_correct": 910,
+          "raw_exact_errors": 9,
+          "raw_exact_accuracy_among_returned": 0.9902067464635473,
+          "error_rate_among_returned": 0.009793253536452665
+        },
+        {
+          "threshold": 0.95,
+          "returned": 907,
+          "coverage": 0.9826652221018418,
+          "raw_exact_correct": 900,
+          "raw_exact_errors": 7,
+          "raw_exact_accuracy_among_returned": 0.9922822491730982,
+          "error_rate_among_returned": 0.007717750826901874
+        },
+        {
+          "threshold": 0.99,
+          "returned": 840,
+          "coverage": 0.9100758396533044,
+          "raw_exact_correct": 837,
+          "raw_exact_errors": 3,
+          "raw_exact_accuracy_among_returned": 0.9964285714285714,
+          "error_rate_among_returned": 0.0035714285714285713
+        }
+      ],
+      "confidence_bins": [
+        {
+          "lower_inclusive": 0.0,
+          "upper": 0.85,
+          "upper_inclusive": false,
+          "samples": 2,
+          "raw_exact_correct": 0,
+          "raw_exact_errors": 2,
+          "raw_exact_accuracy": 0.0
+        },
+        {
+          "lower_inclusive": 0.85,
+          "upper": 0.9,
+          "upper_inclusive": false,
+          "samples": 2,
+          "raw_exact_correct": 1,
+          "raw_exact_errors": 1,
+          "raw_exact_accuracy": 0.5
+        },
+        {
+          "lower_inclusive": 0.9,
+          "upper": 0.95,
+          "upper_inclusive": false,
+          "samples": 12,
+          "raw_exact_correct": 10,
+          "raw_exact_errors": 2,
+          "raw_exact_accuracy": 0.8333333333333334
+        },
+        {
+          "lower_inclusive": 0.95,
+          "upper": 0.99,
+          "upper_inclusive": false,
+          "samples": 67,
+          "raw_exact_correct": 63,
+          "raw_exact_errors": 4,
+          "raw_exact_accuracy": 0.9402985074626866
+        },
+        {
+          "lower_inclusive": 0.99,
+          "upper": 1.0,
+          "upper_inclusive": true,
+          "samples": 840,
+          "raw_exact_correct": 837,
+          "raw_exact_errors": 3,
+          "raw_exact_accuracy": 0.9964285714285714
+        }
+      ],
+      "by_ground_truth_length": {
+        "8": {
+          "count": 746,
+          "exact": 739
+        },
+        "6": {
+          "count": 6,
+          "exact": 6
+        },
+        "7": {
+          "count": 171,
+          "exact": 166
+        }
+      },
+      "current_format_gate": {
+        "ground_truth_supported": 800,
+        "prediction_requires_review": 126,
+        "prediction_valid": 797,
+        "single_crop_confidence_ge_0.85_and_valid": 796,
+        "single_crop_confidence_ge_0.85_and_valid_wrong": 5,
+        "single_crop_confidence_ge_0.85_and_exact_format": 796,
+        "single_crop_confidence_ge_0.85_and_exact_format_wrong": 5
+      }
+    }
+  },
+  "paired_comparison": {
+    "baseline_wrong_candidate_correct": 348,
+    "baseline_correct_candidate_wrong": 1,
+    "accuracy_delta_percentage_points": 37.594799566630556,
+    "cer_delta": -0.08901541452576031,
+    "improves_exact_and_no_worse_cer": true,
+    "automatic_customer_promotion": false,
+    "promotion_note": "Crop benchmark is one gate. Review subgroup regressions, speed, confidence errors, licensing, real camera/domain/event acceptance before enabling."
+  },
+  "dataset_manifest_sha256": "ddb19a3c89c678f2a7f7e1b765004983b5f2dd6a9f7a4bc61515729acfacd0a0",
+  "format_gate_source_sha256": "eb84fc9d687c215aa8c8e6af947fe6e8949a3eb2aac1a9e151935d96842675cf",
+  "evaluator_sha256": "4c22205c88f16bf472b03bf36e4626841118266eac9fb79e72622e9c7f8ddb67",
+  "artifact_zip_sha256": "1a446d95f67ba53ee8ea7912fbb35768d75b988a028c1df96f4ccd016e62566c",
+  "runtime_custom_model_smoke": "passed",
+  "production_constructor_custom_model_smoke": "passed",
+  "confidence_note": "Uncalibrated mean of per-position maximum probabilities, including padding slots. Scores are not accuracy probabilities. These fixed secondary thresholds were declared before test and are not used to select checkpoints or tune on test. No format filtering in this OCR-only table.",
+  "limitations": [
+    "OCR crops only; no vehicle/plate detection ground truth or event timings",
+    "Camera and sequence IDs absent; grouping cannot prove scene independence",
+    "Public data may overlap pretrained model training data; this is not a proven unseen benchmark",
+    "Perceptual hashing does not detect every possible transformed duplicate",
+    "Historic Kazakhstan formats include 6, 7 and 8 characters; format gate is a separate metric",
+    "Candidate has lower ONNX file size but higher CPU OCR latency in this environment.",
+    "High confidence still includes incorrect full plates.",
+    "No new auto_gate threshold was selected or activated.",
+    "Real camera event accuracy and customer deployment require separate acceptance."
+  ]
+}

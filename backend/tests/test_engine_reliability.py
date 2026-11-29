@@ -46,35 +46,38 @@ def make_engine(app_state):
 
 def test_cured_track_creates_a_new_episode_after_another_stop(make_engine, monkeypatch):
     engine = make_engine()
-    monkeypatch.setattr(engine, "_save_frame", lambda frame, tag: "")
     frame = np.zeros((100, 100, 3), dtype=np.uint8)
-    assert engine.process(frame, t=0) == []
-    first = engine.process(frame, t=120)
-    assert first[0]["type"] == "detected"
+    # Continuous observations are required; 120-second blind jumps must not
+    # stand in for an observed stationary interval.
+    events = []
+    for t in range(121):
+        events += engine.process(frame, t=t)
+    first = events[0]
+    assert first["type"] == "detected"
     engine.detector.box = (30, 42, 70, 82)
-    assert engine.process(frame, t=130)[0]["type"] == "cured"
+    assert engine.process(frame, t=121) == []  # Confirm the boundary crossing.
+    assert engine.process(frame, t=122)[0]["type"] == "cured"
     engine.detector.box = (30, 30, 70, 70)
-    assert engine.process(frame, t=140) == []  # The return itself is movement.
-    assert engine.process(frame, t=141) == []  # A new stationary interval begins.
-    second = engine.process(frame, t=261)
-    assert second[0]["type"] == "detected"
-    assert second[0]["id"] != first[0]["id"]
-    assert engine.process(frame, t=321)[0]["type"] == "fixed"
+    events = []
+    for t in range(123, 306):
+        events += engine.process(frame, t=t)
+    second = events[0]
+    assert second["type"] == "detected"
+    assert second["id"] != first["id"]
+    assert events[-1]["type"] == "fixed"
     rows = db.query("SELECT status, detected_t, cleared_t, fixed_t FROM violations ORDER BY id")
     assert rows == [
-        {"status": "cured", "detected_t": 120, "cleared_t": 130, "fixed_t": None},
-        {"status": "fixed", "detected_t": 261, "cleared_t": None, "fixed_t": 321},
+        {"status": "cured", "detected_t": 120, "cleared_t": 122, "fixed_t": None},
+        {"status": "fixed", "detected_t": 245, "cleared_t": None, "fixed_t": 305},
     ]
 
 
 @pytest.mark.parametrize("plate", ["689 BAK 99", None])
 def test_invalid_or_unknown_plate_does_not_become_valid_or_auto(make_engine, monkeypatch, plate):
     engine = make_engine(plate)
-    monkeypatch.setattr(engine, "_save_frame", lambda frame, tag: "")
     frame = np.zeros((100, 100, 3), dtype=np.uint8)
-    engine.process(frame, t=0)
-    engine.process(frame, t=120)
-    engine.process(frame, t=180)
+    for t in range(181):
+        engine.process(frame, t=t)
     row = db.query("SELECT * FROM violations")[0]
     assert row["status"] == "fixed"  # An unreadable number must not discard the event.
     assert row["plate_valid"] == 0
@@ -83,13 +86,12 @@ def test_invalid_or_unknown_plate_does_not_become_valid_or_auto(make_engine, mon
 
 def test_fixed_card_uses_the_final_plate_reading(make_engine, monkeypatch):
     engine = make_engine(None)
-    monkeypatch.setattr(engine, "_save_frame", lambda frame, tag: "")
     frame = np.zeros((100, 100, 3), dtype=np.uint8)
-    engine.process(frame, t=0)
-    engine.process(frame, t=120)
+    for t in range(121):
+        engine.process(frame, t=t)
     engine.recognizer.text = "689 BAK 20"
-    engine.process(frame, t=150)
-    engine.process(frame, t=180)
+    for t in range(121, 181):
+        engine.process(frame, t=t)
     row = db.query("SELECT plate, plate_valid, gate FROM violations")[0]
     assert row == {"plate": "689 BAK 20", "plate_valid": 1, "gate": "auto"}
 

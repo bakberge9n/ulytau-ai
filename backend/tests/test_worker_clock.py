@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend import worker
+from backend.app import config
 from backend.worker import FrameClock
 
 EPOCH = 1_800_000_000.0
@@ -76,12 +77,12 @@ def test_live_source_cannot_be_labelled_as_file_simulation():
 
 
 def test_worker_fails_before_opening_source_when_detector_is_unavailable(monkeypatch, caplog):
-    engine = SimpleNamespace(detector=SimpleNamespace(available=False))
+    engine = SimpleNamespace(detector=SimpleNamespace(available=False), invalidate=lambda *args, **kwargs: [])
     monkeypatch.setattr(worker, "VisionEngine", lambda *args: engine)
     monkeypatch.setattr(worker, "build_zoneset", lambda: None)
     monkeypatch.setitem(sys.modules, "cv2", SimpleNamespace())
     with pytest.raises(SystemExit) as exc:
-        worker.run("TEST", "unused.mp4", "yellow_line")
+        worker.run("CAM-01", "unused.mp4", "yellow_line")
     assert exc.value.code == 3
     assert "Детектор ТС недоступен" in caplog.text
 
@@ -97,7 +98,7 @@ def test_worker_allows_unknown_plates_and_uses_file_timestamps(monkeypatch, capl
 
     engine = SimpleNamespace(detector=SimpleNamespace(available=True),
                              recognizer=SimpleNamespace(available=False),
-                             stats=stats, process=process)
+                             stats=stats, process=process, invalidate=lambda *args, **kwargs: [])
 
     class Capture:
         index = -1
@@ -123,7 +124,7 @@ def test_worker_allows_unknown_plates_and_uses_file_timestamps(monkeypatch, capl
     monkeypatch.setattr(worker, "build_zoneset", lambda: None)
     monkeypatch.setattr(worker.time, "time", lambda: EPOCH)
     monkeypatch.setattr(worker.time, "monotonic", lambda: 500)
-    worker.run("TEST", "unused.mp4", "yellow_line")
+    worker.run("CAM-01", "unused.mp4", "yellow_line")
     assert processed == [EPOCH + i / 5 for i in range(6)]
     assert capture.released
     assert "OCR недоступен" in caplog.text

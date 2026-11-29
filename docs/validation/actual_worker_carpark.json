@@ -1,0 +1,226 @@
+{
+  "experiment": "actual_worker_carpark_v1",
+  "protocol": {
+    "source": "UVG-VCM CarPark author MP4",
+    "source_sha256": "5022723acac30a3734b559ac02d36a9a13d43f88ba4b0991d8deb6e893b0a41f",
+    "source_seconds": 10,
+    "frame_rate": 60,
+    "fps_process": 2,
+    "role": "yellow_line",
+    "motion_px_threshold": 6,
+    "vehicle_imgsz": 640,
+    "vehicle_conf": 0.35,
+    "ocr": "cct-xs-v2-global-model, original global weights",
+    "notifications": "Both channels disabled; notifier not started",
+    "geometry": "Explicit fictional laboratory polygon covering background parked vehicles; not a customer zone or an actual violation",
+    "polygon": [
+      [
+        0.02,
+        0.34
+      ],
+      [
+        0.4,
+        0.34
+      ],
+      [
+        0.4,
+        0.53
+      ],
+      [
+        0.02,
+        0.53
+      ]
+    ],
+    "conditions": [
+      {
+        "name": "lab_2_plus_2",
+        "threshold_n_sec": 2,
+        "cure_sec": 2
+      },
+      {
+        "name": "default_120_plus_60",
+        "threshold_n_sec": 120,
+        "cure_sec": 60
+      }
+    ],
+    "time_policy": "Original file timestamps; no loops, time acceleration, or repeated frames",
+    "started_at": 1795988688.7085073
+  },
+  "protocol_sha256": "a680422d8c6e80dff425f76c6d4214b5df6a28797a8fa3225e65156155d0e33d",
+  "cases": [
+    {
+      "case": "lab_2_plus_2",
+      "run": {
+        "case": "lab_2_plus_2",
+        "returncode": 0,
+        "wall_seconds": 33.271,
+        "timing_note": "Concurrent CPU training and model startup; not a throughput benchmark"
+      },
+      "runtime": [
+        {
+          "camera_id": "CAM-01",
+          "state": "completed",
+          "updated_at": 1795988720.904693,
+          "frames": 20,
+          "detector_ready": true,
+          "ocr_ready": true,
+          "error_code": "file_completed"
+        }
+      ],
+      "api": {
+        "anonymous_journal_status": 401,
+        "journal_status": 200,
+        "records": [
+          {
+            "id": 1,
+            "status": "review",
+            "gate": "review",
+            "plate_valid": 0,
+            "conf": 0.0,
+            "review_reason": "track_lost",
+            "active_guard": true,
+            "detected_t": 1795988692.521063,
+            "fixed_t": null,
+            "cleared_t": null
+          }
+        ],
+        "public_records_no_absolute_paths": true,
+        "parkings": [],
+        "system": {
+          "api": "ok",
+          "workers": {
+            "CAM-01": {
+              "camera_id": "CAM-01",
+              "state": "completed",
+              "last_state": "completed",
+              "updated_at": 1795988720.904693,
+              "frames": 20,
+              "detector_ready": true,
+              "ocr_ready": true,
+              "error_code": "file_completed"
+            }
+          },
+          "notifications": {},
+          "notification_channels": {
+            "telegram": false,
+            "email": false
+          }
+        },
+        "preview_status": 200,
+        "preview_bytes": 3489681,
+        "preview_sha256": "040d5e9ee55de1750efe47413d6fd54752ed96733dfaa101278ee15b475ee59a"
+      },
+      "evidence": [
+        {
+          "id": 1,
+          "api_url": "/api/violations/1/evidence/detected",
+          "anonymous_status": 401,
+          "authenticated_status": 200,
+          "content_type": "image/jpeg",
+          "cache_control": "private, no-store",
+          "bytes": 3493443,
+          "sha256": "8be3959f4e5d69cac03edf7a903d768626c3e6985737594e6767df1d1351ec27",
+          "dimensions": [
+            3840,
+            2160
+          ],
+          "format": "JPEG",
+          "matches_actual_worker_file": true
+        }
+      ],
+      "db_counts": {
+        "violations": 1,
+        "parkings": 0,
+        "episode_guards": 1,
+        "notification_jobs": 0,
+        "corrections": 1
+      },
+      "guards": [
+        {
+          "id": 1,
+          "box": "[0.29966538747151694, 0.36704220241970487, 0.3578059514363607, 0.4456690470377604]",
+          "violation_id": 1,
+          "updated_t": 1795988693.021063,
+          "released_t": null
+        }
+      ],
+      "db_integrity": "ok",
+      "source_and_code_file_hashes": {
+        "backend/worker.py": "9af9cee7e5df125dcc3bc5571c68c8e7780da84212b22c630baf9be1dff349ab",
+        "backend/app/pipeline/engine.py": "0854e88b7f78829832b795ad0545b69a56da14440cff736bc1c34271c3ddd738"
+      }
+    },
+    {
+      "case": "default_120_plus_60",
+      "run": {
+        "case": "default_120_plus_60",
+        "returncode": 0,
+        "wall_seconds": 28.724,
+        "timing_note": "Concurrent CPU training and model startup; not a throughput benchmark"
+      },
+      "runtime": [
+        {
+          "camera_id": "CAM-01",
+          "state": "completed",
+          "updated_at": 1795988749.7860253,
+          "frames": 20,
+          "detector_ready": true,
+          "ocr_ready": true,
+          "error_code": "file_completed"
+        }
+      ],
+      "api": {
+        "anonymous_journal_status": 401,
+        "journal_status": 200,
+        "records": [],
+        "public_records_no_absolute_paths": true,
+        "parkings": [],
+        "system": {
+          "api": "ok",
+          "workers": {
+            "CAM-01": {
+              "camera_id": "CAM-01",
+              "state": "completed",
+              "last_state": "completed",
+              "updated_at": 1795988749.7860253,
+              "frames": 20,
+              "detector_ready": true,
+              "ocr_ready": true,
+              "error_code": "file_completed"
+            }
+          },
+          "notifications": {},
+          "notification_channels": {
+            "telegram": false,
+            "email": false
+          }
+        },
+        "preview_status": 200,
+        "preview_bytes": 3463108,
+        "preview_sha256": "f6af4c46827857d71b880d0f4556ae83904be5aef334444f3172232913284523"
+      },
+      "evidence": [],
+      "db_counts": {
+        "violations": 0,
+        "parkings": 0,
+        "episode_guards": 0,
+        "notification_jobs": 0,
+        "corrections": 0
+      },
+      "guards": [],
+      "db_integrity": "ok",
+      "source_and_code_file_hashes": {
+        "backend/worker.py": "9af9cee7e5df125dcc3bc5571c68c8e7780da84212b22c630baf9be1dff349ab",
+        "backend/app/pipeline/engine.py": "0854e88b7f78829832b795ad0545b69a56da14440cff736bc1c34271c3ddd738"
+      }
+    }
+  ],
+  "limitations": [
+    "This is an integration test on one public 10-second foreign video, not a labeled violation-accuracy test.",
+    "Laboratory 2+2-second thresholds and fictional geometry are intentionally different from default 120+60-second operation.",
+    "Original global OCR weights were used, not the subsequently trained KZ candidate.",
+    "No fixed event was produced: the detected laboratory episode became review with reason track_lost. No forced positive or synthetic plate was inserted.",
+    "This report does not establish successful automatic KZ number recognition, a billable parking journey, or a real RTSP camera installation.",
+    "Wall times include concurrent CPU training and model startup; they are not a throughput or hardware-capacity benchmark."
+  ]
+}

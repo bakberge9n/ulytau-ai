@@ -1,5 +1,6 @@
 from __future__ import annotations
 from collections import defaultdict
+import math
 from dataclasses import dataclass, field
 
 @dataclass
@@ -14,8 +15,9 @@ class TemporalRecord:
     votes: list = field(default_factory=list)
 
     def add(self, text: str | None, conf: float, char_confs=None):
-        if text:
-            self.votes.append(PlateVote(text, float(conf), char_confs or []))
+        if text and math.isfinite(float(conf)) and 0 < float(conf) <= 1:
+            self.votes.append(PlateVote(text, float(conf), list(char_confs or [])[:32]))
+            self.votes = self.votes[-60:]
 
     def best(self) -> tuple[str | None, float, int]:
         if not self.votes:

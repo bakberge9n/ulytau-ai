@@ -1,0 +1,267 @@
+{
+  "selected_at": "2026-11-29T21:37:59.523916+00:00",
+  "selected": {
+    "imgsz": 1280,
+    "confidence": 0.45
+  },
+  "qualifying_candidate_found": true,
+  "protocol": {
+    "purpose": "calibration_not_heldout_evaluation",
+    "clip": "TrafficLights",
+    "grid": [
+      [
+        640,
+        0.25
+      ],
+      [
+        640,
+        0.35
+      ],
+      [
+        960,
+        0.25
+      ],
+      [
+        960,
+        0.35
+      ],
+      [
+        1280,
+        0.25
+      ],
+      [
+        1280,
+        0.35
+      ],
+      [
+        960,
+        0.45
+      ],
+      [
+        960,
+        0.55
+      ],
+      [
+        1280,
+        0.45
+      ],
+      [
+        1280,
+        0.55
+      ]
+    ],
+    "frame_stride": 30,
+    "threads": 2,
+    "extension_note": "Higher-confidence extension motivated by calibration-only results; no holdout predictions inspected.",
+    "selection_rule": "precision>=0.90 and median_model_time<=0.5s; maximize recall; ties smallerimgsz then higherconfidence; ifnone retain640/0.35",
+    "median_time_caveat": "Provisional2fps model-only budget under concurrent CPU training. Not an end-to-end throughput guarantee.",
+    "metric": "class-agnostic eligible vehicles, confidence-greedy one-to-one matching atIoU>=0.5",
+    "dataset_manifest_sha256": "8abad099bfe9232f196944f53901f9e078b69e01fc25a8148c4d40ca0d736d97",
+    "weight_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+    "started_at": "2026-11-29T21:36:39.397123+00:00",
+    "no_training": true,
+    "holdout_not_used_for_selection": true
+  },
+  "calibration_results": [
+    {
+      "imgsz": 640,
+      "confidence": 0.25,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 122,
+        "matched": 105,
+        "missed": 42,
+        "unmatched_predictions": 17,
+        "recall_at_iou_0_5": 0.7142857142857143,
+        "precision_at_iou_0_5": 0.860655737704918
+      },
+      "inference_seconds": {
+        "median": 0.2056244744999276,
+        "p95_nearest_rank": 0.8751365799998894,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    },
+    {
+      "imgsz": 640,
+      "confidence": 0.35,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 109,
+        "matched": 99,
+        "missed": 48,
+        "unmatched_predictions": 10,
+        "recall_at_iou_0_5": 0.673469387755102,
+        "precision_at_iou_0_5": 0.908256880733945
+      },
+      "inference_seconds": {
+        "median": 0.08026473099994291,
+        "p95_nearest_rank": 0.09755477699991388,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    },
+    {
+      "imgsz": 960,
+      "confidence": 0.25,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 131,
+        "matched": 112,
+        "missed": 35,
+        "unmatched_predictions": 19,
+        "recall_at_iou_0_5": 0.7619047619047619,
+        "precision_at_iou_0_5": 0.8549618320610687
+      },
+      "inference_seconds": {
+        "median": 0.13668835049975314,
+        "p95_nearest_rank": 0.2817012860000432,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    },
+    {
+      "imgsz": 960,
+      "confidence": 0.35,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 126,
+        "matched": 109,
+        "missed": 38,
+        "unmatched_predictions": 17,
+        "recall_at_iou_0_5": 0.7414965986394558,
+        "precision_at_iou_0_5": 0.8650793650793651
+      },
+      "inference_seconds": {
+        "median": 0.1713626650000606,
+        "p95_nearest_rank": 0.5960231869999006,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    },
+    {
+      "imgsz": 1280,
+      "confidence": 0.25,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 130,
+        "matched": 113,
+        "missed": 34,
+        "unmatched_predictions": 17,
+        "recall_at_iou_0_5": 0.7687074829931972,
+        "precision_at_iou_0_5": 0.8692307692307693
+      },
+      "inference_seconds": {
+        "median": 0.42742603400006374,
+        "p95_nearest_rank": 3.5091228930000398,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    },
+    {
+      "imgsz": 1280,
+      "confidence": 0.35,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 124,
+        "matched": 110,
+        "missed": 37,
+        "unmatched_predictions": 14,
+        "recall_at_iou_0_5": 0.7482993197278912,
+        "precision_at_iou_0_5": 0.8870967741935484
+      },
+      "inference_seconds": {
+        "median": 0.2644547220002096,
+        "p95_nearest_rank": 0.5560531629998877,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    },
+    {
+      "imgsz": 960,
+      "confidence": 0.45,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 109,
+        "matched": 100,
+        "missed": 47,
+        "unmatched_predictions": 9,
+        "recall_at_iou_0_5": 0.6802721088435374,
+        "precision_at_iou_0_5": 0.9174311926605505
+      },
+      "inference_seconds": {
+        "median": 0.1047657699998581,
+        "p95_nearest_rank": 0.3653038120000929,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    },
+    {
+      "imgsz": 960,
+      "confidence": 0.55,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 97,
+        "matched": 94,
+        "missed": 53,
+        "unmatched_predictions": 3,
+        "recall_at_iou_0_5": 0.6394557823129252,
+        "precision_at_iou_0_5": 0.9690721649484536
+      },
+      "inference_seconds": {
+        "median": 0.14737801999990552,
+        "p95_nearest_rank": 0.4829632220003077,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    },
+    {
+      "imgsz": 1280,
+      "confidence": 0.45,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 116,
+        "matched": 105,
+        "missed": 42,
+        "unmatched_predictions": 11,
+        "recall_at_iou_0_5": 0.7142857142857143,
+        "precision_at_iou_0_5": 0.9051724137931034
+      },
+      "inference_seconds": {
+        "median": 0.3123988944998928,
+        "p95_nearest_rank": 0.704870554000081,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    },
+    {
+      "imgsz": 1280,
+      "confidence": 0.55,
+      "frames": 20,
+      "scores": {
+        "ground_truth": 147,
+        "predictions": 97,
+        "matched": 96,
+        "missed": 51,
+        "unmatched_predictions": 1,
+        "recall_at_iou_0_5": 0.6530612244897959,
+        "precision_at_iou_0_5": 0.9896907216494846
+      },
+      "inference_seconds": {
+        "median": 0.4098132640001495,
+        "p95_nearest_rank": 0.9705792929999006,
+        "under_concurrent_cpu_load": true,
+        "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+      }
+    }
+  ]
+}

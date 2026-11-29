@@ -1,0 +1,325 @@
+{
+  "schema": 1,
+  "experiment": "MEVA default 120+60 real-video acceptance",
+  "all_checks_passed": true,
+  "source": {
+    "source_url": "https://mevadata-public-01.s3.amazonaws.com/drops-123-r13/2018-03-05/11/2018-03-05.11-00-00.11-05-00.school.G300.r13.avi",
+    "source_key": "drops-123-r13/2018-03-05/11/2018-03-05.11-00-00.11-05-00.school.G300.r13.avi",
+    "file": "2018-03-05.11-00-00.11-05-00.school.G300.r13.avi",
+    "bytes": 197680750,
+    "sha256": "0f3b61ede73f479fcba6f674a3909d8d2099e4de6bf7a34b52f8df478f45a2bc",
+    "source_license": "CC BY 4.0",
+    "license_url": "https://mevadata.org/resources/MEVA-data-license.txt",
+    "attribution": "MEVA, Kitware Inc., IARPA",
+    "selection_reason": "Manually selected first-frame view of two unobstructed parked vehicles. No detector or OCR outputs consulted. No synthetic extension, loop or time alteration."
+  },
+  "video_metadata": {
+    "programs": [],
+    "stream_groups": [],
+    "streams": [
+      {
+        "codec_name": "h264",
+        "width": 1920,
+        "height": 1080,
+        "r_frame_rate": "30/1",
+        "avg_frame_rate": "30/1",
+        "time_base": "1/30",
+        "duration": "300.233333",
+        "nb_frames": "9007"
+      }
+    ],
+    "format": {
+      "duration": "300.233333",
+      "size": "197680750"
+    }
+  },
+  "protocol": {
+    "purpose": "Real unchanged worker acceptance at default 120+60 source seconds on a genuine 5-minute licensed public recording",
+    "selection": "Manual first-frame scene choice; manual 15-second contact sheet inspected before any model inference; no model result used for selection or ROI",
+    "source_sha256": "0f3b61ede73f479fcba6f674a3909d8d2099e4de6bf7a34b52f8df478f45a2bc",
+    "config_sha256": "dff4ee0658d3392260d7de172ea716bb8e54c4508ebf7c05bd261f753468eaa8",
+    "threshold_n_sec": 120,
+    "cure_sec": 60,
+    "motion_px_threshold": 6,
+    "vehicle_conf": 0.35,
+    "vehicle_imgsz": 640,
+    "fps_process": 2,
+    "accel": 1,
+    "simulate_time": false,
+    "laboratory_zone": {
+      "id": "MEVA-LAB-ROI",
+      "name": "LAB ONLY: manually selected parked vehicles",
+      "kind": "forbidden",
+      "camera_id": "MEVA-LAB-01",
+      "polygon": [
+        [
+          0.64,
+          0.15
+        ],
+        [
+          1,
+          0.15
+        ],
+        [
+          1,
+          0.7
+        ],
+        [
+          0.64,
+          0.7
+        ]
+      ]
+    },
+    "ocr": "Unmodified baseline global CCT-XS v2, no custom KZ model; foreign/no readings require review",
+    "notifications": {
+      "telegram_enabled": false,
+      "email_enabled": false,
+      "notifier_started": false
+    },
+    "manual_reference": {
+      "objects": 2,
+      "observation": "Both parked cars remain in the same location in source frames inspected every 15 seconds from 0 to 285 plus299; at120/180 exact frames inspected. This is sampled manual observation, not exhaustively annotated per-frame ground truth.",
+      "arrival_departure_observed": false,
+      "true_prohibited_area": false
+    },
+    "instrumentation": "Read-only pass-through observer around unchanged VisionEngine.process records timestamps, normalized boxes, state and event IDs without raw plates; returns original events unchanged. Full ordinary backend.worker.main handles decoding, PTS, sampling, persistence, evidence and EOF.",
+    "limits": [
+      "One foreign daytime source and two cars; not a representative accuracy estimate",
+      "No legal parking restriction asserted; ROI laboratory only",
+      "No notification transport is started",
+      "Run may overlap another CPU evaluation; wall time is not an isolated throughput benchmark"
+    ]
+  },
+  "run": {
+    "exit_code": 0,
+    "wall_seconds": 105.51916614900074,
+    "processed_frames": 601,
+    "first_processed_event_t": 1795989496.5584247,
+    "ocr_identity": {
+      "source": "model_hub",
+      "ocr_model": "cct-xs-v2-global-model",
+      "plate_detector": "yolo-v9-t-384-license-plate-end2end",
+      "engine": "fast-alpr"
+    },
+    "torch_inference_threads": 8,
+    "source_hashes_at_start": {
+      "backend/worker.py": "558f94519c20e848ad2ec1cbbaf0d52b8f75e9f999f6cf6fefe1c9cd10ff31bd",
+      "backend/app/pipeline/engine.py": "c9df27fd59e5961a5649366c5b3327637874d8b0ae6f2793848b2c73aeecd0c2",
+      "backend/app/pipeline/tracker.py": "6ddaf18e15247c58c0b5f334ebbd0fd1eadb9b0e89fe8c2f17ae8b8a1aaecc46",
+      "backend/app/pipeline/temporal.py": "a467a6778c4801d0a795554a7d7b5279869f7888c31c6cdf3b844de9926e30bf",
+      "backend/app/pipeline/alpr.py": "b9ce8a03205cdda6793e19aa8389eeb611ecfff103359d4ffcdd76a1b3de0b9e",
+      "backend/app/pipeline/detector.py": "3feb3c52b39048d4732c6b35bbc72d560a5cd26e3947f39c3f98e96faeacf733",
+      "backend/app/pipeline/kz_plate.py": "eb84fc9d687c215aa8c8e6af947fe6e8949a3eb2aac1a9e151935d96842675cf",
+      "backend/app/logic/yellow_line.py": "0b886bc8b2b06f2ef75dec38d16c90050c78b4febeadba1acb40d44417a35797",
+      "backend/app/evidence.py": "dbaa192d95293d3722b6bc34ec38ee546a71f698d7c35aec379eacd34fbf6bad",
+      "backend/app/db.py": "234162eccd023cc37731e9495c3504c3667acbc60371ca40aaf28dced0d68690"
+    },
+    "source_hashes_unchanged_during_run": true,
+    "trace_sha256": "e2d179d85eb99a9b88ccdabf0753765909d4082fa5f32d93164e16ed8d2dc473",
+    "instrumentation": "Original process invoked once per actual worker-sampled frame; return value unchanged. No fake models or observations."
+  },
+  "processed_frames": 601,
+  "observed_span_seconds": 300.0,
+  "first_source_pts_seconds": 0.06666666666666667,
+  "sampling_seconds_min": 0.5,
+  "sampling_seconds_max": 0.5,
+  "event_timeline": [
+    {
+      "elapsed_seconds": 120.0,
+      "type": "detected",
+      "id": 1
+    },
+    {
+      "elapsed_seconds": 120.0,
+      "type": "detected",
+      "id": 2
+    },
+    {
+      "elapsed_seconds": 180.0,
+      "type": "fixed",
+      "id": 1
+    },
+    {
+      "elapsed_seconds": 180.0,
+      "type": "fixed",
+      "id": 2
+    }
+  ],
+  "records": [
+    {
+      "id": 1,
+      "status": "fixed",
+      "gate": "reject",
+      "plate_valid": 0,
+      "conf": 0.4863,
+      "review_reason": "",
+      "cleared_t": null,
+      "ocr_candidate_present": true,
+      "detected_t_relative_first_observation": 120.0,
+      "fixed_t_relative_first_observation": 180.0,
+      "grace_seconds": 60.0,
+      "evidence": {
+        "detected": {
+          "file": "event_1_detected.jpg",
+          "bytes": 974853,
+          "sha256": "fea9405e39d98f04f646d22da03e91c3db681a226258e2b63f72401cc26fd05c",
+          "strict_jpeg_decode": true
+        },
+        "fixed": {
+          "file": "event_1_fixed.jpg",
+          "bytes": 941947,
+          "sha256": "f5d8ed2f6153ff053ad295e13efa05120787a1d502d4e8b02026db2dc94b7150",
+          "strict_jpeg_decode": true
+        }
+      }
+    },
+    {
+      "id": 2,
+      "status": "fixed",
+      "gate": "reject",
+      "plate_valid": 0,
+      "conf": 0.0,
+      "review_reason": "",
+      "cleared_t": null,
+      "ocr_candidate_present": false,
+      "detected_t_relative_first_observation": 120.0,
+      "fixed_t_relative_first_observation": 180.0,
+      "grace_seconds": 60.0,
+      "evidence": {
+        "detected": {
+          "file": "event_2_detected.jpg",
+          "bytes": 974853,
+          "sha256": "fea9405e39d98f04f646d22da03e91c3db681a226258e2b63f72401cc26fd05c",
+          "strict_jpeg_decode": true
+        },
+        "fixed": {
+          "file": "event_2_fixed.jpg",
+          "bytes": 941947,
+          "sha256": "f5d8ed2f6153ff053ad295e13efa05120787a1d502d4e8b02026db2dc94b7150",
+          "strict_jpeg_decode": true
+        }
+      }
+    }
+  ],
+  "guards": [
+    {
+      "id": 1,
+      "violation_id": 1,
+      "released_t": null
+    },
+    {
+      "id": 2,
+      "violation_id": 2,
+      "released_t": null
+    }
+  ],
+  "notification_jobs": 0,
+  "parking_rows": 0,
+  "api": {
+    "login_ok": true,
+    "unauthenticated_evidence_statuses": [
+      401,
+      401,
+      401,
+      401
+    ],
+    "authenticated_evidence_statuses": [
+      200,
+      200,
+      200,
+      200
+    ],
+    "report_exports": {
+      "xlsx": {
+        "status": 200,
+        "bytes": 6598,
+        "sha256": "180eb080173d2d788beffaadd1dfa251ed1a901dbf91447d8445cbf442e0963a"
+      },
+      "pdf": {
+        "status": 200,
+        "bytes": 27628,
+        "sha256": "d437ca58193e1f4ae5dc65ad524bcaf6cac73bbf6c688cbcc50fd4dee5a91984"
+      }
+    },
+    "journal_record_count": 2,
+    "journal_status_counts": {
+      "fixed": 2
+    }
+  },
+  "checks": {
+    "genuine_source_longer_than_180_seconds": true,
+    "source_hash_matches_official_download": true,
+    "unchanged_production_thresholds": true,
+    "no_time_simulation_or_acceleration": true,
+    "model_source_code_unchanged_during_run": true,
+    "full_file_completed": true,
+    "601_frames_at_exact_half_second_steps": true,
+    "two_continuous_vehicle_tracks": true,
+    "two_detected_events_at_120_seconds": true,
+    "two_fixed_events_at_180_seconds": true,
+    "no_premature_detection": true,
+    "no_premature_fixation": true,
+    "exactly_two_durable_fixed_cards": true,
+    "four_real_strictly_decodable_evidence_files": true,
+    "no_automatic_identity_asserted": true,
+    "eof_not_misinterpreted_as_departure": true,
+    "no_duplicate_events_in_remaining_120_seconds": true,
+    "no_notification_jobs_or_sends": true,
+    "no_parking_bills": true,
+    "protected_evidence_api": true
+  },
+  "limitations": [
+    "One foreign daytime source and two cars; not a representative accuracy estimate",
+    "No legal parking restriction asserted; ROI laboratory only",
+    "No notification transport is started",
+    "Run may overlap another CPU evaluation; wall time is not an isolated throughput benchmark",
+    "No observed arrival, departure or moving vehicle in the laboratory ROI; those scenarios remain unvalidated by this clip",
+    "Number-plate identity is not verified; foreign/unreadable OCR must not be treated as a KZ identification",
+    "Two successful stationary cases on a selected scene are not a dataset accuracy percentage or customer readiness guarantee",
+    "Manual reference is sampled every15 seconds plus final299 seconds, not independent exhaustive per-frame annotation",
+    "Evidence images are JPEG encodings of genuine source frames; this does not establish source authenticity or legal admissibility"
+  ],
+  "runtime_models": {
+    "vehicle": {
+      "filename": "yolo11n.pt",
+      "bytes": 5613764,
+      "sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "file_mtime_precedes_run": true
+    },
+    "plate_detector": {
+      "filename": "yolo-v9-t-384-license-plates-end2end.onnx",
+      "bytes": 7771218,
+      "sha256": "888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8",
+      "file_mtime_precedes_run": true
+    },
+    "ocr": {
+      "filename": "cct_xs_v2_global.onnx",
+      "bytes": 3344292,
+      "sha256": "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44",
+      "file_mtime_precedes_run": true
+    },
+    "ocr_config": {
+      "filename": "cct_xs_v2_global_plate_config.yaml",
+      "bytes": 1725,
+      "sha256": "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6",
+      "file_mtime_precedes_run": true
+    }
+  },
+  "package_versions": {
+    "torch": "2.14.1+cpu",
+    "ultralytics-opencv-headless": "8.4.221",
+    "fast-alpr": "0.4.0",
+    "fast-plate-ocr": "1.1.0",
+    "open-image-models": "0.6.0",
+    "onnxruntime": "1.32.0",
+    "opencv-python-headless": "5.1.0.95",
+    "numpy": "2.3.5",
+    "simplejpeg": "1.10.1"
+  },
+  "read_only_guard_inspection": {
+    "guard_count": 2,
+    "active_guards": 2,
+    "restart_replay_performed": false,
+    "explanation": "No duplicate events within the original continuous 300s run, and both guards persist after EOF. This experiment did not replay the clip or claim an independently observed restart/occlusion scenario."
+  }
+}

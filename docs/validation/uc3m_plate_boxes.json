@@ -1,0 +1,104 @@
+{
+  "status": "completed",
+  "protocol": {
+    "purpose": "UC3M-LP fixed author-test subset plate-box evaluation; no training or OCR",
+    "started_at": "2026-11-29T21:56:23.256574+00:00",
+    "device": "cpu",
+    "threads": 2,
+    "source": "https://github.com/ramajoballester/UC3M-LP",
+    "license": "CC-BY-4.0",
+    "license_url": "https://zenodo.org/records/17152029",
+    "dataset_manifest_sha256": "5896f715798f426859e41ccdc6d89a9737ec95da0fcbc97f368eee5cd6f1cb5a",
+    "selection_sha256": "7c66eb83ce512833f837632b6854a8701af4ed7e917f936d17d97c0ecdd9d56f",
+    "subset": "100 author-test images previously selected by lowest SHA256 of ylg-uc3m-v1:<archive path>",
+    "images": 100,
+    "ground_truth_plates": 128,
+    "vehicle_input": 640,
+    "vehicle_confidence": 0.35,
+    "plate_input": 384,
+    "plate_confidence": 0.4,
+    "matching": "confidence-ordered one-to-one plate boxes; IoU>=0.5; GT axis-aligned envelope of original polygon",
+    "plate_modes": [
+      "full_frame",
+      "detected_vehicle_crops"
+    ],
+    "weights": {
+      "vehicle": {
+        "name": "yolo11n.pt",
+        "sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1"
+      },
+      "plate": {
+        "name": "yolo-v9-t-384-license-plates-end2end.onnx",
+        "sha256": "888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8"
+      }
+    },
+    "packages": {
+      "torch": "2.14.1+cpu",
+      "fast-alpr": "0.4.0",
+      "open-image-models": "0.6.0",
+      "onnxruntime": "1.32.0",
+      "opencv-python-headless": "5.1.0.95"
+    },
+    "limitations": [
+      "Partial masks make these annotations unsuitable for full-plate OCR exact-match; text is ignored entirely.",
+      "Author test split and no exact/perceptual duplicate in downloaded subset do not prove unique vehicle identities or absence from pretrained model corpora.",
+      "All plate proposals are evaluated; final OCR-based per-vehicle candidate selection, KZ validation, tracking and event decisions are not evaluated.",
+      "Precision is relative to supplied annotations; unannotated visible plates would count as unmatched predictions.",
+      "No target-camera, RTSP latency, event-accuracy or customer deployment claim.",
+      "Concurrent CPU work may affect elapsed time; no hardware-capacity or throughput claim."
+    ]
+  },
+  "metrics": {
+    "full_frame": {
+      "ground_truth": 128,
+      "predictions": 110,
+      "matched": 106,
+      "missed": 22,
+      "unmatched_predictions": 4,
+      "recall_at_iou_0_5": 0.828125,
+      "precision_against_supplied_annotations_at_iou_0_5": 0.9636363636363636
+    },
+    "cascade": {
+      "ground_truth": 128,
+      "predictions": 172,
+      "matched": 123,
+      "missed": 5,
+      "unmatched_predictions": 49,
+      "recall_at_iou_0_5": 0.9609375,
+      "precision_against_supplied_annotations_at_iou_0_5": 0.7151162790697675
+    }
+  },
+  "by_relative_plate_width": {
+    "lt_1_percent": {
+      "ground_truth": 0,
+      "full_frame_matched": 0,
+      "cascade_matched": 0,
+      "full_frame_recall": null,
+      "cascade_recall": null
+    },
+    "1_to_lt_3_percent": {
+      "ground_truth": 6,
+      "full_frame_matched": 0,
+      "cascade_matched": 6,
+      "full_frame_recall": 0.0,
+      "cascade_recall": 1.0
+    },
+    "3_to_lt_6_percent": {
+      "ground_truth": 33,
+      "full_frame_matched": 20,
+      "cascade_matched": 31,
+      "full_frame_recall": 0.6060606060606061,
+      "cascade_recall": 0.9393939393939394
+    },
+    "ge_6_percent": {
+      "ground_truth": 89,
+      "full_frame_matched": 86,
+      "cascade_matched": 86,
+      "full_frame_recall": 0.9662921348314607,
+      "cascade_recall": 0.9662921348314607
+    }
+  },
+  "elapsed_seconds": 27.0,
+  "finished_at": "2026-11-29T21:56:52.317885+00:00",
+  "predictions_sha256": "0a0c197aae9ebd97df899e7c932286e765711599d8fa389908199f013643db1e"
+}

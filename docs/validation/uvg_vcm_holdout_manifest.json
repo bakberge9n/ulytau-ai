@@ -1,0 +1,34 @@
+{
+  "source": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/index.html",
+  "creators": "Ultra Video Group, Tampere University; Partanen etal2026",
+  "license": "CC-BY-4.0",
+  "license_source": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/index.html",
+  "files": [
+    {
+      "path": "WinterDrive/WinterDrive.mp4",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/WinterDrive/WinterDrive.mp4",
+      "bytes": 65393323,
+      "sha256": "17d2ba606e72e8552cdffc8613fc46858387e772d4c33266d400fa0a67a5d83a"
+    },
+    {
+      "path": "WinterDrive/WinterDrive_annotations.json",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/WinterDrive/WinterDrive_annotations.json",
+      "bytes": 4422474,
+      "sha256": "25d721a928ff385f0f23159fd7eb0e042e6dd569cc0ed367ddac5f2695cd9e5f"
+    },
+    {
+      "path": "HighwayDrive/HighwayDrive.mp4",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/HighwayDrive/HighwayDrive.mp4",
+      "bytes": 33493342,
+      "sha256": "6306019ccd4d55ce4fb32abb162e9ff09d9bdda02607f1df92d0dac566c269d5"
+    },
+    {
+      "path": "HighwayDrive/HighwayDrive_annotations.json",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/HighwayDrive/HighwayDrive_annotations.json",
+      "bytes": 3420528,
+      "sha256": "a12127770ac3f1ce9dacd7aad991efd66f6e5fa43621f37f226098704488985c"
+    }
+  ],
+  "designation": "held out from parameter selection; do not inspect predictions before TrafficLights calibration selects candidate",
+  "video_version": "author compressedMP4; original60fps4K frames assumed until ffprobeverification"
+}

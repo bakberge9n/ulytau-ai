@@ -37,8 +37,9 @@ def run(chromium: str | None, screenshots: Path | None):
         cfg["cameras"].append({"id": "CAM-TEST-02", "address": "Synthetic test camera",
                                "role": "yellow_line", "fps_process": 5})
         (work / "settings.json").write_text(json.dumps(cfg), encoding="utf-8")
-        env = dict(os.environ, ULYTAU_DB=str(work / "test.sqlite3"),
+        env = dict(os.environ, ULYTAU_ENV="development", ULYTAU_DB=str(work / "test.sqlite3"),
                    ULYTAU_CONFIG=str(work / "settings.json"), ULYTAU_FRAMES=str(frames),
+                   ULYTAU_RUNTIME=str(work / "runtime"),
                    ULYTAU_SECRET="synthetic-browser-test-secret-not-for-deployment",
                    ULYTAU_OPERATOR_PW="browser-test-password", TELEGRAM_BOT_TOKEN="",
                    TELEGRAM_CHAT_ID="", SMTP_PASSWORD="")

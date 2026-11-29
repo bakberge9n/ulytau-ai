@@ -1,0 +1,140 @@
+{
+  "status": "completed",
+  "protocol": {
+    "purpose": "foreign_video_detection_evaluation",
+    "dataset": "UVG-VCM author compressed MP4 previews",
+    "dataset_manifest_sha256": "8abad099bfe9232f196944f53901f9e078b69e01fc25a8148c4d40ca0d736d97",
+    "started_at": "2026-11-29T21:32:15.503417+00:00",
+    "device": "cpu",
+    "threads": 2,
+    "frame_selection": "1, 1+30, ... in each complete clip, original 60fps; no resampling or loops",
+    "frame_stride": 30,
+    "vehicle_confidence": 0.35,
+    "plate_confidence": 0.4,
+    "matching": "confidence ordered, one-to-one, same semantic class, IoU>=0.5",
+    "input_size": "original3840x2160; each model uses its default internal resize (vehicle640, plate384)",
+    "plate_modes": [
+      "full_frame",
+      "detected_vehicle_crops"
+    ],
+    "cascade": "project VehicleDetector then integer/clamped vehicle crop then actual FastALPR plate detector; no OCR/gating/tracking/business events",
+    "python": "3.12.14",
+    "packages": {
+      "torch": "2.14.1+cpu",
+      "fast-alpr": "0.4.0",
+      "open-image-models": "0.6.0",
+      "onnxruntime": "1.32.0",
+      "opencv-python-headless": "5.1.0.95"
+    },
+    "weights": {
+      "vehicle": {
+        "name": "yolo11n.pt",
+        "sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1"
+      },
+      "plate": {
+        "name": "yolo-v9-t-384-license-plates-end2end.onnx",
+        "sha256": "888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8"
+      }
+    },
+    "limitations": [
+      "Three short correlated foreign sequences; frames are not independent population samples.",
+      "LPR videos share four vehicle identities; all used only for evaluation.",
+      "Annotation completeness for background plates is unknown; plate precision omitted.",
+      "No OCR accuracy, Kazakhstan-format accuracy, parking-event accuracy, RTSP, or notification delivery metric.",
+      "Concurrent CPU work can affect duration; no throughput or latency SLA is measured.",
+      "No proof that public clips were absent from pretrained weights' training corpus."
+    ]
+  },
+  "clips": {
+    "TrafficLights": {
+      "frames_decoded": 600,
+      "frames_evaluated": 20,
+      "annotation_version": "1.1",
+      "vehicle": {
+        "ground_truth": 147,
+        "predictions": 109,
+        "matched": 92,
+        "missed": 55,
+        "unmatched_predictions": 17,
+        "recall_at_iou_0_5": 0.6258503401360545,
+        "precision_at_iou_0_5": 0.8440366972477065
+      },
+      "by_class": {
+        "car": {
+          "ground_truth": 140,
+          "predictions": 93,
+          "matched": 92,
+          "missed": 48,
+          "unmatched_predictions": 1,
+          "recall_at_iou_0_5": 0.6571428571428571,
+          "precision_at_iou_0_5": 0.989247311827957
+        },
+        "truck": {
+          "ground_truth": 7,
+          "predictions": 16,
+          "matched": 0,
+          "missed": 7,
+          "unmatched_predictions": 16,
+          "recall_at_iou_0_5": 0.0,
+          "precision_at_iou_0_5": 0.0
+        }
+      }
+    },
+    "CarPark": {
+      "frames_decoded": 600,
+      "frames_evaluated": 20,
+      "annotation_version": "1.1",
+      "full_frame": {
+        "ground_truth": 28,
+        "predictions": 5,
+        "matched": 5,
+        "missed": 23,
+        "unmatched_predictions": 0,
+        "recall_at_iou_0_5": 0.17857142857142858,
+        "precision_at_iou_0_5": null,
+        "precision_omitted_reason": "LPR clips annotate selected vehicles; unmatched background detections are not automatically false positives."
+      },
+      "cascade": {
+        "ground_truth": 28,
+        "predictions": 54,
+        "matched": 28,
+        "missed": 0,
+        "unmatched_predictions": 26,
+        "recall_at_iou_0_5": 1.0,
+        "precision_at_iou_0_5": null,
+        "precision_omitted_reason": "LPR clips annotate selected vehicles; unmatched background detections are not automatically false positives."
+      },
+      "complete_plate_ground_truth": 28,
+      "complete_plate_matched_cascade": 28
+    },
+    "ParkingGarage": {
+      "frames_decoded": 1140,
+      "frames_evaluated": 38,
+      "annotation_version": "1.1",
+      "full_frame": {
+        "ground_truth": 32,
+        "predictions": 31,
+        "matched": 31,
+        "missed": 1,
+        "unmatched_predictions": 0,
+        "recall_at_iou_0_5": 0.96875,
+        "precision_at_iou_0_5": null,
+        "precision_omitted_reason": "LPR clips annotate selected vehicles; unmatched background detections are not automatically false positives."
+      },
+      "cascade": {
+        "ground_truth": 32,
+        "predictions": 64,
+        "matched": 31,
+        "missed": 1,
+        "unmatched_predictions": 33,
+        "recall_at_iou_0_5": 0.96875,
+        "precision_at_iou_0_5": null,
+        "precision_omitted_reason": "LPR clips annotate selected vehicles; unmatched background detections are not automatically false positives."
+      },
+      "complete_plate_ground_truth": 31,
+      "complete_plate_matched_cascade": 31
+    }
+  },
+  "finished_at": "2026-11-29T21:33:44.319538+00:00",
+  "predictions_sha256": "6b6e59ffd006effc3fbd2721f8978e07020acf25329b260a4a75e506b87e7a08"
+}

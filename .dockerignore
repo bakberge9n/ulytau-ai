@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+.env
+.env.*
+!.env.example
+**/__pycache__
+**/*.pyc
+.pytest_cache
+data
+models
+backups
+sample
+*.mp4
+*.zip
+chat_files
+config

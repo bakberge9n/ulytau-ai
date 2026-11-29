@@ -1,0 +1,111 @@
+{
+  "protocol": {
+    "purpose": "independent_scene_holdout_after_fixed_calibration",
+    "selection_sha256": "a75298e83094e51bdadee2217b031e097aa9bb07fae0ce4c0c7e27540566a26f",
+    "clips": [
+      "WinterDrive",
+      "HighwayDrive"
+    ],
+    "selected": {
+      "imgsz": 1280,
+      "confidence": 0.45
+    },
+    "baseline": {
+      "imgsz": 640,
+      "confidence": 0.35
+    },
+    "frame_stride": 30,
+    "threads": 2,
+    "no_training_or_parameter_selection": true,
+    "dataset_manifest_sha256": "17f8989c2e6bf4ec0e7b685ef2cb6203c96c1816dc7b8d13539c1a82c26496b8",
+    "started_at": "2026-11-29T21:38:20.113348+00:00",
+    "caveat": "Two short correlated foreign sequences. Original pretrained-data overlap unknown. CPU timings under concurrent load."
+  },
+  "clips": {
+    "WinterDrive": {
+      "baseline": {
+        "imgsz": 640,
+        "confidence": 0.35,
+        "frames": 20,
+        "scores": {
+          "ground_truth": 156,
+          "predictions": 84,
+          "matched": 76,
+          "missed": 80,
+          "unmatched_predictions": 8,
+          "recall_at_iou_0_5": 0.48717948717948717,
+          "precision_at_iou_0_5": 0.9047619047619048
+        },
+        "inference_seconds": {
+          "median": 0.09197551450029096,
+          "p95_nearest_rank": 0.39518784299980325,
+          "under_concurrent_cpu_load": true,
+          "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+        }
+      },
+      "selected": {
+        "imgsz": 1280,
+        "confidence": 0.45,
+        "frames": 20,
+        "scores": {
+          "ground_truth": 156,
+          "predictions": 77,
+          "matched": 74,
+          "missed": 82,
+          "unmatched_predictions": 3,
+          "recall_at_iou_0_5": 0.47435897435897434,
+          "precision_at_iou_0_5": 0.961038961038961
+        },
+        "inference_seconds": {
+          "median": 0.18343356100012898,
+          "p95_nearest_rank": 0.5821238510002331,
+          "under_concurrent_cpu_load": true,
+          "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+        }
+      }
+    },
+    "HighwayDrive": {
+      "baseline": {
+        "imgsz": 640,
+        "confidence": 0.35,
+        "frames": 20,
+        "scores": {
+          "ground_truth": 180,
+          "predictions": 98,
+          "matched": 91,
+          "missed": 89,
+          "unmatched_predictions": 7,
+          "recall_at_iou_0_5": 0.5055555555555555,
+          "precision_at_iou_0_5": 0.9285714285714286
+        },
+        "inference_seconds": {
+          "median": 0.18250176450010258,
+          "p95_nearest_rank": 0.7490289540000958,
+          "under_concurrent_cpu_load": true,
+          "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+        }
+      },
+      "selected": {
+        "imgsz": 1280,
+        "confidence": 0.45,
+        "frames": 20,
+        "scores": {
+          "ground_truth": 180,
+          "predictions": 106,
+          "matched": 99,
+          "missed": 81,
+          "unmatched_predictions": 7,
+          "recall_at_iou_0_5": 0.55,
+          "precision_at_iou_0_5": 0.9339622641509434
+        },
+        "inference_seconds": {
+          "median": 0.2314623379998011,
+          "p95_nearest_rank": 0.6414620250002372,
+          "under_concurrent_cpu_load": true,
+          "scope": "model preprocessing+inference+postprocessing only; excludes video decode and ALPR"
+        }
+      }
+    }
+  },
+  "finished_at": "2026-11-29T21:39:00.424337+00:00"
+}
