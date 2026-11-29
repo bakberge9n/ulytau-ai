@@ -1,5 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
+import os
+from pathlib import Path
 
 VEHICLE_CLASSES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
 
@@ -10,13 +12,17 @@ class Detection:
     xyxy: tuple
 
 class VehicleDetector:
-    def __init__(self, weights: str = "yolo11n.pt", conf: float = 0.35, device: str = "cpu"):
+    def __init__(self, weights: str | None = None, conf: float = 0.35, device: str = "cpu"):
         self.conf = conf
         self._model = None
         self._available = False
         try:
-            from ultralytics import YOLO
-            self._model = YOLO(weights)
+            from ultralytics import YOLO, settings
+            settings.update({"sync": False})
+            model_path = Path(weights or os.environ.get("ULYTAU_VEHICLE_WEIGHTS") or
+                              Path(os.environ.get("ULYTAU_MODELS", "models")) / "yolo11n.pt")
+            model_path.parent.mkdir(parents=True, exist_ok=True)
+            self._model = YOLO(str(model_path))
             self._model.to(device)
             self._available = True
         except Exception as e:

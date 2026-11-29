@@ -1,16 +1,13 @@
 from __future__ import annotations
 import time, os, json
-from .active_learning import training_batch, mark_trained
+from .active_learning import training_batch
 
 MODELS_DIR = os.environ.get("ULYTAU_MODELS", "models")
 
 def export_yolo_dataset(rows: list[dict], out_dir: str) -> int:
-    os.makedirs(out_dir, exist_ok=True)
-    n = 0
-    for r in rows:
-        if r.get("crop_path") and os.path.exists(r["crop_path"]) and r.get("corrected"):
-            n += 1
-    return n
+    raise NotImplementedError(
+        "Текстовые исправления полного кадра не являются YOLO-разметкой. "
+        "Нужны проверенные рамки номера, изображения и отдельная контрольная выборка.")
 
 def run_retrain(min_samples: int = 200, dry_run: bool = True) -> dict:
     rows = training_batch(limit=5000)
@@ -18,13 +15,11 @@ def run_retrain(min_samples: int = 200, dry_run: bool = True) -> dict:
     if len(rows) < min_samples:
         report["reason"] = f"накоплено {len(rows)}/{min_samples} правок — ждём"
         return report
-    ds = export_yolo_dataset(rows, os.path.join(MODELS_DIR, "incoming"))
-    report["exported"] = ds
-    if dry_run:
-        report["reason"] = "dry-run: обучение на GPU-сервере Заказчика"
-        return report
-    mark_trained([r["id"] for r in rows])
-    report["trained"] = True
+    report["exported"] = 0
+    report["reason"] = (
+        "Автоматическое обучение по правкам оператора не настроено: нужны проверенные "
+        "изображения/рамки и независимый набор оценки. Используйте воспроизводимый "
+        "процесс из docs/CV_ACCEPTANCE.md; успешное обучение подтверждается артефактом и метриками.")
     return report
 
 if __name__ == "__main__":

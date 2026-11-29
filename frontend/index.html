@@ -10,6 +10,7 @@
 @media(max-width:1200px){.filters{grid-template-columns:repeat(3,minmax(0,1fr))}.content-grid{grid-template-columns:minmax(0,1fr) 260px}.stats{gap:10px}.stat{padding:15px}.stat-value{font-size:27px}}
 @media(max-width:900px){.content-grid{grid-template-columns:1fr}.side-grid{display:grid;grid-template-columns:1fr 1fr;align-items:start}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.topbar{padding:15px 18px}.shell{padding:23px 18px 30px}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.page-intro{flex-direction:column;gap:12px}.top-actions{gap:8px}}
 @media(max-width:540px){.login-card{padding:25px}.shell{padding:20px 12px}.topbar{padding:14px 15px}.top-actions{width:100%;justify-content:space-between}.top-actions .user-label{display:none}.filters{grid-template-columns:1fr}.card-body,.card-head{padding:16px}.side-grid{grid-template-columns:1fr}.stats{gap:9px}.stat{padding:14px}.stat-value{font-size:25px}.tab{padding:9px 11px;font-size:12px}.tabs{width:100%}.tab{flex:1}.details{grid-template-columns:1fr;gap:5px}.details dd{margin-bottom:9px}.evidence-grid{grid-template-columns:1fr}.dialog-body,.dialog-head{padding:17px}.footer{flex-direction:column}.page-intro h1{font-size:24px}}
+.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.badge.review{background:#42341d;color:#ffe0a3}.badge.dismissed{background:#263543;color:#c2cfda}.badge.completed{background:#1c3930;color:#9ce9be}textarea{font:inherit;display:block;width:100%;min-height:80px;resize:vertical;background:#0c1724;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px}textarea:focus{outline-color:var(--teal)}.action-panel{border:1px solid var(--line);border-radius:10px;padding:14px;margin:16px 0;display:grid;gap:10px}.notification-list{display:grid;gap:10px;margin-top:12px}.notification-item{border:1px solid var(--line);border-radius:10px;padding:12px}.notification-item .action-panel{margin-bottom:0}.zone-layout{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:18px}.zone-controls{display:grid;align-content:start;gap:12px}.zone-canvas-wrap{border:1px solid var(--line);background:#07111b;border-radius:9px;overflow:hidden;min-height:130px;display:grid;place-items:center}#zoneCanvas{display:block;max-width:100%;width:100%;height:auto;cursor:crosshair;touch-action:manipulation}#zoneCanvas:focus{outline:2px solid var(--teal);outline-offset:-2px}.coordinate-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}.zone-progress{margin-top:12px}.success-box{border:1px solid #346750;border-radius:9px;padding:11px 13px;background:#173027;color:#b3f1cd}.camera-item .actions{margin-top:9px}.runtime-stamp{font-size:11px;color:var(--muted);margin-top:8px}.danger{border-color:#79434c!important;color:#ffbdc7!important}.export-caption{margin-top:5px;color:var(--muted);font-size:10px}@media(max-width:700px){.zone-layout{grid-template-columns:1fr}.zone-controls{grid-template-columns:1fr 1fr}.zone-controls .wide{grid-column:1/-1}.card-head{flex-wrap:wrap}.zone-controls .actions{align-items:stretch}}@media(max-width:420px){.zone-controls{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -41,7 +42,7 @@
         <div class="filters">
           <div><label for="plateFilter">Поиск по ГРНЗ</label><input id="plateFilter" placeholder="Номер или его часть" autocomplete="off"></div>
           <div><label for="cameraFilter">Камера</label><select id="cameraFilter"><option value="">Все камеры</option></select></div>
-          <div id="statusFilterWrap"><label for="statusFilter">Статус события</label><select id="statusFilter"><option value="">Все статусы</option><option value="detected">Обнаружено</option><option value="cured">Устранено</option><option value="fixed">Зафиксировано</option></select></div>
+          <div id="statusFilterWrap"><label for="statusFilter">Статус события</label><select id="statusFilter"><option value="">Все статусы</option><option value="detected">Обнаружено</option><option value="cured">Устранено</option><option value="fixed">Зафиксировано</option><option value="review">Требует проверки</option><option value="dismissed">Отклонено оператором</option></select></div>
           <div><label for="fromTime">С даты и времени</label><input id="fromTime" type="datetime-local"></div>
           <div><label for="toTime">До даты и времени, не включая</label><input id="toTime" type="datetime-local"></div>
         </div>
@@ -52,33 +53,34 @@
     <div class="content-grid">
       <div class="stack">
         <section class="card" id="journalCard" data-state="loading">
-          <div class="card-head"><h2 id="journalTitle">Журнал нарушений</h2><button class="btn secondary small" id="refreshButton" type="button">Обновить</button></div>
+          <div class="card-head"><h2 id="journalTitle">Журнал нарушений</h2><div><div class="actions"><button class="btn secondary small" id="exportXlsx" type="button">Excel</button><button class="btn secondary small" id="exportPdf" type="button">PDF</button><button class="btn secondary small" id="refreshButton" type="button">Обновить</button></div><p class="export-caption">Экспорт применённых фильтров · до 10 000 записей</p></div></div>
           <div class="table-wrap"><table id="journal"><thead id="journalHead"></thead><tbody id="journalBody"></tbody></table></div>
           <div class="journal-foot" id="journalSummary">Ожидание данных API.</div>
         </section>
         <section class="card" id="hourlyCard"><div class="card-head"><h3>Зафиксированные нарушения по часу UTC</h3></div><div class="card-body"><p class="muted small" id="analyticsScope">Сводка по выбранному периоду и камере. Поиск по номеру и статус применяются только к журналу.</p><div class="bars" id="hourBars" aria-label="Распределение нарушений по часам"></div><p class="muted small" id="hourlyNote" style="margin-top:10px">Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.</p></div></section>
       </div>
       <aside class="stack side-grid">
-        <section class="card"><div class="card-head"><h3>Готовность системы</h3></div><div class="card-body"><div class="service"><p class="service-title">Обработчик видео и CV</p><p class="service-note">Статус worker не подтверждён. Доступность API не подтверждает работу камеры или моделей распознавания.</p></div><div class="service"><p class="service-title">Telegram / e-mail</p><p class="service-note">Доставка не подтверждена. Этот интерфейс не отправляет сообщения и не выдаёт запись события за результат доставки.</p></div><div class="service"><p class="service-title">Настройки и зоны</p><p class="service-note">В этом интерфейсе доступны для чтения. Редактирование зон на реальном кадре ещё не подключено.</p></div></div></section>
+        <section class="card"><div class="card-head"><h3>Готовность системы</h3></div><div class="card-body"><div class="service"><p class="service-title">Обработчик видео и CV</p><p class="service-note" id="workerSummary">Состояние обработчиков ещё не получено.</p></div><div class="service"><p class="service-title">Telegram / e-mail</p><p class="service-note" id="deliverySummary">Доставка не подтверждена. Ожидание состояния очереди.</p></div><div class="service"><p class="service-title">Настройки и зоны</p><p class="service-note" id="zoneHelp">Администратор может редактировать зоны по последнему полученному кадру камеры.</p><p class="runtime-stamp" id="runtimeUpdated">Состояние системы ещё не загружено.</p></div></div></section>
         <section class="card"><div class="card-head"><h3>Камеры из конфигурации</h3><span class="muted small" id="cameraCount">—</span></div><div class="card-body" id="cameraList"><p class="muted small">Ожидание конфигурации.</p></div></section>
-        <section class="card"><div class="card-head"><h3>Параметры обработки</h3></div><div class="card-body"><dl class="summary-list" id="settingsSummary"></dl><p class="muted small" style="margin-top:13px">Данные прочитаны из конфигурации API. Активное применение настроек worker здесь не проверяется.</p></div></section>
+        <section class="card"><div class="card-head"><h3>Параметры обработки</h3></div><div class="card-body"><dl class="summary-list" id="settingsSummary"></dl><p class="muted small" style="margin-top:13px">После изменения зон проверьте состояние обработчика. Работающий процесс должен перечитать конфигурацию при перезапуске.</p></div></section>
       </aside>
     </div>
     <footer class="footer"><span>Система готовит материалы для проверки уполномоченным сотрудником.</span><a href="/app/demo.html">Отдельный демо-симулятор</a></footer>
   </main>
 </div>
 <dialog id="recordDialog" aria-labelledby="recordTitle"><div class="dialog-head"><h2 id="recordTitle">Карточка события</h2><button class="btn secondary small" id="closeCardButton" type="button" aria-label="Закрыть карточку">Закрыть</button></div><div class="dialog-body" id="recordBody"></div></dialog>
+<dialog id="zoneDialog" aria-labelledby="zoneTitle"><div class="dialog-head"><h2 id="zoneTitle">Зоны камеры</h2><button class="btn secondary small" id="closeZones" type="button">Закрыть</button></div><div class="dialog-body"><div class="error-box" id="zoneError" role="alert" hidden></div><div class="success-box" id="zoneSuccess" role="status" hidden></div><p class="notice" id="zoneHint" style="margin-bottom:16px">Редактирование по последнему реальному кадру. Изменения применяются только кнопкой «Сохранить зоны».</p><div class="zone-layout"><div><div class="zone-canvas-wrap"><p class="muted small" id="zoneFramePlaceholder">Загрузка кадра камеры…</p><canvas id="zoneCanvas" hidden tabindex="0" aria-label="Кадр камеры с границами зон" aria-describedby="zoneInstructions"></canvas></div><p class="runtime-stamp" id="zoneFrameTime"></p><p class="muted small zone-progress" id="zoneInstructions">Выберите зону. Нажимайте на кадр, чтобы добавить вершины, либо задавайте координаты от 0 до 1 в полях справа. Для изменения существующего контура сначала очистите его.</p><p class="small zone-progress" id="zonePointCount"></p></div><div class="zone-controls"><div class="wide"><label for="zoneSelect">Зона этой камеры</label><select id="zoneSelect"></select></div><div class="actions wide"><button class="btn secondary small" id="newZone" type="button">Добавить зону</button><button class="btn secondary small danger" id="deleteZone" type="button">Удалить зону</button></div><div class="wide"><label for="zoneName">Название</label><input id="zoneName" maxlength="200"></div><div class="wide"><label for="zoneKind">Назначение</label><select id="zoneKind"><option value="forbidden">Запрет остановки</option><option value="paid">Платная парковка</option></select></div><div class="actions wide"><button class="btn secondary small" id="undoZonePoint" type="button">Убрать точку</button><button class="btn secondary small" id="clearZonePoints" type="button">Очистить контур</button></div><div class="coordinate-fields wide"><div><label for="zoneX">Координата X</label><input id="zoneX" type="number" min="0" max="1" step="0.001" value="0.5"></div><div><label for="zoneY">Координата Y</label><input id="zoneY" type="number" min="0" max="1" step="0.001" value="0.5"></div></div><button class="btn secondary small wide" id="addZonePoint" type="button">Добавить координату</button><button class="btn wide" id="saveZones" type="button" disabled>Сохранить зоны</button></div></div></div></dialog>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {token:'', username:'', role:'', module:'yellow', settings:null, records:[], analytics:null, filters:{}, requestId:0, requestController:null, timer:null, cardId:0, cardController:null, objectUrls:[], lastUpdated:null};
-const statusNames = {detected:'Обнаружено',cured:'Устранено',fixed:'Зафиксировано'};
+const state = {token:'', username:'', role:'', module:'yellow', settings:null, records:[], analytics:null, filters:{}, requestId:0, requestController:null, timer:null, cardId:0, cardController:null, objectUrls:[], lastUpdated:null, system:null, settingsVersion:null, exportController:null, zoneEditor:null, zoneVersion:0};
+const statusNames = {detected:'Обнаружено',cured:'Устранено',fixed:'Зафиксировано',review:'Требует проверки',dismissed:'Отклонено оператором',completed:'Завершено'};
 const roleNames = {operator:'оператор',admin:'администратор',inspector:'инспектор'};
 const dateFormatter = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 function node(tag,text,className){const el=document.createElement(tag);if(text!==undefined&&text!==null)el.textContent=String(text);if(className)el.className=className;return el;}
 function number(value){const result=Number(value);return Number.isFinite(result)?result:0;}
 function formatDate(value){if(value===null||value===undefined||value==='')return '—';const date=new Date(Number(value)*1000);return Number.isNaN(date.getTime())?'—':dateFormatter.format(date);}
-function formatDuration(value){const secs=Math.max(0,Math.round(number(value)));const hours=Math.floor(secs/3600);const mins=Math.floor(secs%3600/60);return `${hours} ч ${mins} мин ${secs%60} с`;}
+function formatDuration(value){if(value===null||value===undefined)return 'Не установлена';const secs=Math.max(0,Math.round(number(value)));const hours=Math.floor(secs/3600);const mins=Math.floor(secs%3600/60);return `${hours} ч ${mins} мин ${secs%60} с`;}
 function formatNumber(value){return number(value).toLocaleString('ru-RU');}
 function showError(id,message){$(id).textContent=message;$(id).hidden=!message;}
 function errorText(error){return error&&error.message?error.message:'Не удалось выполнить запрос.';}
@@ -101,9 +103,9 @@ async function request(path,options={}){
 async function jsonRequest(path,options){const response=await request(path,options);try{return await response.json();}catch(error){throw new Error('API вернул некорректный ответ. Откройте интерфейс через FastAPI.');}}
 function cancelRequests(){clearTimeout(state.timer);state.timer=null;state.requestId++;if(state.requestController)state.requestController.abort();state.requestController=null;}
 function revokeImages(){for(const url of state.objectUrls)URL.revokeObjectURL(url);state.objectUrls=[];}
-function closeCard(){state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
+function closeCard(clearRoute=true){if(clearRoute&&/^#\/(violations|parkings)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
 function logout(message=''){
-  cancelRequests();closeCard();state.token='';state.username='';state.role='';state.records=[];state.analytics=null;state.settings=null;state.lastUpdated=null;
+  cancelRequests();closeCard(false);closeZones();if(state.exportController)state.exportController.abort();state.system=null;state.settingsVersion=null;state.token='';state.username='';state.role='';state.records=[];state.analytics=null;state.settings=null;state.lastUpdated=null;
   $('dashboard').hidden=true;$('loginScreen').hidden=false;$('password').value='';$('journalBody').replaceChildren();$('stats').replaceChildren();$('cameraList').replaceChildren();$('settingsSummary').replaceChildren();showError('loginError',message);$('password').focus();
 }
 function expireSession(){logout('Сессия завершена или доступ отозван. Войдите снова.');}
@@ -112,17 +114,17 @@ $('loginForm').addEventListener('submit',async event=>{
   const button=$('loginButton');button.disabled=true;button.textContent='Вход…';showError('loginError','');
   try{
     const response=await serverFetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password}),credentials:'same-origin',cache:'no-store'});
-    if(response.status===401)throw new Error('Неверный логин или пароль.');if(!response.ok)throw new Error(`Вход недоступен (${response.status}).`);
+    if(response.status===401)throw new Error('Неверный логин или пароль.');if(response.status===429)throw new Error('Слишком много попыток входа. Повторите через '+(response.headers.get('Retry-After')||'несколько')+' с.');if(!response.ok)throw new Error(`Вход недоступен (${response.status}).`);
     let data;try{data=await response.json();}catch(error){throw new Error('Не найден API. Откройте интерфейс на сервере FastAPI.');}
     if(!data.token||typeof data.token!=='string')throw new Error('API не вернул токен авторизации.');
     state.token=data.token;state.username=username;state.role=data.role||'';$('password').value='';$('loginScreen').hidden=true;$('dashboard').hidden=false;
     $('userLabel').textContent=username+' · '+(roleNames[state.role]||state.role);$('lastUpdated').textContent='Данные ещё не загружены';showError('requestError','');setConnection('warn','API: загрузка');renderEmpty('Загрузка событий','Получаем записи из базы сервера.');renderStats(null);renderHours(null);
-    await loadSettings();if(state.token)refresh();
-  }catch(error){if(state.token){showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');refresh();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Запустите FastAPI по инструкции README.':errorText(error));}
+    await loadSettings();if(state.token){refresh();followDeepLink();}
+  }catch(error){if(state.token){showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');refresh();followDeepLink();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Запустите FastAPI по инструкции README.':errorText(error));}
   finally{button.disabled=false;button.textContent='Войти';}
 });
 async function loadSettings(){
-  const settings=await jsonRequest('/api/settings');if(!state.token)return;state.settings=settings;renderCameras();renderSettings();
+  const response=await request('/api/settings');const settings=await response.json();if(!state.token)return;state.settings=settings;state.settingsVersion=response.headers.get('ETag');renderCameras();renderSettings();
 }
 function renderCameras(){
   const select=$('cameraFilter');
@@ -133,12 +135,12 @@ function renderCameras(){
   for(const cam of cameras){const option=node('option',`${cam.id} · ${cam.address||'Адрес не задан'}`);option.value=cam.id;select.append(option);}select.value=cameras.some(cam=>cam.id===old)?old:'';
   $('cameraCount').textContent=String(cameras.length);const list=$('cameraList');list.replaceChildren();
   if(!cameras.length){list.append(node('p','Для этого модуля камеры не настроены.','muted small'));return;}
-  for(const cam of cameras){const item=node('div',null,'camera-item');item.append(node('div',cam.id,'camera-id'),node('p',cam.address||'Адрес не задан','camera-address'));const zones=(state.settings.zones||[]).filter(zone=>zone.camera_id===cam.id);item.append(node('p',`Зон в конфигурации: ${zones.length}. Состояние потока неизвестно.`,'service-note'));list.append(item);}
+  for(const cam of cameras){const item=node('div',null,'camera-item');item.append(node('div',cam.id,'camera-id'),node('p',cam.address||'Адрес не задан','camera-address'));const zones=(state.settings.zones||[]).filter(zone=>zone.camera_id===cam.id);item.append(node('p',`Зон в конфигурации: ${zones.length}.`,'service-note'));item.append(node('p',workerText(cam.id),'service-note'));if(state.role==='admin'){const button=node('button','Зоны на кадре','btn secondary small');button.type='button';button.dataset.editZones=cam.id;button.addEventListener('click',()=>openZones(cam.id));const actions=node('div',null,'actions');actions.append(button);item.append(actions);}list.append(item);}
 }
 function renderSettings(){const el=$('settingsSummary');el.replaceChildren();if(state.settings===null){el.append(node('dt','Настройки'),node('dd','Недоступны'));return;}const config=state.settings;const items=state.module==='yellow'?[['Порог остановки',`${number(config.yellow_line?.threshold_n_sec)} с`],['На устранение',`${number(config.yellow_line?.cure_sec)} с`]]:[['Бесплатный период',`${number(config.parking?.free_minutes)} мин`],['Тариф за час',`${number(config.parking?.tariff_per_hour)} ₸`]];for(const [key,value]of items)el.append(node('dt',key),node('dd',value));}
 function readFilters(){
   const filters={q:$('plateFilter').value.trim(),camera_id:$('cameraFilter').value};
-  if(state.module==='yellow')filters.status=$('statusFilter').value;
+  filters.status=$('statusFilter').value;
   for(const [id,key]of [['fromTime','from_t'],['toTime','to_t']]){if($(id).value){const seconds=new Date($(id).value).getTime()/1000;if(!Number.isFinite(seconds))throw new Error('Укажите корректные дату и время.');filters[key]=seconds;}}
   if(filters.from_t!==undefined&&filters.to_t!==undefined&&filters.from_t>=filters.to_t)throw new Error('Начало периода должно быть раньше его конца.');return filters;
 }
@@ -149,7 +151,7 @@ $('resetFilters').addEventListener('click',()=>{$('filterForm').reset();applyFil
 $('refreshButton').addEventListener('click',applyFilters);
 async function refresh(){
   if(!state.token)return;clearTimeout(state.timer);if(state.requestController)state.requestController.abort();const controller=new AbortController();state.requestController=controller;const id=++state.requestId;const selectedModule=state.module;
-  $('refreshButton').disabled=true;$('refreshButton').textContent='Обновление…';
+  $('refreshButton').disabled=true;$('refreshButton').textContent='Обновление…';refreshSystem(id,controller.signal);
   try{
     const path=selectedModule==='yellow'?'/api/violations':'/api/parkings';const [records,analytics]=await Promise.all([jsonRequest(path+'?'+queryString(state.filters),{signal:controller.signal}),jsonRequest('/api/analytics?'+queryString(state.filters,true),{signal:controller.signal})]);
     if(id!==state.requestId||!state.token)return;if(!Array.isArray(records)||!analytics||typeof analytics!=='object')throw new Error('Формат данных API не соответствует журналу.');
@@ -160,7 +162,7 @@ async function refresh(){
     if(id===state.requestId){$('refreshButton').disabled=false;$('refreshButton').textContent='Обновить';state.requestController=null;if(state.token)state.timer=setTimeout(refresh,5000);}
   }
 }
-function headers(){return state.module==='yellow'?['№','ГРНЗ','Камера','Статус','Обнаружено','Зафиксировано','']:['№','ГРНЗ','Камера','Въезд','Выезд','Длительность','Сумма',''];}
+function headers(){return state.module==='yellow'?['№','ГРНЗ','Камера','Статус','Обнаружено','Зафиксировано','']:['№','ГРНЗ','Камера','Статус','Въезд / наблюдение','Выезд','Длительность','Сумма',''];}
 function renderHead(){const row=node('tr');for(const label of headers())row.append(node('th',label));$('journalHead').replaceChildren(row);}
 function renderEmpty(title,description){renderHead();const row=node('tr'),cell=node('td',null,'empty');cell.colSpan=headers().length;cell.append(node('strong',title),node('span',description));row.append(cell);$('journalBody').replaceChildren(row);}
 function cell(row,text,className){const el=node('td',text,className);row.append(el);return el;}
@@ -171,32 +173,32 @@ function renderJournal(){
   for(const record of state.records){
     const row=node('tr');row.dataset.recordId=String(record.id);cell(row,record.id);plateCell(row,record);cell(row,record.camera_id||'—');
     if(state.module==='yellow'){const status=Object.hasOwn(statusNames,record.status)?record.status:'unknown';cell(row,null).append(node('span',statusNames[record.status]||record.status||'Неизвестно','badge '+status));cell(row,formatDate(record.detected_t));cell(row,formatDate(record.fixed_t));}
-    else{cell(row,formatDate(record.enter_t));cell(row,formatDate(record.exit_t));cell(row,formatDuration(record.duration_sec));cell(row,formatNumber(record.amount)+' ₸');}
+    else{cell(row,null).append(node('span',statusNames[record.status]||'Не указан','badge '+(record.status==='review'?'review':record.status==='open'?'detected':'completed')));cell(row,formatDate(record.enter_t));cell(row,formatDate(record.exit_t));cell(row,formatDuration(record.duration_sec));cell(row,record.amount===null||record.amount===undefined?'Не начислено':formatNumber(record.amount)+' ₸');}
     const button=node('button','Карточка','btn secondary small');button.type='button';button.dataset.openRecord=String(record.id);button.addEventListener('click',()=>openCard(record.id));cell(row,null).append(button);body.append(row);
   }
-  $('journalSummary').textContent=`Показано ${state.records.length} записей; API возвращает до 500 последних совпадений. Доставка внешних уведомлений не подтверждена.`;
+  $('journalSummary').textContent=`Показано ${state.records.length} записей; API возвращает до 500 последних совпадений. Состояние доставки указано в карточке каждой записи.`;
 }
 function renderStats(data){
   const el=$('stats');el.replaceChildren();const items=state.module==='yellow'?[['Зафиксировано',data?.violations_fixed,'Карточки нарушений'],['Всего обнаружений',data?.violations_detected,'Все статусы'],['Устранено за срок',data?formatNumber(data.cured_pct)+'%':null,data?`${formatNumber(data.violations_cured)} событий`:'По данным сервера'],['Повторные номера',data?.repeat_offenders,'Среди зафиксированных']]:[['Всего стоянок',data?.parking_count,'Завершённые записи'],['Начислено',data?formatNumber(data.parking_revenue)+' ₸':null,'Не является подтверждением оплаты']];
   for(const [label,value,note]of items){const item=node('div',null,'stat');item.append(node('div',label,'stat-label'),node('div',value===null||value===undefined?'—':typeof value==='number'?formatNumber(value):value,'stat-value'),node('div',note,'stat-note'));el.append(item);}
 }
 function renderHours(data){$('hourlyCard').hidden=state.module!=='yellow';const el=$('hourBars');el.replaceChildren();if(!data){$('hourlyNote').textContent='Данные графика ещё не загружены.';return;}$('hourlyNote').textContent='Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.';const values=Array.from({length:24},(_,hour)=>number(data?.by_hour?.[String(hour)]));const max=Math.max(1,...values);for(let hour=0;hour<24;hour++){const wrap=node('div',null,'hour-column');wrap.title=`${hour}:00 — ${values[hour]}`;const bar=node('div',null,'hour-bar');bar.style.height=(values[hour]/max*70)+'px';const label=node('span',hour%3===0?String(hour):'','hour-label');wrap.append(bar,label);el.append(wrap);}}
-function switchModule(selected){
-  if(state.module===selected)return;closeCard();cancelRequests();state.module=selected;state.records=[];state.analytics=null;state.lastUpdated=null;
-  $('tab-yellow').setAttribute('aria-selected',String(selected==='yellow'));$('tab-parking').setAttribute('aria-selected',String(selected==='parking'));$('pageTitle').textContent=selected==='yellow'?'Yellow Line Guard':'Smart Parking';$('journalTitle').textContent=selected==='yellow'?'Журнал нарушений':'Журнал парковок';$('statusFilterWrap').hidden=selected!=='yellow';$('hourlyCard').hidden=selected!=='yellow';$('lastUpdated').textContent='Данные ещё не загружены';$('cameraFilter').value='';renderCameras();renderSettings();renderStats(null);renderHours(null);renderEmpty('Загрузка событий','Получаем записи выбранного модуля.');applyFilters();
+function switchModule(selected,keepRoute=false){
+  if(state.module===selected)return;closeCard(!keepRoute);cancelRequests();if(state.exportController)state.exportController.abort();state.module=selected;state.records=[];state.analytics=null;state.lastUpdated=null;
+  $('tab-yellow').setAttribute('aria-selected',String(selected==='yellow'));$('tab-parking').setAttribute('aria-selected',String(selected==='parking'));$('pageTitle').textContent=selected==='yellow'?'Yellow Line Guard':'Smart Parking';$('journalTitle').textContent=selected==='yellow'?'Журнал нарушений':'Журнал парковок';$('statusFilterWrap').hidden=false;renderStatusOptions();$('hourlyCard').hidden=selected!=='yellow';$('lastUpdated').textContent='Данные ещё не загружены';$('cameraFilter').value='';renderCameras();renderSettings();renderStats(null);renderHours(null);renderEmpty('Загрузка событий','Получаем записи выбранного модуля.');applyFilters();
 }
 $('tab-yellow').addEventListener('click',()=>switchModule('yellow'));$('tab-parking').addEventListener('click',()=>switchModule('parking'));
 $('logoutButton').addEventListener('click',()=>logout());$('closeCardButton').addEventListener('click',closeCard);$('recordDialog').addEventListener('cancel',event=>{event.preventDefault();closeCard();});$('recordDialog').addEventListener('click',event=>{if(event.target===$('recordDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeCard();}});
 function detail(dl,key,value){dl.append(node('dt',key),node('dd',value??'—'));}
 async function openCard(id){
-  closeCard();const cardVersion=++state.cardId,selectedModule=state.module;const controller=new AbortController();state.cardController=controller;const base=selectedModule==='yellow'?'/api/violations':'/api/parkings';
+  closeCard(false);const cardVersion=++state.cardId,selectedModule=state.module;history.replaceState(null,'',`#/${selectedModule==='yellow'?'violations':'parkings'}/${id}`);const controller=new AbortController();state.cardController=controller;const base=selectedModule==='yellow'?'/api/violations':'/api/parkings';
   $('recordTitle').textContent='Карточка №'+id;$('recordBody').append(node('p','Загрузка записи…','muted'));$('recordDialog').showModal();
   try{
     const record=await jsonRequest(base+'/'+encodeURIComponent(id),{signal:controller.signal});if(cardVersion!==state.cardId||!state.token)return;const body=$('recordBody');body.replaceChildren();const dl=node('dl',null,'details');
     if(number(record.plate_valid)===1&&record.plate){detail(dl,'ГРНЗ',record.plate);}else{detail(dl,'ГРНЗ','Не подтверждён');detail(dl,'Кандидат OCR',record.plate||'Номер не распознан');}detail(dl,'Камера',record.camera_id);detail(dl,'Зона',record.zone);if(record.address)detail(dl,'Адрес',record.address);
     if(selectedModule==='yellow'){detail(dl,'Статус',statusNames[record.status]||record.status);detail(dl,'Обнаружено',formatDate(record.detected_t));detail(dl,'Зафиксировано',formatDate(record.fixed_t));detail(dl,'Устранено',formatDate(record.cleared_t));}
-    else{detail(dl,'Въезд',formatDate(record.enter_t));detail(dl,'Выезд',formatDate(record.exit_t));detail(dl,'Длительность',formatDuration(record.duration_sec));detail(dl,'Начислено',formatNumber(record.amount)+' ₸');}
-    detail(dl,'Уверенность OCR',record.conf===null||record.conf===undefined?'Не указана':Math.round(number(record.conf)*100)+'%');detail(dl,'Внешнее уведомление','Доставка не подтверждена');body.append(dl);
+    else{detail(dl,'Статус',statusNames[record.status]||'Не указан');detail(dl,record.review_reason==='entry_not_observed'?'Впервые замечен':'Въезд',formatDate(record.enter_t));detail(dl,'Выезд',formatDate(record.exit_t));detail(dl,'Длительность',formatDuration(record.duration_sec));detail(dl,'Начислено',record.amount===null||record.amount===undefined?'Не начислено':formatNumber(record.amount)+' ₸');}
+    detail(dl,'Уверенность OCR',record.conf===null||record.conf===undefined?'Не указана':Math.round(number(record.conf)*100)+'%');if(record.review_reason)detail(dl,'Причина проверки',reviewReason(record.review_reason));body.append(dl);renderRecordActions(body,record,selectedModule,cardVersion);renderNotifications(body,record,selectedModule,cardVersion);
     const evidence=node('div',null,'evidence-grid');body.append(evidence);const kinds=selectedModule==='yellow'?[['detected','Кадр при обнаружении'],['fixed','Кадр при фиксации']]:[['enter','Кадр въезда'],['exit','Кадр выезда']];
     for(const [kind,label]of kinds){const figure=node('figure',null,'evidence');figure.dataset.evidence=kind;const placeholder=node('div','Загрузка кадра…','placeholder');figure.append(placeholder,node('figcaption',label));evidence.append(figure);loadEvidence(base+'/'+encodeURIComponent(id)+'/evidence/'+kind,figure,placeholder,label,kind,cardVersion,controller.signal);}
     body.append(node('p',selectedModule==='yellow'?'Материалы предназначены для проверки уполномоченным сотрудником. Отсутствующие кадры не заменяются другими изображениями.':'Начисленная сумма взята из базы. Статус доставки и факт оплаты этим экраном не подтверждаются.','notice dialog-note'));
@@ -211,9 +213,103 @@ async function loadEvidence(path,figure,placeholder,label,kind,cardVersion,signa
     const url=URL.createObjectURL(blob);state.objectUrls.push(url);const img=node('img');img.id='evidence-'+kind;img.alt=label;img.src=url;img.addEventListener('error',()=>{if(img.parentNode){const missing=node('div','Не удалось прочитать изображение.','placeholder');missing.dataset.state='error';img.replaceWith(missing);}});placeholder.replaceWith(img);
   }catch(error){if(error.name==='AbortError'||cardVersion!==state.cardId)return;placeholder.textContent=error instanceof TypeError?'Не удалось загрузить кадр. Проверьте соединение.':errorText(error);placeholder.dataset.state='error';}
 }
+const workerNames={not_started:'Не запущен',initializing:'Загружает модели',running:'Обрабатывает кадры',completed:'Запись завершена',stopped:'Остановлен',error:'Ошибка обработки',config_changed:'Ожидает перезапуска после изменения настроек',stale:'Нет свежего подтверждения работы',unknown:'Состояние неизвестно'};
+const deliveryNames={pending:'В очереди',sending:'Отправляется',retry:'Ожидает повторной попытки',delivered:'Принято сервисом',failed:'Не отправлено',uncertain:'Результат отправки неизвестен'};
+statusNames.open='На парковке';
+function reviewReason(value){const labels={entry_not_observed:'Въезд не наблюдался. Указано время первого обнаружения, длительность и сумма не определены.',worker_restarted:'Обработчик был перезапущен',observation_gap:'Прервано непрерывное наблюдение',track_lost:'Потерян трек автомобиля',identity_changed:'Изменилась идентификация автомобиля',worker_restart:'Обработчик был перезапущен',stream_interrupted:'Прерван видеопоток',config_changed:'Изменена конфигурация',position_ambiguous:'Положение автомобиля неоднозначно'};return labels[value]||String(value);}
+function workerText(cameraId){
+  const worker=state.system?.workers?.[cameraId];if(!worker)return 'Состояние потока неизвестно.';
+  let label=workerNames[worker.state]||'Состояние неизвестно';
+  if(worker.updated_at)label+=' · обновлено '+formatDate(worker.updated_at);
+  if(worker.state==='running')label+=` · детектор ${worker.detector_ready?'готов':'не готов'}, OCR ${worker.ocr_ready?'готов':'недоступен'}`;
+  if(worker.error_code)label+=' · '+reviewReason(worker.error_code);
+  return label;
+}
+function renderSystem(){
+  if(!state.system){$('workerSummary').textContent='Состояние обработчиков неизвестно: API мониторинга недоступен или ещё не ответил.';$('deliverySummary').textContent='Состояние очереди неизвестно. Доставка не подтверждена.';renderCameras();return;}
+  const workers=Object.values(state.system.workers||{}),running=workers.filter(w=>w.state==='running').length;
+  $('workerSummary').textContent=`Обрабатывают кадры: ${running} из ${workers.length}. Состояния отдельных камер показаны ниже. Готовность процесса не является измерением точности распознавания.`;
+  const counts=state.system.notifications||{},channels=state.system.notification_channels||{};
+  const pending=number(counts.pending)+number(counts.retry)+number(counts.sending);
+  $('deliverySummary').textContent=`В настройках: Telegram ${channels.telegram?'включён':'выключен'}, e-mail ${channels.email?'включён':'выключен'}. В очереди: ${pending}; принято сервисом: ${number(counts.delivered)}; ошибок: ${number(counts.failed)}; результат неизвестен: ${number(counts.uncertain)}. Принятие сервисом не подтверждает прочтение получателем.`;
+  renderCameras();
+}
+async function refreshSystem(requestId,signal){
+  try{const data=await jsonRequest('/api/system',{signal});if(requestId!==state.requestId||!state.token)return;if(!data||typeof data.workers!=='object')throw new Error('Некорректное состояние системы');state.system=data;$('runtimeUpdated').textContent='Проверено '+new Date().toLocaleTimeString('ru-RU');renderSystem();}
+  catch(error){if(error.name==='AbortError'||requestId!==state.requestId||!state.token)return;state.system=null;$('runtimeUpdated').textContent='Не удалось получить текущее состояние системы.';renderSystem();}
+}
+function renderStatusOptions(){const select=$('statusFilter');select.replaceChildren(node('option','Все статусы'));select.firstChild.value='';const statuses=state.module==='yellow'?['detected','cured','fixed','review','dismissed']:['open','completed','review'];for(const key of statuses){const option=node('option',statusNames[key]);option.value=key;select.append(option);}}
+async function exportReport(format){
+  if(!state.token)return;const button=$(format==='pdf'?'exportPdf':'exportXlsx'),table=state.module==='yellow'?'violations':'parkings';
+  if(state.exportController)state.exportController.abort();const controller=new AbortController();state.exportController=controller;const token=state.token;button.disabled=true;showError('requestError','');
+  try{const response=await request(`/api/reports/${table}.${format}?`+queryString(state.filters),{signal:controller.signal});const blob=await response.blob();if(state.token!==token||controller.signal.aborted)return;if(!blob.size)throw new Error('Сервер вернул пустой отчёт.');const url=URL.createObjectURL(blob),link=node('a');link.href=url;link.download=table+'.'+format;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  catch(error){if(error.name!=='AbortError'&&state.token)showError('requestError',errorText(error));}
+  finally{button.disabled=false;if(state.exportController===controller)state.exportController=null;}
+}
+$('exportPdf').addEventListener('click',()=>exportReport('pdf'));$('exportXlsx').addEventListener('click',()=>exportReport('xlsx'));
+function actionForm(body,{title,explanation,label,path,id,cardVersion}){
+  const form=node('form',null,'action-panel'),heading=node('h3',title),description=node('p',explanation,'muted small');
+  const fieldLabel=node('label','Основание решения (не менее 5 символов)'),note=node('textarea');note.id=id+'-note';note.required=true;note.minLength=5;note.maxLength=1000;fieldLabel.htmlFor=note.id;
+  const error=node('p',null,'error-box small');error.hidden=true;error.setAttribute('role','alert');const submit=node('button',label,'btn secondary');submit.type='submit';submit.id=id;
+  form.append(heading,description,fieldLabel,note,error,submit);body.append(form);
+  form.addEventListener('submit',async event=>{event.preventDefault();const reason=note.value.trim();if(reason.length<5){error.textContent='Укажите основание не короче пяти символов.';error.hidden=false;return;}submit.disabled=true;error.hidden=true;
+    try{await jsonRequest(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:reason}),signal:state.cardController?.signal});if(cardVersion!==state.cardId||!state.token)return;const match=location.hash.match(/^#\/(violations|parkings)\/(\d+)$/);refresh();if(match)openCard(Number(match[2]));}
+    catch(problem){if(problem.name==='AbortError'||cardVersion!==state.cardId||!state.token)return;error.textContent=errorText(problem);error.hidden=false;}
+    finally{submit.disabled=false;}
+  });
+}
+function renderRecordActions(body,record,selectedModule,cardVersion){
+  if(selectedModule!=='yellow')return;
+  if(record.status==='review'&&['admin','operator'].includes(state.role))actionForm(body,{title:'Решение по неоднозначной карточке',explanation:'Отклонение снимает защиту от повторной карточки и разрешает начать новое наблюдение. Само действие не доказывает отсутствие нарушения; сначала изучите материалы.',label:'Отклонить после проверки',path:`/api/violations/${record.id}/dismiss`,id:'dismissRecord',cardVersion});
+  if(record.active_guard&&['fixed','review'].includes(record.status)&&state.role==='admin')actionForm(body,{title:'Освобождение зоны проверено',explanation:'Используйте только после самостоятельного подтверждения, что автомобиль покинул зону. Действие снимает защиту от повторной карточки; новое наблюдение начнётся с полного отсчёта. Статус зафиксированной карточки сохранится.',label:'Подтвердить освобождение зоны',path:`/api/violations/${record.id}/release-guard`,id:'releaseGuard',cardVersion});
+}
+function renderNotifications(body,record,selectedModule,cardVersion){
+  body.append(node('h3','Внешние уведомления'));const jobs=Array.isArray(record.notifications)?record.notifications:[];
+  if(!jobs.length){body.append(node('p','Заданий на отправку нет. Доставка не подтверждена.','muted small'));return;}
+  const list=node('div',null,'notification-list');body.append(list);
+  for(const job of jobs){const item=node('section',null,'notification-item');item.dataset.notificationId=String(job.id);item.append(node('p',(job.channel==='telegram'?'Telegram':'E-mail')+' · '+(deliveryNames[job.status]||'Состояние неизвестно'),'service-title'));item.append(node('p',`Попыток: ${number(job.attempts)}. Последнее изменение: ${formatDate(job.updated_t)}.`,'muted small'));if(job.delivered_t)item.append(node('p','Принято сервисом: '+formatDate(job.delivered_t)+'. Прочтение не подтверждается.','muted small'));if(job.last_error)item.append(node('p','Код результата: '+job.last_error,'muted small'));list.append(item);
+    if(state.role==='admin'&&['failed','uncertain'].includes(job.status))actionForm(item,{title:'Повторная отправка',explanation:job.status==='uncertain'?'Сервис мог уже принять сообщение. Повторная отправка может создать дубликат. Проверьте канал перед подтверждением.':'Повтор поставит задание в очередь. Факт доставки появится только после ответа внешнего сервиса.',label:'Подтвердить повторную отправку',path:`/api/notifications/${job.id}/retry`,id:'retryNotification-'+job.id,cardVersion});
+  }
+}
+function followDeepLink(){if(!state.token)return;const match=location.hash.match(/^#\/(violations|parkings)\/([1-9]\d*)$/);if(!match)return;const id=Number(match[2]);if(!Number.isSafeInteger(id))return;switchModule(match[1]==='violations'?'yellow':'parking',true);openCard(id);}
+window.addEventListener('hashchange',followDeepLink);
+
+function closeZones(){const editor=state.zoneEditor;if(editor){editor.controller.abort();if(editor.imageUrl)URL.revokeObjectURL(editor.imageUrl);}state.zoneEditor=null;state.zoneVersion++;if($('zoneDialog').open)$('zoneDialog').close();}
+$('closeZones').addEventListener('click',closeZones);$('zoneDialog').addEventListener('cancel',event=>{event.preventDefault();closeZones();});
+function cameraZones(){const editor=state.zoneEditor;return editor?editor.zones.filter(zone=>zone.camera_id===editor.camera.id):[];}
+function selectedZone(){return state.zoneEditor?.zones.find(zone=>zone.id===state.zoneEditor.selectedId);}
+function zoneDirty(){const editor=state.zoneEditor;if(!editor)return;editor.dirty=true;showError('zoneError','');$('zoneSuccess').hidden=true;$('zoneHint').textContent='Есть несохранённые изменения. Они применятся только кнопкой «Сохранить зоны».';drawZones();}
+function renderZoneChoices(){const select=$('zoneSelect'),editor=state.zoneEditor;select.replaceChildren();if(!editor)return;for(const zone of cameraZones()){const option=node('option',zone.name||'Новая зона');option.value=zone.id;select.append(option);}if(!select.children.length){const option=node('option','Зон пока нет');option.value='';select.append(option);}select.value=editor.selectedId||'';renderZoneFields();}
+function renderZoneFields(){const editor=state.zoneEditor,zone=selectedZone();$('zoneName').value=zone?.name||'';$('zoneKind').value=zone?.kind||(editor?.camera.role==='parking'?'paid':'forbidden');const ready=!!editor?.image&&!editor.busy;for(const id of ['zoneName','zoneKind','deleteZone','undoZonePoint','clearZonePoints','zoneX','zoneY','addZonePoint'])$(id).disabled=!ready||!zone;$('newZone').disabled=!ready;$('zoneSelect').disabled=!ready||!cameraZones().length;$('saveZones').disabled=!ready||!editor?.revision;drawZones();}
+function drawZones(){
+  const editor=state.zoneEditor;if(!editor?.image)return;const canvas=$('zoneCanvas'),ctx=canvas.getContext('2d'),scale=Math.max(1,canvas.width/450);ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(editor.image,0,0,canvas.width,canvas.height);
+  for(const zone of cameraZones()){const points=zone.polygon||[];if(!points.length)continue;const selected=zone.id===editor.selectedId;ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x*canvas.width,y*canvas.height):ctx.moveTo(x*canvas.width,y*canvas.height));if(points.length>=3)ctx.closePath();ctx.strokeStyle=selected?'#62d7c3':'#ffbf69';ctx.fillStyle=selected?'#62d7c333':'#ffbf6922';ctx.lineWidth=2*scale;if(points.length>=3)ctx.fill();ctx.stroke();if(selected)for(const [x,y]of points){ctx.beginPath();ctx.arc(x*canvas.width,y*canvas.height,3*scale,0,Math.PI*2);ctx.fillStyle='#e9fff9';ctx.fill();}}
+  $('zonePointCount').textContent=selectedZone()?`Вершин выбранной зоны: ${(selectedZone().polygon||[]).length}. Минимум 3, максимум 100.`:'Добавьте зону для построения контура.';
+}
+async function openZones(cameraId){
+  if(state.role!=='admin')return;closeCard();closeZones();const version=state.zoneVersion,controller=new AbortController();state.zoneEditor={controller,camera:{id:cameraId},zones:[],selectedId:null,image:null,imageUrl:null,revision:null,busy:true,dirty:false};$('zoneTitle').textContent='Зоны · '+cameraId;$('zoneCanvas').hidden=true;$('zoneFramePlaceholder').hidden=false;$('zoneFramePlaceholder').textContent='Загрузка реального кадра…';$('zoneFrameTime').textContent='';$('zonePointCount').textContent='';$('zoneHint').textContent='Редактирование по последнему полученному кадру. Изменения применяются только кнопкой «Сохранить зоны».';showError('zoneError','');$('zoneSuccess').hidden=true;renderZoneChoices();$('zoneDialog').showModal();
+  try{const [settingsResponse,frameResponse]=await Promise.all([request('/api/settings',{signal:controller.signal}),request('/api/cameras/'+encodeURIComponent(cameraId)+'/frame',{signal:controller.signal})]);const settings=await settingsResponse.json(),blob=await frameResponse.blob();if(version!==state.zoneVersion||!state.token)return;const camera=settings.cameras?.find(cam=>cam.id===cameraId);if(!camera)throw new Error('Камера отсутствует в актуальной конфигурации.');if(!blob.type.startsWith('image/'))throw new Error('Сервер не вернул изображение камеры.');const editor=state.zoneEditor;editor.camera=camera;editor.zones=structuredClone(settings.zones||[]);editor.revision=settingsResponse.headers.get('ETag');editor.imageUrl=URL.createObjectURL(blob);const image=new Image();image.src=editor.imageUrl;await image.decode();if(version!==state.zoneVersion||!state.token)return;editor.image=image;editor.busy=false;editor.selectedId=cameraZones()[0]?.id||null;const canvas=$('zoneCanvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;canvas.hidden=false;$('zoneFramePlaceholder').hidden=true;$('zoneFrameTime').textContent='Сохранённый кадр: '+formatDate(frameResponse.headers.get('X-Frame-Timestamp'))+'. '+workerText(cameraId);if(!editor.revision)showError('zoneError','API не вернул версию настроек. Сохранение отключено, чтобы не перезаписать чужие изменения.');renderZoneChoices();}
+  catch(error){if(error.name==='AbortError'||version!==state.zoneVersion||!state.token)return;state.zoneEditor.busy=false;$('zoneFramePlaceholder').textContent='Реальный кадр недоступен. Построение зон отключено.';showError('zoneError',errorText(error));renderZoneFields();}
+}
+$('zoneSelect').addEventListener('change',()=>{if(state.zoneEditor){state.zoneEditor.selectedId=$('zoneSelect').value;renderZoneFields();}});
+$('zoneName').addEventListener('input',()=>{const zone=selectedZone();if(zone){zone.name=$('zoneName').value;const option=Array.from($('zoneSelect').options).find(item=>item.value===zone.id);if(option)option.textContent=zone.name||'Новая зона';zoneDirty();}});
+$('zoneKind').addEventListener('change',()=>{const zone=selectedZone();if(zone){zone.kind=$('zoneKind').value;zoneDirty();}});
+$('newZone').addEventListener('click',()=>{const editor=state.zoneEditor;if(!editor?.image||editor.busy)return;const zone={id:'zone-'+Array.from(crypto.getRandomValues(new Uint32Array(4)),value=>value.toString(16).padStart(8,'0')).join(''),name:'Новая зона',kind:editor.camera.role==='parking'?'paid':'forbidden',camera_id:editor.camera.id,polygon:[]};editor.zones.push(zone);editor.selectedId=zone.id;zoneDirty();renderZoneChoices();$('zoneName').focus();});
+$('deleteZone').addEventListener('click',()=>{const editor=state.zoneEditor;if(!editor||editor.busy)return;editor.zones=editor.zones.filter(zone=>zone.id!==editor.selectedId);editor.selectedId=cameraZones()[0]?.id||null;zoneDirty();renderZoneChoices();});
+function addPoint(x,y){const editor=state.zoneEditor,zone=selectedZone();if(!editor?.image||editor.busy||!zone)return;if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>1||y<0||y>1){showError('zoneError','Координаты должны быть числами от 0 до 1.');return;}if(zone.polygon.length>=100){showError('zoneError','У зоны не может быть более 100 вершин.');return;}zone.polygon.push([Math.round(x*10000)/10000,Math.round(y*10000)/10000]);zoneDirty();}
+$('zoneCanvas').addEventListener('click',event=>{const bounds=event.currentTarget.getBoundingClientRect();addPoint(Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)),Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height)));});
+$('addZonePoint').addEventListener('click',()=>{if($('zoneX').value===''||$('zoneY').value===''){showError('zoneError','Укажите обе координаты.');return;}addPoint(Number($('zoneX').value),Number($('zoneY').value));});
+$('undoZonePoint').addEventListener('click',()=>{const zone=selectedZone();if(zone){zone.polygon.pop();zoneDirty();}});$('clearZonePoints').addEventListener('click',()=>{const zone=selectedZone();if(zone){zone.polygon=[];zoneDirty();}});
+$('saveZones').addEventListener('click',async()=>{
+  const editor=state.zoneEditor;if(!editor?.image||editor.busy||!editor.revision)return;for(const zone of cameraZones()){if(!zone.name.trim()||zone.polygon.length<3){showError('zoneError','Каждой зоне нужны название и минимум три вершины.');return;}}
+  const version=state.zoneVersion;editor.busy=true;renderZoneFields();showError('zoneError','');
+  try{const response=await request('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json','If-Match':editor.revision},body:JSON.stringify({zones:editor.zones}),signal:editor.controller.signal});if(version!==state.zoneVersion||!state.token)return;editor.revision=response.headers.get('ETag');editor.dirty=false;$('zoneSuccess').textContent='Зоны сохранены. Проверьте перезапуск обработчика и его новое состояние.';$('zoneSuccess').hidden=false;$('zoneHint').textContent='Сохранённая конфигурация. Другие камеры сохранили свои зоны.';await loadSettings();refresh();}
+  catch(error){if(error.name==='AbortError'||version!==state.zoneVersion||!state.token)return;showError('zoneError',errorText(error)+' Черновик остаётся на экране. При конфликте сохраните свои точки и откройте редактор заново.');}
+  finally{if(version===state.zoneVersion&&state.zoneEditor){editor.busy=false;renderZoneFields();}}
+});
 $('timezoneHint').textContent='Время браузера: '+Intl.DateTimeFormat().resolvedOptions().timeZone+'. Пустые даты — весь период.';
 if(location.protocol==='file:'){$('demoLink').href='./demo.html';showError('loginError','Для реальных данных откройте этот интерфейс через FastAPI. HTML-файл сам по себе не запускает сервер.');}
-window.addEventListener('beforeunload',()=>{cancelRequests();revokeImages();});
+window.addEventListener('beforeunload',()=>{cancelRequests();revokeImages();closeZones();});
 </script>
 </body>
 </html>

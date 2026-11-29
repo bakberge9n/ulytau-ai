@@ -1,25 +1,72 @@
+x-environment: &environment
+  ULYTAU_ENV: production
+  ULYTAU_CONFIG: /app/config/settings.json
+  ULYTAU_DB: /app/data/ulytau.db
+  ULYTAU_FRAMES: /app/data/frames
+  ULYTAU_RUNTIME: /app/data/runtime
+  ULYTAU_MODELS: /app/models
+
+x-common: &common
+  env_file: .env
+  environment: *environment
+  user: "${ULYTAU_UID:-10001}:${ULYTAU_GID:-10001}"
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  volumes:
+    - ./config:/app/config
+    - ./data:/app/data
+    - ./models:/app/models
+
 services:
   api:
-    build: .
-    command: uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+    <<: *common
+    build:
+      context: .
+      target: api
     ports:
-      - "8000:8000"
-    env_file: .env
-    volumes:
-      - ./config:/app/config
-      - ./data:/app/data
-      - ./models:/app/models
+      - "${ULYTAU_BIND_HOST:-127.0.0.1}:${ULYTAU_PORT:-8000}:8000"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  worker-yellow-line:
+    <<: *common
+    profiles: [camera]
+    build:
+      context: .
+      target: cv
+    command: [python, -m, backend.worker, --camera, "${YELLOW_LINE_CAMERA_ID:-CAM-01}", --require-live-source]
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
-  # По воркеру на камеру (пример для парковки с ускоренным временем для демо).
-  # Для реальной камеры укажите RTSP в --source и role.
   worker-parking:
-    build: .
-    command: python -m backend.worker --camera CAM-02 --source ${PARKING_SOURCE:-sample/parking.mp4} --role parking --accel ${ACCEL:-1}
-    env_file: .env
-    depends_on: [api]
-    volumes:
-      - ./config:/app/config
-      - ./data:/app/data
-      - ./sample:/app/sample
+    <<: *common
+    profiles: [camera]
+    build:
+      context: .
+      target: cv
+    command: [python, -m, backend.worker, --camera, "${PARKING_CAMERA_ID:-CAM-02}", --require-live-source]
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
+
+  notifier:
+    <<: *common
+    profiles: [notifications]
+    build:
+      context: .
+      target: api
+    command: [python, -m, backend.notifier]
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      disable: true

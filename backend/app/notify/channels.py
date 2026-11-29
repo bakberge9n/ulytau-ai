@@ -1,16 +1,27 @@
 from __future__ import annotations
 import os, ssl, smtplib, urllib.request, urllib.parse, json
+from urllib.error import HTTPError
+from dataclasses import dataclass
 from email.message import EmailMessage
 from .. import config
 
-def send_telegram(text: str, image_path: str | None = None) -> bool:
+@dataclass(frozen=True)
+class DeliveryResult:
+    status: str
+    code: str = ""
+
+    def __bool__(self):
+        return self.status == "delivered"
+
+
+def send_telegram(text: str, image_path: str | None = None) -> DeliveryResult:
     cfg = config.get("notifications", {})
     if not cfg.get("telegram_enabled"):
-        return False
+        return DeliveryResult("disabled", "channel_disabled")
     token = cfg.get("telegram_bot_token") or os.environ.get("TELEGRAM_BOT_TOKEN", "")
     chat_id = cfg.get("telegram_chat_id") or os.environ.get("TELEGRAM_CHAT_ID", "")
     if not token or not chat_id:
-        return False
+        return DeliveryResult("failed", "missing_credentials")
     try:
         if image_path and os.path.exists(image_path):
             url = f"https://api.telegram.org/bot{token}/sendPhoto"
@@ -32,15 +43,22 @@ def send_telegram(text: str, image_path: str | None = None) -> bool:
             url = f"https://api.telegram.org/bot{token}/sendMessage"
             data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
             req = urllib.request.Request(url, data=data)
-        urllib.request.urlopen(req, timeout=10)
-        return True
+        with urllib.request.urlopen(req, timeout=15) as response:
+            payload = json.loads(response.read(1024 * 1024))
+        if payload.get("ok") is True:
+            return DeliveryResult("delivered")
+        return DeliveryResult("retry" if payload.get("error_code") == 429 else "failed", "provider_rejected")
+    except HTTPError as exc:
+        if exc.code == 429:
+            return DeliveryResult("retry", "provider_rate_limit")
+        return DeliveryResult("failed" if 400 <= exc.code < 500 else "uncertain", "provider_http_error")
     except Exception:
-        return False
+        return DeliveryResult("uncertain", "delivery_outcome_unknown")
 
-def send_email(subject: str, text: str, image_path: str | None = None) -> bool:
+def send_email(subject: str, text: str, image_path: str | None = None) -> DeliveryResult:
     cfg = config.get("notifications", {})
     if not cfg.get("email_enabled"):
-        return False
+        return DeliveryResult("disabled", "channel_disabled")
     smtp = cfg.get("smtp", {})
     try:
         msg = EmailMessage()
@@ -50,10 +68,12 @@ def send_email(subject: str, text: str, image_path: str | None = None) -> bool:
             with open(image_path, "rb") as f:
                 msg.add_attachment(f.read(), maintype="image", subtype="jpeg", filename="frame.jpg")
         ctx = ssl.create_default_context()
-        with smtplib.SMTP(smtp["host"], smtp.get("port", 587)) as s:
+        with smtplib.SMTP(smtp["host"], smtp.get("port", 587), timeout=15) as s:
             s.starttls(context=ctx)
             s.login(smtp["user"], smtp.get("password", ""))
-            s.send_message(msg)
-        return True
+            refused = s.send_message(msg)
+        return DeliveryResult("uncertain", "some_recipients_rejected") if refused else DeliveryResult("delivered")
+    except smtplib.SMTPResponseException as exc:
+        return DeliveryResult("retry" if 400 <= exc.smtp_code < 500 else "failed", "smtp_rejected")
     except Exception:
-        return False
+        return DeliveryResult("uncertain", "delivery_outcome_unknown")

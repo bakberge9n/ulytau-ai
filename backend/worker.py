@@ -3,11 +3,15 @@ from __future__ import annotations
 import argparse
 import logging
 import math
+import os
+import signal
 import time
+from urllib.parse import urlsplit
 
 from backend.app.pipeline.engine import VisionEngine
 from backend.app.pipeline.zones import ZoneSet, Zone
-from backend.app import config
+from backend.app import auth, config, runtime
+from backend.app.geometry import validate_polygon
 
 logger = logging.getLogger(__name__)
 
@@ -92,64 +96,147 @@ def build_zoneset() -> ZoneSet:
     return ZoneSet(zones=zs)
 
 
-def run(camera_id: str, source: str, role: str, accel: float = 1.0,
-        simulate_time: bool = False):
+def resolve_camera(camera_id: str, source: str | None = None,
+                   role: str | None = None, *, require_live: bool = False):
+    cfg = config.load(force=True)
+    matching = [c for c in cfg.get("cameras", []) if c.get("id") == camera_id]
+    if len(matching) != 1:
+        raise ValueError("Укажите одну настроенную camera / камеру")
+    camera = matching[0]
+    chosen_role = role or camera.get("role")
+    if chosen_role not in {"yellow_line", "parking"} or chosen_role != camera.get("role"):
+        raise ValueError("Роль worker должна совпадать с ролью настроенной камеры")
+    chosen_source = source if source is not None else camera.get("stream_url", "")
+    if not isinstance(chosen_source, str) or not chosen_source.strip():
+        raise ValueError("Источник камеры не настроен")
+    live = _is_live_source(chosen_source)
+    if require_live and not live:
+        raise ValueError("Этот сервис предназначен только для live-потока")
+    if live:
+        try:
+            parsed = urlsplit(chosen_source)
+            placeholder = parsed.hostname in {None, "host", "HOST"} or parsed.username == "LOGIN"
+        except ValueError:
+            placeholder = True
+        if placeholder:
+            raise ValueError("Замените пример адреса камеры настоящим источником")
+    elif "://" in chosen_source:
+        raise ValueError("Неподдерживаемый тип источника камеры")
+    fps_process = _positive_float(camera.get("fps_process", 5))
+    if fps_process is None or fps_process > 120:
+        raise ValueError("fps_process must be a finite positive number at most 120")
+    kind = "forbidden" if chosen_role == "yellow_line" else "paid"
+    if (os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production"
+            and cfg.get("parking", {}).get("accelerated_time_factor", 1) != 1):
+        raise ValueError("Ускорение парковочного времени запрещено в рабочем режиме")
+    zones = [z for z in cfg.get("zones", []) if z.get("camera_id") == camera_id and z.get("kind") == kind]
+    if not zones:
+        raise ValueError("Для камеры нет настроенной зоны соответствующего типа")
+    for zone in zones:
+        polygon = zone.get("polygon", [])
+        valid = isinstance(polygon, list) and len(polygon) >= 3
+        valid = valid and all(isinstance(point, (list, tuple)) and len(point) == 2
+                              and all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                                      and math.isfinite(v) and 0 <= v <= 1 for v in point)
+                              for point in polygon)
+        if not valid:
+            raise ValueError("Некорректная геометрия зоны камеры")
+        area = sum(polygon[i][0] * polygon[(i+1) % len(polygon)][1]
+                   - polygon[(i+1) % len(polygon)][0] * polygon[i][1] for i in range(len(polygon)))
+        if abs(area) < 1e-9:
+            raise ValueError("Зона камеры имеет нулевую площадь")
+        validate_polygon(polygon)
+    return chosen_source, chosen_role, fps_process
+
+
+def run(camera_id: str, source: str | None = None, role: str | None = None,
+        accel: float = 1.0, simulate_time: bool = False, *, require_live: bool = False):
+    source, role, fps_process = resolve_camera(camera_id, source, role, require_live=require_live)
+    auth.validate_configuration()
     live = _is_live_source(source)
-    # Validate before opening a stream or initializing any expensive models.
     FrameClock(live=live, epoch_anchor=0.0, accel=accel, simulate_time=simulate_time)
+    with runtime.camera_lock(camera_id):
+        _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time)
+
+
+def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time):
+    engine = None
+    cap = None
+    state, reason = "error", "processing_failed"
+    started_revision = runtime.config_revision()
+    runtime.write_status(camera_id, "initializing")
     try:
-        import cv2
-    except ImportError:
-        logger.error("OpenCV не установлен — установите CV-зависимости")
-        raise SystemExit(1)
-
-    engine = VisionEngine(camera_id, role, build_zoneset())
-    if not engine.detector.available:
-        logger.error("[%s] Детектор ТС недоступен; обработка не запущена. Проверьте модели и CV-зависимости.", camera_id)
-        raise SystemExit(3)
-    if not engine.recognizer.available:
-        logger.warning("[%s] OCR недоступен: события будут сохраняться с нераспознанным номером.", camera_id)
-
-    cam_cfg = next((c for c in config.get("cameras", []) if c["id"] == camera_id), {})
-    fps_process = _positive_float(cam_cfg.get("fps_process", 5))
-    if fps_process is None:
-        raise ValueError("fps_process must be a finite positive number")
-
-    cap = cv2.VideoCapture(source)
-    try:
+        # Native FFmpeg errors can include source URLs. Our own errors use codes.
+        os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
+        os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
+        try:
+            import cv2
+        except ImportError:
+            reason = "missing_cv"
+            logger.error("OpenCV не установлен — установите CV-зависимости")
+            raise SystemExit(1)
+        with runtime.initializing_heartbeat(camera_id):
+            engine = VisionEngine(camera_id, role, build_zoneset())
+        if not engine.detector.available:
+            reason = "detector_unavailable"
+            logger.error("[%s] Детектор ТС недоступен; обработка не запущена. Проверьте модели и CV-зависимости.", camera_id)
+            raise SystemExit(3)
+        if not engine.recognizer.available:
+            if os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production":
+                reason = "ocr_unavailable"
+                logger.error("[%s] OCR-модель не готова; рабочий режим требует успешной загрузки моделей.", camera_id)
+                raise SystemExit(3)
+            logger.warning("[%s] OCR недоступен: события будут сохраняться с нераспознанным номером.", camera_id)
+        if live and all(hasattr(cv2, attr) for attr in (
+                "CAP_FFMPEG", "CAP_PROP_OPEN_TIMEOUT_MSEC", "CAP_PROP_READ_TIMEOUT_MSEC")):
+            cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG, [
+                cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 10000,
+                cv2.CAP_PROP_READ_TIMEOUT_MSEC, 10000,
+            ])
+        else:
+            cap = cv2.VideoCapture(source)
         if not cap.isOpened():
-            # Do not print a source URL: RTSP credentials may be embedded in it.
+            reason = "source_unavailable"
             logger.error("[%s] Не удалось открыть источник видео", camera_id)
             raise SystemExit(2)
 
         src_fps = _positive_float(cap.get(cv2.CAP_PROP_FPS))
         step = max(1, int(src_fps / fps_process)) if src_fps is not None else 1
-        clock = FrameClock(
-            live=live, epoch_anchor=time.time(), monotonic_anchor=time.monotonic(),
-            fps=src_fps, accel=accel, simulate_time=simulate_time,
-        )
+        clock = FrameClock(live=live, epoch_anchor=time.time(), monotonic_anchor=time.monotonic(),
+                           fps=src_fps, accel=accel, simulate_time=simulate_time)
         if not live:
-            logger.info(
-                "[%s] Время файла берётся из видеозаписи; календарная дата привязана к началу "
-                "этого прогона, исходная дата съёмки неизвестна.", camera_id,
-            )
+            logger.info("[%s] Время файла берётся из записи; дата привязана к началу прогона, исходная дата съёмки неизвестна.", camera_id)
         if accel != 1.0:
             logger.warning("[%s] СИМУЛЯЦИЯ ВРЕМЕНИ: временная шкала файла умножается на %sx.", camera_id, accel)
         if src_fps is None:
-            logger.warning("[%s] FPS источника неизвестен; каждый кадр будет обработан без пропуска.", camera_id)
+            logger.warning("[%s] FPS источника неизвестен; кадры обрабатываются без пропуска.", camera_id)
         logger.info("[%s] role=%s source_fps=%s process=%s fps detector=ON alpr=%s",
                     camera_id, role, src_fps, fps_process,
                     "ON" if engine.recognizer.available else "OFF")
-
         idx = 0
+        next_status = 0.0
+        next_preview = 0.0
         while True:
+            # Small raw JSON file; checking before every read also catches rapid
+            # file processing. A restart is safer than retaining old zone timers.
+            if runtime.config_revision() != started_revision:
+                state, reason = "config_changed", "config_changed"
+                logger.warning("[%s] Настройки изменены; требуется новый запуск worker.", camera_id)
+                raise SystemExit(6)
             ok, frame = cap.read()
             if not ok:
                 if live:
+                    reason = "stream_interrupted"
                     logger.warning("[%s] Видеопоток прерван; worker остановлен, новые события не формируются.", camera_id)
+                    raise SystemExit(5)
+                if engine.stats.frames == 0:
+                    reason = "source_unavailable"
+                    logger.error("[%s] Источник не предоставил обрабатываемых кадров", camera_id)
+                    raise SystemExit(2)
+                state, reason = "completed", "file_completed"
                 break
             idx += 1
-            if idx % step:
+            if (idx - 1) % step:
                 continue
             try:
                 event_t = clock.timestamp(
@@ -157,29 +244,61 @@ def run(camera_id: str, source: str, role: str, accel: float = 1.0,
                     position_msec=None if live else cap.get(cv2.CAP_PROP_POS_MSEC),
                     monotonic_now=time.monotonic() if live else None,
                 )
-            except ValueError as exc:
-                logger.error("[%s] Недостоверная временная шкала источника: %s", camera_id, exc)
-                raise SystemExit(4) from exc
+            except ValueError:
+                reason = "invalid_clock"
+                logger.error("[%s] Недостоверная временная шкала источника", camera_id)
+                raise SystemExit(4)
             for event in engine.process(frame, t=event_t):
-                print(f"[{camera_id}] {event}")
+                # Plate text is personal data. The journal is available through
+                # the authenticated API, ordinary logs only carry event IDs.
+                logger.info("[%s] event=%s id=%s", camera_id, event.get("type"), event.get("id"))
+            now = time.monotonic()
+            if now >= next_preview:
+                runtime.write_preview(camera_id, frame)
+                next_preview = now + 2.0
+            if now >= next_status:
+                runtime.write_status(camera_id, "running", frames=engine.stats.frames,
+                                     detector_ready=True, ocr_ready=engine.recognizer.available)
+                next_status = now + 5.0
+    except KeyboardInterrupt:
+        state, reason = "stopped", "shutdown"
+        raise SystemExit(130)
+    except Exception as exc:
+        # Never include exception text from codecs/model loaders; it can contain
+        # a URL, filesystem path or source credentials.
+        logger.error("[%s] Обработка остановлена (%s)", camera_id, type(exc).__name__)
+        raise SystemExit(7) from None
     finally:
-        cap.release()
-    logger.info("[%s] Обработка завершена. Кадров: %s, наблюдений ТС: %s, чтений номера: %s",
-                camera_id, engine.stats.frames, engine.stats.vehicles_seen, engine.stats.plates_read)
+        if cap is not None:
+            cap.release()
+        if engine is not None:
+            engine.invalidate(reason)
+        runtime.write_status(
+            camera_id, state, error_code=reason,
+            frames=getattr(getattr(engine, "stats", None), "frames", 0),
+            detector_ready=bool(getattr(getattr(engine, "detector", None), "available", False)),
+            ocr_ready=bool(getattr(getattr(engine, "recognizer", None), "available", False)),
+        )
 
 
-if __name__ == "__main__":
+def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("--camera", required=True)
-    ap.add_argument("--source", required=True, help="RTSP URL или путь к видеофайлу")
-    ap.add_argument("--role", choices=["yellow_line", "parking"], required=True)
+    ap.add_argument("--source", help="Переопределение источника; обычно берётся из локальной конфигурации")
+    ap.add_argument("--role", choices=["yellow_line", "parking"], help="По умолчанию из конфигурации камеры")
+    ap.add_argument("--require-live-source", action="store_true", help="Запретить локальные файлы в сервисе с автоперезапуском")
     ap.add_argument("--accel", type=float, default=1.0,
                     help="Множитель времени файла; кроме 1 требует --simulate-time")
     ap.add_argument("--simulate-time", action="store_true",
                     help="Явно включить симуляцию времени для локального видеофайла")
     a = ap.parse_args()
+    signal.signal(signal.SIGTERM, lambda signum, frame: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
-        run(a.camera, a.source, a.role, a.accel, a.simulate_time)
-    except ValueError as exc:
+        run(a.camera, a.source, a.role, a.accel, a.simulate_time, require_live=a.require_live_source)
+    except (ValueError, RuntimeError) as exc:
         ap.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

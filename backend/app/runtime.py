@@ -1,0 +1,181 @@
+"""Small cross-process status and locks; contains no stream URLs or credentials."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+
+from . import config
+
+STATES = {'initializing', 'running', 'completed', 'stopped', 'error', 'config_changed'}
+ERRORS = {None, 'missing_cv', 'detector_unavailable', 'ocr_unavailable', 'source_unavailable',
+          'stream_interrupted', 'invalid_clock', 'processing_failed', 'config_changed',
+          'shutdown', 'file_completed'}
+
+
+def runtime_path() -> Path:
+    data = Path(os.environ.get('ULYTAU_DB', config.PROJECT_ROOT / 'data' / 'ulytau.db')).parent
+    return Path(os.environ.get('ULYTAU_RUNTIME', data / 'runtime')).resolve()
+
+
+def _name(camera_id: str) -> str:
+    return hashlib.sha256(camera_id.encode('utf-8')).hexdigest()
+
+
+def config_revision() -> str:
+    # Hash raw bytes, without resolving or exposing secrets. Atomic config saves
+    # make a byte change a reliable reason to restart instead of mixing policies.
+    return hashlib.sha256(config._CONFIG_PATH.read_bytes()).hexdigest()
+
+
+def write_status(camera_id: str, state: str, *, frames: int = 0,
+                 detector_ready: bool = False, ocr_ready: bool = False,
+                 error_code: str | None = None, now: float | None = None) -> None:
+    if state not in STATES or error_code not in ERRORS:
+        raise ValueError('Unknown runtime status')
+    timestamp = time.time() if now is None else now
+    if not math.isfinite(timestamp):
+        raise ValueError('Invalid runtime timestamp')
+    directory = runtime_path()
+    directory.mkdir(parents=True, exist_ok=True)
+    record = {'camera_id': camera_id, 'state': state, 'updated_at': timestamp,
+              'frames': max(0, int(frames)), 'detector_ready': bool(detector_ready),
+              'ocr_ready': bool(ocr_ready), 'error_code': error_code}
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory,
+                                         prefix='.status-', delete=False) as handle:
+            temporary = handle.name
+            json.dump(record, handle, ensure_ascii=False, allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, directory / (_name(camera_id) + '.json'))
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def read_statuses(*, now: float | None = None, stale_after: float = 30.0) -> dict:
+    timestamp = time.time() if now is None else now
+    result = {}
+    for camera in config.get('cameras', []):
+        camera_id = camera['id']
+        empty = {'camera_id': camera_id, 'state': 'not_started', 'last_state': None,
+                 'updated_at': None, 'frames': 0, 'detector_ready': False,
+                 'ocr_ready': False, 'error_code': None}
+        try:
+            path = runtime_path() / (_name(camera_id) + '.json')
+            if path.stat().st_size > 8192:
+                raise ValueError('Oversized status')
+            saved = json.loads(path.read_text(encoding='utf-8'))
+            if (saved.get('camera_id') != camera_id or saved.get('state') not in STATES
+                    or saved.get('error_code') not in ERRORS
+                    or not isinstance(saved.get('updated_at'), (int, float))
+                    or not math.isfinite(saved['updated_at'])):
+                raise ValueError('Invalid status')
+            # Explicit fields only: never forward arbitrary file content to API.
+            item = {key: saved.get(key, default) for key, default in empty.items()}
+            item['last_state'] = item['state']
+            if (item['state'] in {'initializing', 'running'} and
+                    (timestamp - item['updated_at'] > stale_after or item['updated_at'] > timestamp + 5)):
+                item['state'] = 'stale'
+            result[camera_id] = item
+        except FileNotFoundError:
+            result[camera_id] = empty
+        except (OSError, ValueError, TypeError, KeyError):
+            result[camera_id] = dict(empty, state='unknown')
+    return result
+
+
+@contextmanager
+def camera_lock(camera_id: str):
+    """Only one worker per camera and shared data directory, including on Windows."""
+    directory = runtime_path()
+    directory.mkdir(parents=True, exist_ok=True)
+    handle = open(directory / (_name(camera_id) + '.lock'), 'a+b')
+    locked = False
+    try:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b'0')
+            handle.flush()
+        handle.seek(0)
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError as exc:
+            raise RuntimeError('A worker for this camera is already running') from exc
+        yield
+    finally:
+        if locked:
+            handle.seek(0)
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def snapshot_path(camera_id: str) -> Path:
+    return config.frames_path() / 'previews' / (_name(camera_id) + '.jpg')
+
+
+def write_preview(camera_id: str, frame) -> bool:
+    """Save an actual last frame atomically; a failure never creates fake evidence."""
+    temporary = None
+    try:
+        import cv2
+        ok, encoded = cv2.imencode('.jpg', frame)
+        if not ok or encoded is None:
+            return False
+        payload = encoded.tobytes()
+        if not payload.startswith(b'\xff\xd8\xff') or not payload.endswith(b'\xff\xd9'):
+            return False
+        destination = snapshot_path(camera_id)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.preview-', delete=False) as handle:
+            temporary = handle.name
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, destination)
+        return True
+    except Exception:
+        return False
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+@contextmanager
+def initializing_heartbeat(camera_id: str):
+    """Model loading may be slow; report activity without marking models ready."""
+    stop = threading.Event()
+
+    def pulse():
+        while not stop.wait(5.0):
+            try:
+                write_status(camera_id, 'initializing')
+            except OSError:
+                return
+
+    thread = threading.Thread(target=pulse, daemon=True, name='worker-initializing')
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=1.0)

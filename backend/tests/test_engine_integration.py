@@ -27,7 +27,7 @@ def test_yellow_line_fixed_flow():
                        detector=FakeDetector((30, 40, 70, 80)),
                        recognizer=FakeRecognizer("689 BAK 20", 0.92))
     seen = []
-    for t in range(0, 200, 5):
+    for t in range(0, 200):
         seen += eng.process(_frame(), t=float(t))
     types = [e["type"] for e in seen]
     assert "detected" in types, types
@@ -40,10 +40,16 @@ def test_parking_fee_flow():
                        detector=FakeDetector((30, 40, 70, 80)),
                        recognizer=FakeRecognizer("123 ABC 20", 0.9))
     seen = []
-    for t in range(0, 3600, 60):
+    # Continuous observations, followed by an observed trajectory outside the
+    # paid zone. Disappearance alone does not establish an exit or a fee.
+    eng.detector.box = (30, 50, 70, 95)
+    seen += eng.process(_frame(), t=-1)
+    eng.detector.box = (30, 40, 70, 80)
+    for t in range(3599):
         seen += eng.process(_frame(), t=float(t))
-    eng.detector = FakeDetector((5, 5, 12, 12))
-    for t in range(3600, 3720, 10):
+    for t, box in enumerate([(20,40,60,80), (10,40,50,80), (0,40,40,80),
+                             (0,40,30,80), (0,40,30,80)], 3599):
+        eng.detector.box = box
         seen += eng.process(_frame(), t=float(t))
     exits = [e for e in seen if e["type"] == "exit"]
     assert exits, seen

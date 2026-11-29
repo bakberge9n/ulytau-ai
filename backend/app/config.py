@@ -1,5 +1,6 @@
 from __future__ import annotations
 import copy
+import hashlib
 import json, os, threading, tempfile
 from pathlib import Path
 
@@ -61,12 +62,16 @@ PUBLIC_FIELDS = {
 
 
 def public_settings() -> dict:
+    return public_settings_snapshot()[0]
+
+
+def public_settings_snapshot() -> tuple[dict, str]:
     """Only operator-facing fields; never return resolved secrets or RTSP URLs."""
     # Read raw values: even a misplaced ENV: reference in a public field must
     # never turn this endpoint into an environment-variable disclosure API.
     with _lock:
-        with open(_CONFIG_PATH, encoding="utf-8") as f:
-            cfg = json.load(f)
+        raw = _CONFIG_PATH.read_bytes()
+        cfg = json.loads(raw)
     result = {}
     for section, fields in PUBLIC_FIELDS.items():
         if section in ("cameras", "zones"):
@@ -79,10 +84,14 @@ def public_settings() -> dict:
                 key: copy.deepcopy(cfg.get(section, {})[key])
                 for key in fields if key in cfg.get(section, {})
             }
-    return result
+    return result, hashlib.sha256(raw).hexdigest()
 
 
-def save_public_settings(patch: dict) -> None:
+class SettingsConflict(ValueError):
+    pass
+
+
+def save_public_settings(patch: dict, expected_revision: str | None = None) -> str:
     """Merge validated public fields into RAW config, preserving ENV references."""
     def reject_env_references(value):
         if isinstance(value, str) and value.startswith("ENV:"):
@@ -95,8 +104,10 @@ def save_public_settings(patch: dict) -> None:
                 reject_env_references(item)
     reject_env_references(patch)
     with _lock:
-        with open(_CONFIG_PATH, encoding="utf-8") as f:
-            raw = json.load(f)
+        original = _CONFIG_PATH.read_bytes()
+        if expected_revision is not None and hashlib.sha256(original).hexdigest() != expected_revision:
+            raise SettingsConflict("Настройки изменились в другой сессии. Обновите данные перед сохранением")
+        raw = json.loads(original)
         for section, value in patch.items():
             if section not in PUBLIC_FIELDS:
                 raise ValueError("Unsupported settings section")
@@ -110,7 +121,11 @@ def save_public_settings(patch: dict) -> None:
         camera_ids = {cam["id"] for cam in raw.get("cameras", [])}
         if any(zone["camera_id"] not in camera_ids for zone in raw.get("zones", [])):
             raise ValueError("Зона ссылается на неизвестную камеру")
+        if (os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production"
+                and raw.get("parking", {}).get("accelerated_time_factor", 1) != 1):
+            raise ValueError("Ускорение парковочного времени запрещено в рабочем режиме")
         _write_locked(raw)
+        return hashlib.sha256(_CONFIG_PATH.read_bytes()).hexdigest()
 
 
 def frames_path() -> Path:

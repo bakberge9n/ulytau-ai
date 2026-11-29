@@ -8,6 +8,7 @@ class VState(str, Enum):
     DETECTED = "detected"
     CURED = "cured"
     FIXED = "fixed"
+    REVIEW = "review"
 
 @dataclass
 class TrackState:
@@ -32,7 +33,9 @@ def update_track(ts: TrackState, in_zone: bool, stationary: bool, t: float,
         ts.fixed_t = None
         ts.cleared_t = None
 
-    if not in_zone or not stationary:
+    # Only an observed departure establishes cure. Image-plane motion while
+    # inside the zone is handled as uncertainty by VisionEngine.
+    if not in_zone:
         if ts.state == VState.DETECTED:
             ts.state = VState.CURED
             ts.cleared_t = t
@@ -41,6 +44,12 @@ def update_track(ts: TrackState, in_zone: bool, stationary: bool, t: float,
             ts.state = VState.MOVING
             ts.zone_entered_t = None
         elif ts.state == VState.FIXED:
+            ts.state = VState.MOVING
+            ts.zone_entered_t = None
+        return new_events
+
+    if not stationary:
+        if ts.state == VState.DWELLING:
             ts.state = VState.MOVING
             ts.zone_entered_t = None
         return new_events

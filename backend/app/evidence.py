@@ -1,0 +1,38 @@
+"""Bounded evidence reads: native strict JPEG decode, unchanged validated bytes.
+
+Decoder validity is not authenticity: validly re-encoded or edited images cannot
+be detected without a separate capture signature/integrity record.
+"""
+from pathlib import Path
+
+import simplejpeg
+
+from . import config
+
+MAX_JPEG_BYTES = 20 * 1024 * 1024
+MAX_JPEG_PIXELS = 24_000_000
+
+
+def read_jpeg(stored_path: str) -> bytes:
+    candidate = Path(stored_path)
+    if not candidate.is_absolute():
+        candidate = config.PROJECT_ROOT / candidate
+    candidate = candidate.resolve(strict=True)
+    if not candidate.is_relative_to(config.frames_path()) or not candidate.is_file():
+        raise ValueError("Outside evidence directory")
+    with candidate.open("rb") as source:
+        content = source.read(MAX_JPEG_BYTES + 1)
+    if len(content) > MAX_JPEG_BYTES or not content.startswith(b"\xff\xd8\xff") or not content.endswith(b"\xff\xd9"):
+        raise ValueError("Incomplete or oversized JPEG")
+    height, width, colorspace, _ = simplejpeg.decode_jpeg_header(content, strict=True)
+    if height <= 0 or width <= 0 or height * width > MAX_JPEG_PIXELS:
+        raise ValueError("Invalid or oversized evidence image")
+    # Pillow load/verify may recover an incomplete entropy stream when a forged
+    # EOI marker is appended. libturbojpeg strict=True rejects native warnings,
+    # including premature end-of-data, rather than accepting repaired pixels.
+    # Decode every component; do not downscale or skip chroma for validation.
+    output_colorspace = "CMYK" if colorspace in {"CMYK", "YCCK"} else "RGB"
+    pixels = simplejpeg.decode_jpeg(content, colorspace=output_colorspace, strict=True)
+    if pixels.shape[:2] != (height, width):
+        raise ValueError("Decoded image dimensions differ from its header")
+    return content

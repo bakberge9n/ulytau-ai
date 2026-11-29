@@ -1,20 +1,43 @@
 from __future__ import annotations
 
 import time
+import os
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import auth, config, db
+from . import auth, config, db, evidence, reports
 from .learning import active_learning
+from .notify import outbox
+from .geometry import validate_polygon
 
-app = FastAPI(title="Ulytau AI Hub API", version="1.1")
+
+@asynccontextmanager
+async def lifespan(app):
+    auth.validate_configuration()
+    db.conn()
+    yield
+
+
+app = FastAPI(title="Ulytau AI Hub API", version="1.2.0-rc1", lifespan=lifespan)
 FRONTEND = config.PROJECT_ROOT / "frontend"
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 def require_user(authorization: str = Header(default="")):
@@ -32,13 +55,23 @@ def require_admin(user=Depends(require_user)):
     return user
 
 
+def require_operator(user=Depends(require_user)):
+    if user.get("role") not in ("operator", "admin"):
+        raise HTTPException(403, "Требуется роль оператора или администратора")
+    return user
+
+
 class LoginIn(BaseModel):
-    username: str
-    password: str
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class CorrectionIn(BaseModel):
-    corrected_plate: str
+    corrected_plate: str = Field(min_length=1, max_length=32)
+
+
+class ReviewIn(BaseModel):
+    note: str = Field(min_length=5, max_length=1000)
 
 
 class StrictSettings(BaseModel):
@@ -62,15 +95,7 @@ class ZoneSettings(StrictSettings):
     @field_validator("polygon")
     @classmethod
     def normalized_polygon(cls, points):
-        if any(not (0 <= x <= 1 and 0 <= y <= 1) for x, y in points):
-            raise ValueError("Координаты зоны должны быть в диапазоне 0..1")
-        if len(set(points)) < 3:
-            raise ValueError("Зона должна содержать минимум три разные точки")
-        area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2)
-                   in zip(points, points[1:] + points[:1]))
-        if abs(area) < 1e-12:
-            raise ValueError("Зона должна иметь ненулевую площадь")
-        return points
+        return validate_polygon(points)
 
 
 class YellowSettings(StrictSettings):
@@ -121,8 +146,8 @@ class ReportFilters:
 
 
 def report_filters(
-    from_t: float | None = Query(default=None, ge=0, allow_inf_nan=False),
-    to_t: float | None = Query(default=None, ge=0, allow_inf_nan=False),
+    from_t: float | None = Query(default=None, ge=0, le=253402300799, allow_inf_nan=False),
+    to_t: float | None = Query(default=None, ge=0, le=253402300799, allow_inf_nan=False),
     camera_id: str = Query(default="", max_length=64),
 ) -> ReportFilters:
     """Half-open interval [from_t, to_t), in Unix seconds."""
@@ -137,6 +162,9 @@ def public_record(row: dict, table: str) -> dict:
               else {"shot_in": "enter", "shot_out": "exit"})
     for field, kind in fields.items():
         result[field] = f"/api/{table}/{row['id']}/evidence/{kind}" if row.get(field) else None
+    result["notifications"] = outbox.summaries(table, row["id"])
+    if table == "violations":
+        result["active_guard"] = bool(db.query("SELECT id FROM episode_guards WHERE violation_id=? AND released_t IS NULL", (row["id"],)))
     return result
 
 
@@ -147,7 +175,7 @@ def get_record(table: str, record_id: int) -> dict:
     return rows[0]
 
 
-def evidence_response(table: str, record_id: int, kind: str) -> FileResponse:
+def evidence_response(table: str, record_id: int, kind: str) -> Response:
     fields = ({"detected": "shot_detect", "fixed": "shot_fix"} if table == "violations"
               else {"enter": "shot_in", "exit": "shot_out"})
     if kind not in fields:
@@ -156,25 +184,22 @@ def evidence_response(table: str, record_id: int, kind: str) -> FileResponse:
     if not stored_path:
         raise HTTPException(404, "Кадр отсутствует")
     try:
-        candidate = Path(stored_path)
-        if not candidate.is_absolute():
-            candidate = config.PROJECT_ROOT / candidate
-        candidate = candidate.resolve(strict=True)
-        if not candidate.is_relative_to(config.frames_path()) or not candidate.is_file():
-            raise ValueError("Outside evidence directory")
-        with candidate.open("rb") as frame:
-            if frame.read(3) != b"\xff\xd8\xff":
-                raise ValueError("Missing or invalid JPEG")
-    except (OSError, ValueError, RuntimeError, TypeError):
+        content = evidence.read_jpeg(stored_path)
+    except (OSError, ValueError, RuntimeError, TypeError, SyntaxError, Warning):
         raise HTTPException(404, "Кадр недоступен") from None
-    return FileResponse(candidate, media_type="image/jpeg", headers={
+    return Response(content, media_type="image/jpeg", headers={
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
     })
 
 
 @app.post("/api/login")
-def login(data: LoginIn):
-    if not auth.verify(data.username, data.password):
+def login(data: LoginIn, request: Request):
+    try:
+        valid = auth.authenticate(data.username, data.password, request.client.host if request.client else "unknown")
+    except auth.LoginRateLimited as exc:
+        raise HTTPException(429, "Слишком много попыток входа. Повторите позже.",
+                            headers={"Retry-After": str(exc.retry_after)}) from None
+    if not valid:
         raise HTTPException(401, "Неверный логин или пароль")
     return {"token": auth.issue_token(data.username), "role": auth.ROLES.get(data.username)}
 
@@ -187,12 +212,44 @@ def violations(q: str = Query(default="", max_length=100), status: str = "",
         where += " AND plate LIKE ?"
         params.append(f"%{q}%")
     if status:
-        if status not in ("detected", "cured", "fixed"):
+        if status not in ("detected", "cured", "fixed", "review", "dismissed"):
             raise HTTPException(422, "Неизвестный статус")
         where += " AND status=?"
         params.append(status)
     rows = db.query(f"SELECT * FROM violations WHERE {where} ORDER BY id DESC LIMIT 500", params)
     return [public_record(row, "violations") for row in rows]
+
+
+@app.post("/api/violations/{vid}/dismiss")
+def dismiss_violation(vid: int, data: ReviewIn, user=Depends(require_operator)):
+    row = get_record("violations", vid)
+    if row["status"] != "review":
+        raise HTTPException(409, "Отклонять можно только карточки, требующие проверки")
+    c = db.conn()
+    with c:
+        changed = c.execute("UPDATE violations SET status='dismissed' WHERE id=? AND status='review'", (vid,)).rowcount
+        if not changed:
+            raise HTTPException(409, "Статус карточки изменился. Обновите данные")
+        c.execute("DELETE FROM episode_guards WHERE violation_id=?", (vid,))
+        c.execute("INSERT INTO audit_log(actor,action,source_table,source_id,note,created_t) VALUES(?,?,?,?,?,?)",
+                  (user["sub"], "dismiss", "violations", vid, data.note, time.time()))
+    return public_record(get_record("violations", vid), "violations")
+
+
+@app.post("/api/violations/{vid}/release-guard")
+def release_guard(vid: int, data: ReviewIn, user=Depends(require_admin)):
+    row = get_record("violations", vid)
+    if row["status"] not in ("review", "fixed"):
+        raise HTTPException(409, "Сначала дождитесь фиксации или перевода карточки на проверку")
+    c = db.conn()
+    with c:
+        changed = c.execute("UPDATE episode_guards SET released_t=?,updated_t=? WHERE violation_id=? AND released_t IS NULL",
+                            (time.time(), time.time(), vid)).rowcount
+        if not changed:
+            raise HTTPException(409, "Защита от повторной карточки уже снята")
+        c.execute("INSERT INTO audit_log(actor,action,source_table,source_id,note,created_t) VALUES(?,?,?,?,?,?)",
+                  (user["sub"], "guard_release", "violations", vid, data.note, time.time()))
+    return public_record(row, "violations")
 
 
 @app.get("/api/violations/{vid}")
@@ -206,12 +263,17 @@ def violation_evidence(vid: int, kind: str, user=Depends(require_user)):
 
 
 @app.get("/api/parkings")
-def parkings(q: str = Query(default="", max_length=100),
+def parkings(q: str = Query(default="", max_length=100), status: str = "",
              filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
     where, params = filters.where("enter_t")
     if q:
         where += " AND plate LIKE ?"
         params.append(f"%{q}%")
+    if status:
+        if status not in ("open", "completed", "review"):
+            raise HTTPException(422, "Неизвестный статус")
+        where += " AND status=?"
+        params.append(status)
     rows = db.query(f"SELECT * FROM parkings WHERE {where} ORDER BY id DESC LIMIT 500", params)
     return [public_record(row, "parkings") for row in rows]
 
@@ -245,12 +307,13 @@ def analytics(filters: ReportFilters = Depends(report_filters), user=Depends(req
         f"SELECT camera_id, COUNT(*) c FROM violations WHERE {fixed_where} GROUP BY camera_id",
         v_params)
     parking_totals = db.query(
-        f"SELECT COUNT(*) c, COALESCE(SUM(amount),0) amount FROM parkings WHERE {p_where}",
+        f"SELECT COUNT(*) c, COALESCE(SUM(amount),0) amount FROM parkings WHERE {p_where} AND status='completed'",
         p_params)[0]
     return {
         "violations_fixed": status_counts.get("fixed", 0),
         "violations_detected": detected,
         "violations_cured": cured,
+        "violations_review": status_counts.get("review", 0),
         "cured_pct": round(cured / detected * 100, 1) if detected else 0,
         "repeat_offenders": len(repeats),
         "by_hour": {row["hour"]: row["c"] for row in by_hour},
@@ -260,23 +323,100 @@ def analytics(filters: ReportFilters = Depends(report_filters), user=Depends(req
     }
 
 
+@app.get("/api/reports/{table}.{format}")
+def export_report(table: Literal["violations", "parkings"], format: Literal["xlsx", "pdf"],
+                  q: str = Query(default="", max_length=100), status: str = "",
+                  filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
+    where, params = filters.where("detected_t" if table == "violations" else "enter_t")
+    if q:
+        where += " AND plate LIKE ?"
+        params.append(f"%{q}%")
+    if status:
+        permitted = {"detected", "fixed", "cured", "review", "dismissed"} if table == "violations" else {"open", "completed", "review"}
+        if status not in permitted:
+            raise HTTPException(422, "Неизвестный статус")
+        where += " AND status=?"
+        params.append(status)
+    rows = db.query(f"SELECT * FROM {table} WHERE {where} ORDER BY id DESC LIMIT ?", [*params, reports.MAX_ROWS + 1])
+    if len(rows) > reports.MAX_ROWS:
+        raise HTTPException(413, "Отчёт содержит более 10000 записей. Уменьшите период или выберите камеру")
+    meta = {"from_t": filters.from_t, "to_t": filters.to_t, "camera_id": filters.camera_id, "q": q, "status": status}
+    try:
+        data = reports.xlsx(table, rows, meta) if format == "xlsx" else reports.pdf(table, rows, meta)
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from None
+    media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" if format == "xlsx" else "application/pdf"
+    return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{table}.{format}"'})
+
+
+@app.get("/api/system")
+def system_status(user=Depends(require_user)):
+    from . import runtime
+    counts = db.query("SELECT status,COUNT(*) count FROM notification_jobs GROUP BY status")
+    return {"api": "ok", "workers": runtime.read_statuses(),
+            "notifications": {row["status"]: row["count"] for row in counts},
+            "notification_channels": {key: bool(config.get("notifications", {}).get(key + "_enabled"))
+                                      for key in ("telegram", "email")}}
+
+
+@app.get("/api/cameras/{camera_id}/frame")
+def camera_frame(camera_id: str, user=Depends(require_user)):
+    from . import runtime
+    if camera_id not in {cam["id"] for cam in config.get("cameras", [])}:
+        raise HTTPException(404, "Камера не найдена")
+    try:
+        data = evidence.read_jpeg(str(runtime.snapshot_path(camera_id)))
+    except (OSError, ValueError, RuntimeError, TypeError, SyntaxError, Warning):
+        raise HTTPException(404, "Реальный кадр камеры ещё не получен") from None
+    return Response(data, media_type="image/jpeg", headers={
+        "X-Frame-Timestamp": str(runtime.snapshot_path(camera_id).stat().st_mtime),
+    })
+
+
+@app.post("/api/notifications/{job_id}/retry")
+def retry_notification(job_id: int, data: ReviewIn, user=Depends(require_admin)):
+    c = db.conn()
+    with c:
+        changed = c.execute("UPDATE notification_jobs SET status='pending',attempts=0,next_attempt_t=?,updated_t=?,last_error='' "
+                            "WHERE id=? AND status IN ('failed','uncertain')", (time.time(), time.time(), job_id)).rowcount
+        if not changed:
+            raise HTTPException(409, "Задание отсутствует или не требует повторной отправки")
+        c.execute("INSERT INTO audit_log(actor,action,source_table,source_id,note,created_t) VALUES(?,?,?,?,?,?)",
+                  (user["sub"], "notification_retry", "notification_jobs", job_id, data.note, time.time()))
+    return {"ok": True, "status": "pending"}
+
+
 @app.get("/api/settings")
-def get_settings(user=Depends(require_user)):
-    return config.public_settings()
+def get_settings(response: Response, user=Depends(require_user)):
+    settings, revision = config.public_settings_snapshot()
+    response.headers["ETag"] = f'"{revision}"'
+    return settings
 
 
 @app.put("/api/settings")
-def put_settings(payload: SettingsPatch, user=Depends(require_admin)):
+def put_settings(payload: SettingsPatch, response: Response, if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    if os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production" and not if_match:
+        raise HTTPException(428, "Сначала получите актуальные настройки и передайте If-Match")
     try:
-        config.save_public_settings(payload.model_dump(exclude_none=True, exclude_unset=True))
+        revision = config.save_public_settings(payload.model_dump(exclude_none=True, exclude_unset=True),
+                                               expected_revision=if_match.strip('"') if if_match else None)
+    except config.SettingsConflict as exc:
+        raise HTTPException(412, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    response.headers["ETag"] = f'"{revision}"'
     return {"ok": True, "worker_restart_required": True}
 
 
 @app.post("/api/corrections/{cid}")
-def correct(cid: int, data: CorrectionIn, user=Depends(require_user)):
-    active_learning.apply_operator_correction(cid, data.corrected_plate)
+def correct(cid: int, data: CorrectionIn, user=Depends(require_operator)):
+    from .pipeline.kz_plate import parse_plate
+    parsed = parse_plate(data.corrected_plate)
+    if not parsed.valid:
+        raise HTTPException(422, "Укажите допустимый номер РК")
+    if not db.query("SELECT id FROM corrections WHERE id=?", (cid,)):
+        raise HTTPException(404, "Правка не найдена")
+    active_learning.apply_operator_correction(cid, parsed.normalized)
     return {"ok": True}
 
 
