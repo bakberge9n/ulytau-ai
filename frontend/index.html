@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Ulytau AI — Yellow Line Guard + Smart Parking</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   :root{
     --bg:#0a0f1a; --panel:#111a2b; --panel2:#15203a; --line:#24324e;
@@ -130,6 +132,12 @@
   .kv .k{color:var(--muted)}
   .row{display:flex;gap:8px;flex-wrap:wrap}
   .mini{font-size:11.5px;color:var(--muted);line-height:1.5}
+  #mapWrap{position:relative}
+  #map{height:300px;width:100%;background:#0c1424;border-radius:0}
+  #map .leaflet-popup-content-wrapper,#map .leaflet-popup-tip{background:var(--panel);color:var(--txt);border:1px solid var(--line)}
+  #map .leaflet-popup-content{font-size:12.5px}
+  #mapFallback{width:100%;height:300px;display:block;background:#0c1424}
+  .cam-dot-lbl{font-size:11px;font-weight:700;color:#fff;text-shadow:0 1px 3px #000}
   .toast{position:fixed;right:18px;bottom:18px;z-index:90;display:flex;flex-direction:column;gap:8px}
   .toast .t{background:var(--panel);border:1px solid var(--accent);border-left:4px solid var(--accent);
     border-radius:10px;padding:10px 14px;box-shadow:var(--shadow);max-width:320px;animation:slide .3s ease}
@@ -208,6 +216,15 @@
       </div>
       <div class="scroll"><table id="journal"><thead></thead><tbody></tbody></table></div>
     </div>
+
+    <div class="card">
+      <h3>🗺 <span data-i="map">Карта нарушений по камерам</span> <span class="k">область Ұлытау</span></h3>
+      <div id="mapWrap">
+        <div id="map"></div>
+        <svg id="mapFallback" class="hidden" viewBox="0 0 760 300" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+      <div class="legend" id="mapLegend"></div>
+    </div>
   </div>
 
   <div style="display:flex;flex-direction:column;gap:16px">
@@ -255,12 +272,12 @@ const I18N = {
     enter:"Войти в систему",demohint:"Демо-доступ: operator / ulytau2026 · Доступ к журналам и кадрам только после входа.",
     camlbl:"Камера",camtitle:"Видеопоток камеры",speed:"Скорость",speedc:"Скорость",start:"Старт",stop:"Пауза",
     drawzone:"Нарисовать зону",clearzones:"Очистить зоны",thr:"Порог N, сек",settings:"Настройки",
-    analytics:"Аналитика и сводные данные",notif:"Оповещения",about:"О системе / стек",logout:"Выйти",learn:"Самообучение (active learning)"},
+    analytics:"Аналитика и сводные данные",notif:"Оповещения",about:"О системе / стек",logout:"Выйти",learn:"Самообучение (active learning)",map:"Карта нарушений по камерам"},
   kz:{loginsub:"ЖИ негізіндегі ЖҚЕ және тұрақ бақылау платформасы · Ұлытау ЦТБ",user:"Логин",pass:"Құпиясөз",
     enter:"Жүйеге кіру",demohint:"Демо-қолжетімділік: operator / ulytau2026 · Журналдар мен кадрларға тек кіргеннен кейін.",
     camlbl:"Камера",camtitle:"Камера бейне ағыны",speed:"Жылдамдық",speedc:"Жылдамдық",start:"Бастау",stop:"Кідірту",
     drawzone:"Аймақ салу",clearzones:"Аймақтарды тазарту",thr:"Табалдырық N, сек",settings:"Баптаулар",
-    analytics:"Аналитика және жиынтық",notif:"Хабарламалар",about:"Жүйе туралы / стек",logout:"Шығу",learn:"Өзін-өзі оқыту (active learning)"}
+    analytics:"Аналитика және жиынтық",notif:"Хабарламалар",about:"Жүйе туралы / стек",logout:"Шығу",learn:"Өзін-өзі оқыту (active learning)",map:"Камералар бойынша бұзушылықтар картасы"}
 };
 let lang='ru';
 function setLang(l){lang=l;document.getElementById('l-ru').classList.toggle('active',l==='ru');
@@ -582,7 +599,69 @@ function notify(mod,kind,rec,car){
   renderFeed();
 }
 
-function renderAll(){ renderJournal(); renderStats(); renderFeed(); renderLearning(); }
+function renderAll(){ renderJournal(); renderStats(); renderFeed(); renderLearning(); renderMap(); }
+
+const CAMERAS=[
+  {id:'CAM-01', addr:'пр. Алашахана, 23', lat:47.788, lng:67.700, live:true, base:0},
+  {id:'CAM-02', addr:'ул. Мира (платная парковка)', lat:47.783, lng:67.712, base:8},
+  {id:'CAM-03', addr:'ул. Гагарина, 11', lat:47.779, lng:67.695, base:3},
+  {id:'CAM-04', addr:'пр. Независимости, 4', lat:47.792, lng:67.715, base:14},
+  {id:'CAM-05', addr:'ул. Сейфуллина, 30', lat:47.775, lng:67.708, base:6},
+];
+let _map=null, _mapLayer=null, _mapReady=false;
+function camCount(c){
+  return c.live ? violations.filter(v=>v.status==='fixed').length : c.base;
+}
+function camColor(n){ return n>=12?'#ff4d5e':n>=6?'#ff7a1a':n>=1?'#ffd23f':'#4aa8ff'; }
+function initMap(){
+  try{
+    if(typeof L==='undefined') throw new Error('no leaflet');
+    _map=L.map('map',{zoomControl:true,attributionControl:false}).setView([47.784,67.706],13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18}).addTo(_map);
+    _mapLayer=L.layerGroup().addTo(_map);
+    _mapReady=true;
+    setTimeout(()=>_map.invalidateSize(),200);
+    renderMap();
+  }catch(e){
+    document.getElementById('map').classList.add('hidden');
+    document.getElementById('mapFallback').classList.remove('hidden');
+    renderMap();
+  }
+}
+function renderMap(){
+  const total=CAMERAS.reduce((s,c)=>s+camCount(c),0);
+  document.getElementById('mapLegend').innerHTML=
+    `Точки — камеры по адресам, размер и цвет — число зафиксированных нарушений. Всего по сети: <b>${total}</b>. `+
+    `<span style="color:#ffd23f">●</span> мало · <span style="color:#ff7a1a">●</span> средне · <span style="color:#ff4d5e">●</span> много. CAM-01 обновляется в реальном времени.`;
+  if(_mapReady && _mapLayer){
+    _mapLayer.clearLayers();
+    CAMERAS.forEach(c=>{
+      const n=camCount(c), r=8+Math.min(26,n*1.6);
+      L.circleMarker([c.lat,c.lng],{radius:r,color:camColor(n),weight:2,
+        fillColor:camColor(n),fillOpacity:.45}).addTo(_mapLayer)
+        .bindPopup(`<b>${c.id}</b>${c.live?' · активная':''}<br>${c.addr}<br>Нарушений: <b>${n}</b>`);
+    });
+  } else {
+    renderMapFallback();
+  }
+}
+function renderMapFallback(){
+  const svg=document.getElementById('mapFallback');
+  const lats=CAMERAS.map(c=>c.lat), lngs=CAMERAS.map(c=>c.lng);
+  const minLa=Math.min(...lats),maxLa=Math.max(...lats),minLo=Math.min(...lngs),maxLo=Math.max(...lngs);
+  const X=lo=>60+((lo-minLo)/((maxLo-minLo)||1))*640;
+  const Y=la=>250-((la-minLa)/((maxLa-minLa)||1))*200;
+  let g='<rect x="0" y="0" width="760" height="300" fill="#0c1424"/>';
+  for(let i=1;i<6;i++){g+=`<line x1="${i*120}" y1="0" x2="${i*120}" y2="300" stroke="#1a2740"/><line x1="0" y1="${i*50}" x2="760" y2="${i*50}" stroke="#1a2740"/>`;}
+  g+='<text x="16" y="28" fill="#8ea0c4" font-size="13" font-family="system-ui">Жезказган · камеры и нарушения</text>';
+  CAMERAS.forEach(c=>{
+    const n=camCount(c), r=8+Math.min(24,n*1.5), x=X(c.lng), y=Y(c.lat), col=camColor(n);
+    g+=`<circle cx="${x}" cy="${y}" r="${r}" fill="${col}" fill-opacity="0.4" stroke="${col}" stroke-width="2"/>`;
+    g+=`<text x="${x}" y="${y+4}" text-anchor="middle" class="cam-dot-lbl">${n}</text>`;
+    g+=`<text x="${x}" y="${y+r+14}" text-anchor="middle" fill="#8ea0c4" font-size="10" font-family="system-ui">${c.id}</text>`;
+  });
+  svg.innerHTML=g;
+}
 function renderLearning(){
   const pending=learnPool.length;
   document.getElementById('mdlVer').textContent='модель ANPR v'+modelVersion;
@@ -876,6 +955,7 @@ function init(){
   simTime=START_SECONDS;
   document.getElementById('simdate').textContent=new Date().toLocaleDateString('ru-RU');
   defaultZones(); setSpeed(); render();
+  setTimeout(initMap, 300);
   requestAnimationFrame(loop);
   simOn=true; document.getElementById('btnPlay').innerHTML='⏸ Пауза';
   toast('Система запущена. Детекция и распознавание активны (демо-симуляция).');
