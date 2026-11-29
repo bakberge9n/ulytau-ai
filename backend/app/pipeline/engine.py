@@ -269,7 +269,12 @@ class VisionEngine:
             self._outside_since.pop(track_id, None)
         return True
 
-    def process(self, frame, t: float | None = None) -> list[dict]:
+    def process(self, frame, t: float | None = None, *, observation_guard=None) -> list[dict]:
+        # Live capture can fail or become stale while a model is running. The
+        # worker's guard raises before stale observations affect an event/fee.
+        # Offline and deterministic callers keep their existing behavior.
+        if observation_guard is not None:
+            observation_guard()
         t = time.time() if t is None else t
         if not math.isfinite(t):
             raise ValueError("Frame time must be finite")
@@ -288,6 +293,8 @@ class VisionEngine:
             self._refresh_guards(t=t)
 
         detections = self.detector.detect(frame) if frame is not None else []
+        if observation_guard is not None:
+            observation_guard()
         boxes = [tuple(d.xyxy) for d in detections
                  if len(d.xyxy) == 4 and all(math.isfinite(v) for v in d.xyxy)
                  and 0 <= d.xyxy[0] < d.xyxy[2] <= W
@@ -307,6 +314,8 @@ class VisionEngine:
                 crop = self._crop(frame, box)
                 if crop is not None and getattr(crop, "size", 0):
                     reading = self.recognizer.read(crop)
+                if observation_guard is not None:
+                    observation_guard()
                 # Raw provenance is authoritative even if an adapter supplies a
                 # repaired canonical suggestion. Exact observations may normalize
                 # case/spacing; repaired or unsupported strings remain candidates.
@@ -349,9 +358,10 @@ class VisionEngine:
                 if self._blocked_by_guard(track_id, self._boxes[track_id], zone, plate, conf, nvotes, t):
                     continue
                 events += self._handle_yellow(track_id, nx, ny, stationary, t, frame,
-                                              plate, conf, decision)
+                                              plate, conf, decision, observation_guard=observation_guard)
             else:
-                events += self._handle_parking(track_id, nx, ny, t, frame, plate, conf)
+                events += self._handle_parking(track_id, nx, ny, t, frame, plate, conf,
+                                               observation_guard=observation_guard)
         return events
 
     def _crop(self, frame, box):
@@ -361,7 +371,10 @@ class VisionEngine:
         except Exception:
             return frame
 
-    def _handle_yellow(self, track_id, nx, ny, stationary, t, frame, plate, conf, decision):
+    def _handle_yellow(self, track_id, nx, ny, stationary, t, frame, plate, conf, decision,
+                       *, observation_guard=None):
+        if observation_guard is not None:
+            observation_guard()
         zone = self.zoneset.which(self.camera_id, nx, ny, kind="forbidden")
         ts = self._vstates.setdefault(track_id, TrackState(track_id=track_id))
         previous_zone = self._zone_ids.get(track_id)
@@ -387,6 +400,8 @@ class VisionEngine:
         for e in evs:
             if e["type"] == "detected":
                 shot = self._save_frame(frame, f"detect_{track_id}") if frame is not None else ""
+                if observation_guard is not None:
+                    observation_guard()
                 vid = self._insert_detection(track_id, {
                     "plate": plate or "", "plate_valid": int(_is_exact_plate(plate or "")), "conf": conf,
                     "gate": decision.gate.value, "status": "detected",
@@ -416,6 +431,8 @@ class VisionEngine:
                         ts.fixed_t = None
                         out += self._mark_review(track_id, "evidence_missing", t)
                         continue
+                    if observation_guard is not None:
+                        observation_guard()
                     with db.conn() as connection:
                         changed = connection.execute(
                             "UPDATE violations SET status='fixed', fixed_t=?, shot_fix=?, plate=?, "
@@ -424,6 +441,11 @@ class VisionEngine:
                         ).rowcount
                         if changed:
                             self._notify_violation(vid, plate, t, shot)
+                        # SQLite/outbox work can stall after inference. Failure
+                        # here rolls the finalized row and notification back
+                        # together; worker invalidation then retains review.
+                        if observation_guard is not None:
+                            observation_guard()
                     if changed:
                         self._update_guard(track_id, t)
                         out.append({"type": "fixed", "id": vid, "plate": plate})
@@ -448,7 +470,9 @@ class VisionEngine:
         except (OSError, ValueError, SyntaxError, Warning):
             return False
 
-    def _handle_parking(self, track_id, nx, ny, t, frame, plate, conf):
+    def _handle_parking(self, track_id, nx, ny, t, frame, plate, conf, *, observation_guard=None):
+        if observation_guard is not None:
+            observation_guard()
         zone = self.zoneset.which(self.camera_id, nx, ny, kind="paid")
         out = []
         open_rec = self._parking_open.get(track_id)
@@ -461,6 +485,8 @@ class VisionEngine:
         if zone is not None and open_rec is None:
             shot = self._save_frame(frame, f"in_{track_id}") if frame is not None else ""
             valid_image = self._valid_evidence(shot)
+            if observation_guard is not None:
+                observation_guard()
             status = "open" if observed_entry and valid_image else "review"
             reason = ("entry_not_observed" if not observed_entry
                       else "" if valid_image else "evidence_missing")
@@ -489,7 +515,10 @@ class VisionEngine:
                 return []
             pid = open_rec["id"]
             shot_out = self._save_frame(frame, f"out_{track_id}") if frame is not None else ""
-            if not self._valid_evidence(open_rec["shot_in"], shot_out):
+            valid_image = self._valid_evidence(open_rec["shot_in"], shot_out)
+            if observation_guard is not None:
+                observation_guard()
+            if not valid_image:
                 changed = db.conn().execute(
                     "UPDATE parkings SET status='review', review_reason='evidence_missing' "
                     "WHERE id=? AND status='open'", (pid,)).rowcount
@@ -523,6 +552,8 @@ class VisionEngine:
                          int(_is_exact_plate(plate or "")), conf, pid)).rowcount
                     if changed:
                         self._notify_parking(pid, plate, fee.amount, total)
+                    if observation_guard is not None:
+                        observation_guard()
                 if changed:
                     out.append({"type": "exit", "id": pid, "amount": fee.amount})
             self._parking_open.pop(track_id, None)

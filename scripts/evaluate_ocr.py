@@ -43,7 +43,7 @@ def save_json(path, value):
 
 def read_split(directory, split, *, verify_images=True):
     directory = Path(directory).resolve()
-    manifest = json.loads((directory / "manifest.json").read_text())
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     path = directory / f"{split}.csv"
     expected = manifest["files_sha256"][path.name]
     if digest(path) != expected:
@@ -216,6 +216,29 @@ def validate_selection(selection, model, config, directory):
         raise ValueError("Candidate, config or dataset differs from the locked validation selection")
 
 
+def reserve_final_test(selection_path, model, config, baseline, baseline_config, directory, report):
+    selection_path = Path(selection_path).resolve()
+    run = selection_path.parent
+    if Path(model).resolve().parent != run or Path(config).resolve().parent != run:
+        raise ValueError("Candidate model, config and selection must reside in the same run directory")
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    validate_selection(selection, model, config, directory)
+    marker = run / "final-test.lock.json"
+    record = {"started_at": datetime.now(timezone.utc).isoformat(),
+              "report_file": Path(report).name,
+              "selection_record_sha256": digest(selection_path),
+              "baseline_model_sha256": digest(baseline), "baseline_config_sha256": digest(baseline_config),
+              "candidate_model_sha256": digest(model), "candidate_config_sha256": digest(config),
+              "dataset_manifest_sha256": digest(Path(directory) / "manifest.json"),
+              "test_csv_sha256": digest(Path(directory) / "test.csv"),
+              "evaluator_sha256": digest(Path(__file__))}
+    # A fixed marker beside the selected model binds the run, regardless of
+    # the chosen report filename or output directory. Never overwrite it.
+    with marker.open("x", encoding="utf-8") as stream:
+        json.dump(record, stream, ensure_ascii=False, indent=2)
+    return marker
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split-dir", type=Path, required=True)
@@ -237,23 +260,19 @@ def main(argv=None):
     if args.split == "test":
         if not args.candidate_model or not args.selection_record:
             parser.error("Final test requires a fixed candidate and validation selection record")
-        selection = json.loads(args.selection_record.read_text())
         try:
-            validate_selection(selection, args.candidate_model, args.candidate_config, args.split_dir)
+            reserve_final_test(args.selection_record, args.candidate_model, args.candidate_config,
+                               args.model, args.config, args.split_dir, args.report)
         except ValueError as error:
             parser.error(str(error))
-        # Exclusive marker makes an accidental repeat visible; a failed run may
-        # be recovered explicitly by a human, never silently overwritten.
-        marker = args.report.with_suffix(".test-started.json")
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        with marker.open("x") as stream:
-            json.dump({"started_at": datetime.now(timezone.utc).isoformat(),
-                       "candidate_sha256": digest(args.candidate_model)}, stream)
+        except FileExistsError:
+            parser.error("This selected run has already opened final test; preserve its fixed lock and report")
     report = {"schema": 1, "status": "running", "task": "OCR_crop_benchmark",
               "split": args.split, "started_at": datetime.now(timezone.utc).isoformat(),
               "camera_deployment_validated": False, "raw_plate_text_logged": False,
               "threads": args.threads, "python": platform.python_version(),
               "logical_cpus_reported": os.cpu_count(), "execution_provider": "CPUExecutionProvider",
+              "evaluator_sha256": digest(Path(__file__)),
               "versions": {n: version(n) for n in ["fast-plate-ocr", "onnxruntime", "numpy", "opencv-python-headless"]},
               "format_gate_source_sha256": digest(ROOT / "backend/app/pipeline/kz_plate.py"),
               "normalization": "Uppercase, visual Cyrillic-to-Latin mapping, remove spaces/hyphens only; no truncation, guessed digits, prefix or suffix stripping."}

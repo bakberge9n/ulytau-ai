@@ -74,9 +74,17 @@ jobs:
       - name: Prepare Chromium for the isolated test
         run: python -m playwright install --with-deps chromium
       - name: Check login, records, evidence, filters, errors and expiry
-        run: python scripts/check_live_ui.py
+        run: python scripts/check_live_ui.py --screenshots data/ui-qa
       - name: Check exports, zones, review actions and worker telemetry
-        run: python scripts/check_release_ui.py
+        run: python scripts/check_release_ui.py --screenshots data/ui-qa
+      - name: Retain synthetic UI screenshots for visual review
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: synthetic-ui-review
+          path: data/ui-qa/*.png
+          if-no-files-found: warn
+          retention-days: 14
 
   docker-install:
     name: Production API container install and persistence (no cameras)

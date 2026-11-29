@@ -17,10 +17,10 @@ STATUS_NAMES = {"detected": "Обнаружено", "fixed": "Зафиксиро
 REVIEW_REASON_NAMES = {
     "plate_unverified": "Номер автомобиля не подтверждён точными повторными чтениями; начисление не выполнено.",
 }
-VIOLATION_COLUMNS = [("id", "ID"), ("plate", "Номер / кандидат OCR"), ("plate_valid", "Номер подтверждён"),
+VIOLATION_COLUMNS = [("id", "ID"), ("plate", "Номер / кандидат OCR"), ("plate_valid", "Формат KZ"),
     ("camera_id", "Камера"), ("zone", "Зона"), ("status", "Статус"), ("detected_t", "Обнаружено UTC"),
     ("fixed_t", "Зафиксировано UTC"), ("cleared_t", "Устранено UTC"), ("review_reason", "Причина проверки")]
-PARKING_COLUMNS = [("id", "ID"), ("plate", "Номер / кандидат OCR"), ("plate_valid", "Номер подтверждён"),
+PARKING_COLUMNS = [("id", "ID"), ("plate", "Номер / кандидат OCR"), ("plate_valid", "Формат KZ"),
     ("camera_id", "Камера"), ("zone", "Зона"), ("status", "Статус"), ("enter_t", "Въезд / первое наблюдение UTC"),
     ("exit_t", "Выезд UTC"), ("duration_sec", "Длительность, с"), ("amount", "Сумма, ₸"),
     ("review_reason", "Причина проверки")]

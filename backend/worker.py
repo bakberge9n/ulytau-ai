@@ -12,6 +12,7 @@ from backend.app.pipeline.engine import VisionEngine
 from backend.app.pipeline.zones import ZoneSet, Zone
 from backend.app import auth, config, runtime
 from backend.app.geometry import validate_polygon
+from backend.app.live_capture import LatestFrameCapture, LiveCaptureError
 
 logger = logging.getLogger(__name__)
 
@@ -173,10 +174,27 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
                 *, preview_only=False):
     engine = None
     cap = None
+    live_capture = None
+    current_packet = None
+    clock = None
+    max_frame_age = max(2.0, 3.0 / fps_process)
     state, reason = "error", "processing_failed"
     processed_frames = 0
     started_revision = runtime.config_revision()
     runtime.write_status(camera_id, "initializing")
+
+    def capture_status():
+        result = {'source_kind': 'live' if live else 'file'}
+        if live:
+            result['max_frame_age_seconds'] = max_frame_age
+            if live_capture is not None:
+                result.update(live_capture.metrics())
+            if current_packet is not None and clock is not None:
+                result['last_frame_received_at'] = (clock.epoch_anchor
+                    + current_packet.received_monotonic - clock.monotonic_anchor)
+                result['frame_age_seconds'] = max(0.0, time.monotonic() - current_packet.received_monotonic)
+        return result
+
     try:
         # Native FFmpeg errors can include source URLs. Our own errors use codes.
         os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
@@ -230,8 +248,15 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
                         camera_id, role, src_fps, fps_process,
                         "ON" if engine.recognizer.available else "OFF")
         idx = 0
+        last_sequence = 0
+        next_sample = 0.0
         next_status = 0.0
         next_preview = 0.0
+        if live:
+            # Start after establishing the epoch/monotonic clock anchors. From
+            # here the reader owns cap.read/release; inference cannot backlog a
+            # Python frame queue. Local files keep their original PTS semantics.
+            live_capture = LatestFrameCapture(cap).start()
         while True:
             # Small raw JSON file; checking before every read also catches rapid
             # file processing. A restart is safer than retaining old zone timers.
@@ -239,33 +264,44 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
                 state, reason = "config_changed", "config_changed"
                 logger.warning("[%s] Настройки изменены; требуется новый запуск worker.", camera_id)
                 raise SystemExit(6)
-            ok, frame = cap.read()
-            if not ok:
-                if live:
-                    reason = "stream_interrupted"
-                    logger.warning("[%s] Видеопоток прерван; worker остановлен, новые события не формируются.", camera_id)
-                    raise SystemExit(5)
-                if processed_frames == 0:
-                    reason = "source_unavailable"
-                    logger.error("[%s] Источник не предоставил обрабатываемых кадров", camera_id)
-                    raise SystemExit(2)
-                state, reason = "completed", "file_completed"
-                break
-            idx += 1
-            if (idx - 1) % step:
-                continue
+            if live:
+                current_packet = live_capture.next_frame(
+                    after_sequence=last_sequence, not_before=next_sample,
+                    max_age=max_frame_age, timeout=max_frame_age)
+                last_sequence = current_packet.sequence
+                next_sample = current_packet.received_monotonic + 1.0 / fps_process
+                frame = current_packet.frame
+            else:
+                ok, frame = cap.read()
+                if not ok:
+                    if processed_frames == 0:
+                        reason = "source_unavailable"
+                        logger.error("[%s] Источник не предоставил обрабатываемых кадров", camera_id)
+                        raise SystemExit(2)
+                    state, reason = "completed", "file_completed"
+                    break
+                idx += 1
+                if (idx - 1) % step:
+                    continue
             if not preview_only:
                 try:
                     event_t = clock.timestamp(
                         frame_index=idx - 1,
                         position_msec=None if live else cap.get(cv2.CAP_PROP_POS_MSEC),
-                        monotonic_now=time.monotonic() if live else None,
+                        monotonic_now=current_packet.received_monotonic if live else None,
                     )
                 except ValueError:
                     reason = "invalid_clock"
                     logger.error("[%s] Недостоверная временная шкала источника", camera_id)
                     raise SystemExit(4)
-                for event in engine.process(frame, t=event_t):
+                def live_guard():
+                    if runtime.config_revision() != started_revision:
+                        raise LiveCaptureError('config_changed')
+                    live_capture.assert_fresh(current_packet, max_age=max_frame_age)
+
+                guard = live_guard if live else None
+                kwargs = {'observation_guard': guard} if live else {}
+                for event in engine.process(frame, t=event_t, **kwargs):
                     # Plate text is personal data. The journal is available through
                     # the authenticated API, ordinary logs only carry event IDs.
                     logger.info("[%s] event=%s id=%s", camera_id, event.get("type"), event.get("id"))
@@ -280,8 +316,16 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
             if now >= next_status:
                 runtime.write_status(camera_id, "preview" if preview_only else "running",
                                      frames=processed_frames, detector_ready=not preview_only,
-                                     ocr_ready=bool(engine and engine.recognizer.available))
+                                     ocr_ready=bool(engine and engine.recognizer.available),
+                                     **capture_status())
                 next_status = now + 5.0
+    except LiveCaptureError as exc:
+        reason = exc.code
+        if reason == 'config_changed':
+            state = 'config_changed'
+        logger.warning("[%s] Свежесть или непрерывность live-потока потеряна (%s); worker остановлен.",
+                       camera_id, reason)
+        raise SystemExit(6 if reason == 'config_changed' else 4 if reason == 'invalid_clock' else 5) from None
     except KeyboardInterrupt:
         state, reason = "stopped", "shutdown"
         raise SystemExit(130)
@@ -291,16 +335,26 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
         logger.error("[%s] Обработка остановлена (%s)", camera_id, type(exc).__name__)
         raise SystemExit(7) from None
     finally:
-        if cap is not None:
-            cap.release()
-        if engine is not None:
-            engine.invalidate(reason)
-        runtime.write_status(
-            camera_id, state, error_code=reason,
-            frames=processed_frames,
-            detector_ready=bool(getattr(getattr(engine, "detector", None), "available", False)),
-            ocr_ready=bool(getattr(getattr(engine, "recognizer", None), "available", False)),
-        )
+        try:
+            if engine is not None:
+                engine.invalidate(reason)
+        finally:
+            if live_capture is not None:
+                if not live_capture.close():
+                    # Some codecs may ignore their configured read timeout. Do
+                    # not race release() against read(); process exit kills its
+                    # daemon reader and the supervisor starts a fresh process.
+                    state, reason = 'error', 'stream_interrupted'
+                    logger.error("[%s] Чтение не завершилось в пределах тайм-аута; требуется завершение процесса.", camera_id)
+            elif cap is not None:
+                cap.release()
+            runtime.write_status(
+                camera_id, state, error_code=reason,
+                frames=processed_frames,
+                detector_ready=bool(getattr(getattr(engine, "detector", None), "available", False)),
+                ocr_ready=bool(getattr(getattr(engine, "recognizer", None), "available", False)),
+                **capture_status(),
+            )
 
 
 def main():

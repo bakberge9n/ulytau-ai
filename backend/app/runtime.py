@@ -16,7 +16,25 @@ from . import config
 STATES = {'initializing', 'preview', 'running', 'completed', 'stopped', 'error', 'config_changed'}
 ERRORS = {None, 'missing_cv', 'detector_unavailable', 'ocr_unavailable', 'source_unavailable',
           'stream_interrupted', 'invalid_clock', 'processing_failed', 'config_changed',
-          'shutdown', 'file_completed'}
+          'shutdown', 'file_completed', 'stale_frame'}
+
+
+def _capture_fields(source_kind, last_frame_received_at, frame_age_seconds,
+                    dropped_frames, capture_state, max_frame_age_seconds):
+    if source_kind not in {None, 'live', 'file'}:
+        raise ValueError('Unknown source kind')
+    if capture_state not in {None, 'starting', 'running', 'interrupted', 'stopped'}:
+        raise ValueError('Unknown capture state')
+    for number in (last_frame_received_at, frame_age_seconds, max_frame_age_seconds):
+        if number is not None and (isinstance(number, bool) or not isinstance(number, (int, float))
+                                   or not math.isfinite(number) or number < 0):
+            raise ValueError('Invalid capture timestamp')
+    if (dropped_frames is not None and (isinstance(dropped_frames, bool)
+            or not isinstance(dropped_frames, int) or dropped_frames < 0)):
+        raise ValueError('Invalid dropped frame count')
+    return {'source_kind': source_kind, 'last_frame_received_at': last_frame_received_at,
+            'frame_age_seconds': frame_age_seconds, 'dropped_frames': dropped_frames,
+            'capture_state': capture_state, 'max_frame_age_seconds': max_frame_age_seconds}
 
 
 def runtime_path() -> Path:
@@ -36,7 +54,10 @@ def config_revision() -> str:
 
 def write_status(camera_id: str, state: str, *, frames: int = 0,
                  detector_ready: bool = False, ocr_ready: bool = False,
-                 error_code: str | None = None, now: float | None = None) -> None:
+                 error_code: str | None = None, now: float | None = None,
+                 source_kind: str | None = None, last_frame_received_at: float | None = None,
+                 frame_age_seconds: float | None = None, dropped_frames: int | None = None,
+                 capture_state: str | None = None, max_frame_age_seconds: float | None = None) -> None:
     if state not in STATES or error_code not in ERRORS:
         raise ValueError('Unknown runtime status')
     timestamp = time.time() if now is None else now
@@ -47,6 +68,8 @@ def write_status(camera_id: str, state: str, *, frames: int = 0,
     record = {'camera_id': camera_id, 'state': state, 'updated_at': timestamp,
               'frames': max(0, int(frames)), 'detector_ready': bool(detector_ready),
               'ocr_ready': bool(ocr_ready), 'error_code': error_code}
+    record.update(_capture_fields(source_kind, last_frame_received_at, frame_age_seconds,
+                                  dropped_frames, capture_state, max_frame_age_seconds))
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory,
@@ -69,6 +92,7 @@ def read_statuses(*, now: float | None = None, stale_after: float = 30.0) -> dic
         empty = {'camera_id': camera_id, 'state': 'not_started', 'last_state': None,
                  'updated_at': None, 'frames': 0, 'detector_ready': False,
                  'ocr_ready': False, 'error_code': None}
+        empty.update(_capture_fields(None, None, None, None, None, None))
         try:
             path = runtime_path() / (_name(camera_id) + '.json')
             if path.stat().st_size > 8192:
@@ -81,6 +105,12 @@ def read_statuses(*, now: float | None = None, stale_after: float = 30.0) -> dic
                 raise ValueError('Invalid status')
             # Explicit fields only: never forward arbitrary file content to API.
             item = {key: saved.get(key, default) for key, default in empty.items()}
+            _capture_fields(*(item[key] for key in ('source_kind', 'last_frame_received_at',
+                'frame_age_seconds', 'dropped_frames', 'capture_state', 'max_frame_age_seconds')))
+            # This is age since application reception of the consumed frame,
+            # not a claim about the camera's exposure timestamp or server buffer.
+            if item['source_kind'] == 'live' and item['frame_age_seconds'] is not None:
+                item['frame_age_seconds'] += max(0.0, timestamp - item['updated_at'])
             item['last_state'] = item['state']
             if (item['state'] in {'initializing', 'preview', 'running'} and
                     (timestamp - item['updated_at'] > stale_after or item['updated_at'] > timestamp + 5)):

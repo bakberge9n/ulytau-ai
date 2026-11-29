@@ -21,13 +21,13 @@ from evaluate_ocr import digest, read_split, save_json, load_onnx
 
 def export_candidate(run_directory, split_directory, threads=2):
     run_directory, split_directory = Path(run_directory), Path(split_directory)
-    protocol = json.loads((run_directory / "protocol.json").read_text())
+    protocol = json.loads((run_directory / "protocol.json").read_text(encoding="utf-8"))
     if protocol.get("status") not in {"exporting", "export_failed", "complete"}:
         raise ValueError("Training must have finished before selecting an exported candidate")
-    if any(run_directory.glob("*.test-started.json")):
+    if (run_directory / "final-test.lock.json").exists() or any(run_directory.glob("*.test-started.json")):
         raise ValueError("Final test was opened; preserve the locked candidate instead of replacing it")
-    progress = json.loads((run_directory / "progress.json").read_text())
-    history = json.loads((run_directory / "history.json").read_text())
+    progress = json.loads((run_directory / "progress.json").read_text(encoding="utf-8"))
+    history = json.loads((run_directory / "history.json").read_text(encoding="utf-8"))
     checkpoint = run_directory / "best.keras"
     if digest(checkpoint) != progress["best_checkpoint_sha256"]:
         raise ValueError("Best checkpoint differs from completed validation selection")

@@ -1,0 +1,50 @@
+{
+  "WinterDrive": {
+    "baseline": {
+      "class_aware": {
+        "ground_truth": 156,
+        "predictions": 84,
+        "matched": 62,
+        "missed": 94,
+        "unmatched_predictions": 22,
+        "recall_at_iou_0_5": 0.3974358974358974,
+        "precision_at_iou_0_5": 0.7380952380952381
+      }
+    },
+    "selected": {
+      "class_aware": {
+        "ground_truth": 156,
+        "predictions": 77,
+        "matched": 65,
+        "missed": 91,
+        "unmatched_predictions": 12,
+        "recall_at_iou_0_5": 0.4166666666666667,
+        "precision_at_iou_0_5": 0.8441558441558441
+      }
+    }
+  },
+  "HighwayDrive": {
+    "baseline": {
+      "class_aware": {
+        "ground_truth": 180,
+        "predictions": 98,
+        "matched": 90,
+        "missed": 90,
+        "unmatched_predictions": 8,
+        "recall_at_iou_0_5": 0.5,
+        "precision_at_iou_0_5": 0.9183673469387755
+      }
+    },
+    "selected": {
+      "class_aware": {
+        "ground_truth": 180,
+        "predictions": 106,
+        "matched": 96,
+        "missed": 84,
+        "unmatched_predictions": 10,
+        "recall_at_iou_0_5": 0.5333333333333333,
+        "precision_at_iou_0_5": 0.9056603773584906
+      }
+    }
+  }
+}

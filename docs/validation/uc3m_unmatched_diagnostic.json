@@ -1,0 +1,14 @@
+{
+  "purpose": "Post-hoc interpretation of already frozen predictions; no model, threshold, or matching changes",
+  "source_predictions_sha256": "0a0c197aae9ebd97df899e7c932286e765711599d8fa389908199f013643db1e",
+  "modes": {
+    "full_frame": {
+      "unmatched_without_iou_0_5_to_any_gt": 4
+    },
+    "cascade": {
+      "unmatched_without_iou_0_5_to_any_gt": 37,
+      "duplicate_over_annotated_plate": 12
+    }
+  },
+  "note": "Duplicates overlap an already matched annotated plate at IoU>=0.5; remaining unmatched boxes can be false detections, poorly aligned boxes, or unannotated visible plates. No claim to distinguish these without manual GT adjudication."
+}

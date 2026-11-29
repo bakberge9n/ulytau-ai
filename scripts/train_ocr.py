@@ -78,10 +78,10 @@ def main(argv=None):
     for key in ("plate_text", "group_id", "sha256"):
         if {r[key] for r in train} & {r[key] for r in val}:
             raise ValueError(f"Train/validation leakage in {key}")
-    config_data = yaml.safe_load(args.config.read_text())
+    config_data = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     config_data["plate_regions"] = None
     output_config = args.output / "plate_config.yaml"
-    output_config.write_text(yaml.safe_dump(config_data, sort_keys=False))
+    output_config.write_text(yaml.safe_dump(config_data, sort_keys=False), encoding="utf-8")
     config = PlateConfig.from_yaml(output_config)
     shutil.copy(args.split_dir / "LICENSE_DATASET.txt", args.output / "LICENSE_DATASET.txt")
     save_json(args.output / "dataset_manifest.json", manifest)

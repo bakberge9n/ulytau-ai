@@ -90,6 +90,30 @@ def test_export_cannot_select_weights_while_training_is_running(tmp_path, monkey
 
 def test_export_cannot_replace_candidate_after_test_was_opened(tmp_path, monkeypatch):
     (tmp_path / "protocol.json").write_text(json.dumps({"status": "complete"}))
-    (tmp_path / "final-test.test-started.json").write_text("{}")
+    (tmp_path / "final-test.lock.json").write_text("{}")
     with pytest.raises(ValueError, match="test"):
         export_module(monkeypatch).export_candidate(tmp_path, tmp_path)
+
+
+def test_changing_report_destination_cannot_repeat_final_test(tmp_path):
+    run = tmp_path / "candidate"
+    data = tmp_path / "dataset"
+    run.mkdir()
+    data.mkdir()
+    model, config, baseline, baseline_config = [run / name for name in ["m.onnx", "c.yaml", "b.onnx", "bc.yaml"]]
+    for item in (model, config, baseline, baseline_config, data / "manifest.json", data / "test.csv"):
+        item.write_bytes(item.name.encode())
+    selection = run / "selection.json"
+    selection.write_text(json.dumps({"candidate_onnx_sha256": evaluate.digest(model),
+                                    "candidate_config_sha256": evaluate.digest(config),
+                                    "dataset_manifest_sha256": evaluate.digest(data / "manifest.json"),
+                                    "selection_split": "val", "test_read": False}))
+    marker = evaluate.reserve_final_test(selection, model, config, baseline, baseline_config, data,
+                                         tmp_path / "arbitrary-report.json")
+    assert marker == run / "final-test.lock.json"
+    with pytest.raises(FileExistsError):
+        evaluate.reserve_final_test(selection, model, config, baseline, baseline_config, data,
+                                    tmp_path / "another-report.json")
+    record = json.loads(marker.read_text())
+    assert record["baseline_model_sha256"] == evaluate.digest(baseline)
+    assert record["candidate_config_sha256"] == evaluate.digest(config)

@@ -1,0 +1,50 @@
+{
+  "source": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/index.html",
+  "creators": "T. Partanen, M. Anttila, R. Kortelahti, G. Gautier, A. Mercat, J. Vanne; Ultra Video Group, Tampere University",
+  "license": "CC-BY-4.0",
+  "license_source": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/index.html",
+  "files": [
+    {
+      "path": "ParkingGarage/ParkingGarage.mp4",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/ParkingGarage/ParkingGarage.mp4",
+      "bytes": 120830457,
+      "sha256": "aabbde5730f95eb6fb681e79da9a4ea544a62e6155e1219514909b60c7451403"
+    },
+    {
+      "path": "ParkingGarage/ParkingGarage_lpr_annotations.json",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/ParkingGarage/ParkingGarage_lpr_annotations.json",
+      "bytes": 139503,
+      "sha256": "a867df8eb1ca859d11feefdfa5d8069b6e157503b06815cdc0c87c0c67c912b8"
+    },
+    {
+      "path": "TrafficLights/TrafficLights_annotations.json",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/TrafficLights/TrafficLights_annotations.json",
+      "bytes": 11244299,
+      "sha256": "5468514acde169ac8d4da4ad57476422674c455ca0ac061b17cca9152c972c4b"
+    },
+    {
+      "path": "TrafficLights/TrafficLights.mp4",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/TrafficLights/TrafficLights.mp4",
+      "bytes": 76602775,
+      "sha256": "d392d246a36680cf6a3f9f646c7b6b1ae390c81affe506112edeb27c32c67c41"
+    },
+    {
+      "path": "CarPark/CarPark_lpr_annotations.json",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/CarPark/CarPark_lpr_annotations.json",
+      "bytes": 113662,
+      "sha256": "63095c2a545730a4f0ab33080bd081d2a2671332d24a0a70d05e96a695f71756"
+    },
+    {
+      "path": "CarPark/CarPark.mp4",
+      "url": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/CarPark/CarPark.mp4",
+      "bytes": 73625481,
+      "sha256": "5022723acac30a3734b559ac02d36a9a13d43f88ba4b0991d8deb6e893b0a41f"
+    }
+  ],
+  "caveats": [
+    "Downloaded author-hosted compressed MP4 previews, not original16bit YUV",
+    "Do not assume preview frame rate/frame correspondence until inspected",
+    "CarPark10s/ParkingGarage19s cannot validate120+60s parking event logic",
+    "Foreign license plates do not validate Kazakhstan format gating"
+  ]
+}

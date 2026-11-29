@@ -1,0 +1,13 @@
+{
+  "reason": "Application accepts car/truck/bus/motorcycle alike. Added diagnostic after class-aware result; not a replacement.",
+  "metric": {
+    "ground_truth": 147,
+    "predictions": 109,
+    "matched": 99,
+    "missed": 48,
+    "unmatched_predictions": 10,
+    "recall_at_iou_0_5": 0.673469387755102,
+    "precision_at_iou_0_5": 0.908256880733945
+  },
+  "source_predictions_sha256": "6b6e59ffd006effc3fbd2721f8978e07020acf25329b260a4a75e506b87e7a08"
+}

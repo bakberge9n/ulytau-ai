@@ -60,7 +60,10 @@ def run(chromium: str | None, screenshots: Path | None):
         assert cv2.imwrite(str(preview), frame)
         status_path = runtime / (hashlib.sha256(b"CAM-Y").hexdigest() + ".json")
         status = {"camera_id": "CAM-Y", "state": "running", "updated_at": time.time() - 90,
-                  "frames": 10, "detector_ready": True, "ocr_ready": False, "error_code": None}
+                  "frames": 10, "detector_ready": True, "ocr_ready": False, "error_code": None,
+                  "source_kind": "live", "last_frame_received_at": time.time() - 90,
+                  "frame_age_seconds": .1, "dropped_frames": 7,
+                  "capture_state": "running", "max_frame_age_seconds": 2.0}
         status_path.write_text(json.dumps(status), encoding="utf-8")
         with socket.socket() as available:
             available.bind(("127.0.0.1", 0))
@@ -143,10 +146,16 @@ def run(chromium: str | None, screenshots: Path | None):
                     checks.append("deep_link_login_and_review_decision_persisted")
                     expect(page.locator("#cameraList")).to_contain_text("Нет свежего подтверждения работы")
                     status["updated_at"] = time.time()
+                    status["last_frame_received_at"] = status["updated_at"] - .1
                     status_path.write_text(json.dumps(status), encoding="utf-8")
                     page.locator("#refreshButton").click()
                     expect(page.locator("#cameraList")).to_contain_text("Обрабатывает кадры")
-                    checks.append("stale_worker_state_and_fresh_status_are_distinct")
+                    expect(page.locator("#cameraList")).to_contain_text("принят приложением")
+                    expect(page.locator("#cameraList")).to_contain_text("пропущено промежуточных кадров: 7")
+                    if screenshots:
+                        screenshots.mkdir(parents=True, exist_ok=True)
+                        page.screenshot(path=str(screenshots / "release-desktop.png"), full_page=True)
+                    checks.append("stale_worker_state_and_live_reception_age_are_distinct")
 
                     page.locator('button[data-open-record="2"]').click()
                     expect(page.locator("#recordBody")).to_contain_text("может создать дубликат")

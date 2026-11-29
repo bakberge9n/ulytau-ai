@@ -1,0 +1,75 @@
+{
+  "purpose": "Synthetic local HTTP MJPEG codec/acquisition smoke; no customer camera, no CV models, no business events",
+  "opencv": "5.1.0",
+  "source_frame_rate": 40,
+  "synthetic_resolution": [
+    160,
+    90
+  ],
+  "consumer_delay_seconds": 0.2,
+  "received": [
+    {
+      "sequence": 1,
+      "age_seconds": 0.000121,
+      "decoded_dimensions": [
+        160,
+        90
+      ],
+      "decoded_mean": 0.0
+    },
+    {
+      "sequence": 11,
+      "age_seconds": 0.001832,
+      "decoded_dimensions": [
+        160,
+        90
+      ],
+      "decoded_mean": 20.0
+    },
+    {
+      "sequence": 19,
+      "age_seconds": 0.004664,
+      "decoded_dimensions": [
+        160,
+        90
+      ],
+      "decoded_mean": 36.0
+    },
+    {
+      "sequence": 27,
+      "age_seconds": 0.003503,
+      "decoded_dimensions": [
+        160,
+        90
+      ],
+      "decoded_mean": 52.0
+    },
+    {
+      "sequence": 35,
+      "age_seconds": 0.002231,
+      "decoded_dimensions": [
+        160,
+        90
+      ],
+      "decoded_mean": 68.0
+    },
+    {
+      "sequence": 43,
+      "age_seconds": 0.001514,
+      "decoded_dimensions": [
+        160,
+        90
+      ],
+      "decoded_mean": 84.0
+    }
+  ],
+  "capture_before_stop": {
+    "capture_state": "running",
+    "dropped_frames": 44
+  },
+  "bounded_stop_completed": true,
+  "capture_after_stop": {
+    "capture_state": "stopped",
+    "dropped_frames": 44
+  }
+}
