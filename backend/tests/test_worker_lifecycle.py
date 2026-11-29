@@ -16,7 +16,9 @@ class FakeEngine:
         self.stats = SimpleNamespace(frames=0, vehicles_seen=0, plates_read=0)
         self.invalidations = []
 
-    def process(self, frame, t):
+    def process(self, frame, t, *, observation_guard=None):
+        if observation_guard is not None:
+            observation_guard()
         self.stats.frames += 1
         return []
 

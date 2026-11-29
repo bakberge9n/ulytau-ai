@@ -40,6 +40,7 @@ class LatestFrameCapture:
         self._stop = threading.Event()
         self._latest: CapturedFrame | None = None
         self._consumed_sequence = 0
+        self._consumed_monotonic: float | None = None
         self._sequence = 0
         self._dropped = 0
         self._state = 'starting'
@@ -65,7 +66,7 @@ class LatestFrameCapture:
                     return
                 received = self._clock()
                 if (not math.isfinite(received)
-                        or (last_received is not None and received <= last_received)):
+                        or (last_received is not None and received < last_received)):
                     self._fail('invalid_clock')
                     return
                 last_received = received
@@ -129,9 +130,16 @@ class LatestFrameCapture:
                 if not math.isfinite(now):
                     raise LiveCaptureError('invalid_clock')
                 packet = self._latest
-                if packet and packet.sequence > after_sequence and now >= not_before:
+                # Monotonic clocks may return equal consecutive values (notably
+                # Windows Python 3.12). Keep the newest frame within that tick,
+                # but deliver at most one observation per timestamp. Never add
+                # an artificial epsilon that would advance a business timer.
+                if (packet and packet.sequence > after_sequence and now >= not_before
+                        and (self._consumed_monotonic is None
+                             or packet.received_monotonic > self._consumed_monotonic)):
                     self._check(packet, max_age)
                     self._consumed_sequence = packet.sequence
+                    self._consumed_monotonic = packet.received_monotonic
                     return packet
                 remaining = deadline - now
                 if remaining <= 0:

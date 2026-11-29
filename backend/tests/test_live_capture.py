@@ -131,13 +131,62 @@ def test_shutdown_does_not_release_while_reader_is_blocked(acquisition):
     assert cap.released.is_set()
 
 
-def test_nonadvancing_capture_clock_is_a_failure(acquisition):
+def test_backwards_capture_clock_is_a_failure(acquisition):
     source, cap, clock = acquisition
     cap.feed('first', 101)
-    cap.incoming.put(('invalid', 101))
+    cap.incoming.put(('invalid', 100.5))
     assert cap.released.wait(timeout=1)
     with pytest.raises(LiveCaptureError, match='invalid_clock'):
         source.next_frame()
+
+
+def test_equal_clock_ticks_keep_latest_unconsumed_frame_without_fake_time(acquisition):
+    source, cap, clock = acquisition
+    cap.feed('older within this tick', 101)
+    cap.feed('newest within this tick', 101)
+    packet = source.next_frame()
+    assert packet.frame == 'newest within this tick'
+    assert packet.received_monotonic == 101
+    assert packet.sequence == 2
+    assert source.metrics() == {'capture_state': 'running', 'dropped_frames': 1}
+
+
+def test_consumed_tick_is_not_replayed_even_after_sampling_deadline(acquisition, monkeypatch):
+    source, cap, clock = acquisition
+    cap.feed('consumed', 101)
+    first = source.next_frame()
+    cap.feed('same tick after consumer', 101)
+    # A sample deadline passing cannot make a second frame from the same clock
+    # tick into a new elapsed-time observation. Wait for a genuinely newer tick.
+    clock.value = 101.25
+    waiting = threading.Event()
+    original_wait = source._condition.wait
+
+    def observe_wait(*args, **kwargs):
+        waiting.set()
+        return original_wait(*args, **kwargs)
+
+    monkeypatch.setattr(source._condition, 'wait', observe_wait)
+    results, errors = [], []
+
+    def consume():
+        try:
+            results.append(source.next_frame(after_sequence=first.sequence,
+                not_before=101.2, timeout=2))
+        except Exception as error:
+            errors.append(error)
+
+    consumer = threading.Thread(target=consume)
+    consumer.start()
+    assert waiting.wait(timeout=1)
+    assert not results and not errors
+    cap.feed('new clock tick', 101.5)
+    consumer.join(timeout=1)
+    assert not consumer.is_alive() and not errors
+    assert len(results) == 1
+    assert results[0].frame == 'new clock tick'
+    assert results[0].received_monotonic == 101.5
+    assert results[0].received_monotonic > first.received_monotonic
 
 
 def test_no_first_frame_has_a_bounded_consumer_deadline():
