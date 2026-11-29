@@ -133,11 +133,12 @@
   .row{display:flex;gap:8px;flex-wrap:wrap}
   .mini{font-size:11.5px;color:var(--muted);line-height:1.5}
   #mapWrap{position:relative}
-  #map{height:300px;width:100%;background:#0c1424;border-radius:0}
+  #map{height:340px;width:100%;background:#0b1424;border-radius:0}
   #map .leaflet-popup-content-wrapper,#map .leaflet-popup-tip{background:var(--panel);color:var(--txt);border:1px solid var(--line)}
   #map .leaflet-popup-content{font-size:12.5px}
-  #mapFallback{width:100%;height:300px;display:block;background:#0c1424}
-  .cam-dot-lbl{font-size:11px;font-weight:700;color:#fff;text-shadow:0 1px 3px #000}
+  #map .leaflet-tooltip.cam-tip{background:transparent;border:none;box-shadow:none;color:#fff;font-weight:800;font-size:11px;text-shadow:0 1px 3px #000}
+  #mapFallback{width:100%;height:340px;display:block;background:#0b1424}
+  .cam-dot-lbl{font-size:11px;font-weight:700;fill:#fff}
   .toast{position:fixed;right:18px;bottom:18px;z-index:90;display:flex;flex-direction:column;gap:8px}
   .toast .t{background:var(--panel);border:1px solid var(--accent);border-left:4px solid var(--accent);
     border-radius:10px;padding:10px 14px;box-shadow:var(--shadow);max-width:320px;animation:slide .3s ease}
@@ -221,7 +222,7 @@
       <h3>🗺 <span data-i="map">Карта нарушений по камерам</span> <span class="k">область Ұлытау</span></h3>
       <div id="mapWrap">
         <div id="map"></div>
-        <svg id="mapFallback" class="hidden" viewBox="0 0 760 300" preserveAspectRatio="xMidYMid meet"></svg>
+        <svg id="mapFallback" class="hidden" viewBox="0 0 760 340" preserveAspectRatio="xMidYMid meet"></svg>
       </div>
       <div class="legend" id="mapLegend"></div>
     </div>
@@ -602,31 +603,41 @@ function notify(mod,kind,rec,car){
 function renderAll(){ renderJournal(); renderStats(); renderFeed(); renderLearning(); renderMap(); }
 
 const CAMERAS=[
-  {id:'CAM-01', addr:'пр. Алашахана, 23', lat:47.788, lng:67.700, live:true, base:0},
-  {id:'CAM-02', addr:'ул. Мира (платная парковка)', lat:47.783, lng:67.712, base:8},
-  {id:'CAM-03', addr:'ул. Гагарина, 11', lat:47.779, lng:67.695, base:3},
-  {id:'CAM-04', addr:'пр. Независимости, 4', lat:47.792, lng:67.715, base:14},
-  {id:'CAM-05', addr:'ул. Сейфуллина, 30', lat:47.775, lng:67.708, base:6},
+  {id:'CAM-01', addr:'пр. Алашахана, 23', lat:47.788, lng:67.700, live:true, base:0, sx:430, sy:170},
+  {id:'CAM-02', addr:'ул. Мира (платная парковка)', lat:47.783, lng:67.712, base:8, sx:585, sy:120},
+  {id:'CAM-03', addr:'ул. Гагарина, 11', lat:47.779, lng:67.695, base:3, sx:300, sy:235},
+  {id:'CAM-04', addr:'пр. Независимости, 4', lat:47.792, lng:67.715, base:14, sx:645, sy:235},
+  {id:'CAM-05', addr:'ул. Сейфуллина, 30', lat:47.775, lng:67.708, base:6, sx:205, sy:135},
 ];
-let _map=null, _mapLayer=null, _mapReady=false;
+let _map=null, _mapLayer=null, _mapReady=false, _tilesOk=false;
 function camCount(c){
   return c.live ? violations.filter(v=>v.status==='fixed').length : c.base;
 }
 function camColor(n){ return n>=12?'#ff4d5e':n>=6?'#ff7a1a':n>=1?'#ffd23f':'#4aa8ff'; }
+function useFallbackMap(){
+  try{ if(_map){ _map.remove(); _map=null; } }catch(e){}
+  _mapReady=false;
+  document.getElementById('map').classList.add('hidden');
+  document.getElementById('mapFallback').classList.remove('hidden');
+  renderMap();
+}
 function initMap(){
   try{
     if(typeof L==='undefined') throw new Error('no leaflet');
-    _map=L.map('map',{zoomControl:true,attributionControl:false}).setView([47.784,67.706],13);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18}).addTo(_map);
+    _map=L.map('map',{zoomControl:true,attributionControl:false}).setView([47.785,67.705],13);
+    // тёмная подложка CARTO (в стиле дашборда), запас — OSM
+    const tiles=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+      {subdomains:'abcd',maxZoom:19});
+    tiles.on('load',()=>{_tilesOk=true;});
+    tiles.on('tileerror',()=>{ if(!_tilesOk) useFallbackMap(); });
+    tiles.addTo(_map);
     _mapLayer=L.layerGroup().addTo(_map);
     _mapReady=true;
-    setTimeout(()=>_map.invalidateSize(),200);
+    setTimeout(()=>{ if(_map) _map.invalidateSize(); },200);
+    // если за 2.5с ни один тайл не загрузился — внешние тайлы недоступны → векторная схема
+    setTimeout(()=>{ if(!_tilesOk) useFallbackMap(); },2500);
     renderMap();
-  }catch(e){
-    document.getElementById('map').classList.add('hidden');
-    document.getElementById('mapFallback').classList.remove('hidden');
-    renderMap();
-  }
+  }catch(e){ useFallbackMap(); }
 }
 function renderMap(){
   const total=CAMERAS.reduce((s,c)=>s+camCount(c),0);
@@ -636,10 +647,11 @@ function renderMap(){
   if(_mapReady && _mapLayer){
     _mapLayer.clearLayers();
     CAMERAS.forEach(c=>{
-      const n=camCount(c), r=8+Math.min(26,n*1.6);
-      L.circleMarker([c.lat,c.lng],{radius:r,color:camColor(n),weight:2,
-        fillColor:camColor(n),fillOpacity:.45}).addTo(_mapLayer)
-        .bindPopup(`<b>${c.id}</b>${c.live?' · активная':''}<br>${c.addr}<br>Нарушений: <b>${n}</b>`);
+      const n=camCount(c), r=9+Math.min(26,n*1.6);
+      const mk=L.circleMarker([c.lat,c.lng],{radius:r,color:camColor(n),weight:2.5,
+        fillColor:camColor(n),fillOpacity:.5}).addTo(_mapLayer);
+      mk.bindTooltip(String(n),{permanent:true,direction:'center',className:'cam-tip'});
+      mk.bindPopup(`<b>${c.id}</b>${c.live?' · активная (реальное время)':''}<br>${c.addr}<br>Нарушений: <b>${n}</b>`);
     });
   } else {
     renderMapFallback();
@@ -647,18 +659,28 @@ function renderMap(){
 }
 function renderMapFallback(){
   const svg=document.getElementById('mapFallback');
-  const lats=CAMERAS.map(c=>c.lat), lngs=CAMERAS.map(c=>c.lng);
-  const minLa=Math.min(...lats),maxLa=Math.max(...lats),minLo=Math.min(...lngs),maxLo=Math.max(...lngs);
-  const X=lo=>60+((lo-minLo)/((maxLo-minLo)||1))*640;
-  const Y=la=>250-((la-minLa)/((maxLa-minLa)||1))*200;
-  let g='<rect x="0" y="0" width="760" height="300" fill="#0c1424"/>';
-  for(let i=1;i<6;i++){g+=`<line x1="${i*120}" y1="0" x2="${i*120}" y2="300" stroke="#1a2740"/><line x1="0" y1="${i*50}" x2="760" y2="${i*50}" stroke="#1a2740"/>`;}
-  g+='<text x="16" y="28" fill="#8ea0c4" font-size="13" font-family="system-ui">Жезказган · камеры и нарушения</text>';
+  let g='<rect x="0" y="0" width="760" height="340" fill="#0b1424"/>';
+  // водохранилище Кенгир (слева) + река Кара-Кенгир
+  g+='<ellipse cx="80" cy="150" rx="70" ry="95" fill="#15406b" opacity="0.65"/>';
+  g+='<path d="M120 150 Q220 120 300 180 T520 210 T740 180" fill="none" stroke="#1f6aa8" stroke-width="7" stroke-linecap="round" opacity="0.8"/>';
+  // кварталы (подложка)
+  for(let i=0;i<5;i++)for(let j=0;j<3;j++){const x=250+i*95,y=70+j*80;g+=`<rect x="${x}" y="${y}" width="70" height="55" rx="6" fill="#111d33" stroke="#1b2a45"/>`;}
+  // улицы
+  g+='<g stroke="#2a3c5e" stroke-width="3">';
+  g+='<line x1="170" y1="110" x2="740" y2="110"/><line x1="170" y1="200" x2="740" y2="200"/><line x1="170" y1="285" x2="740" y2="285"/>';
+  g+='<line x1="300" y1="50" x2="300" y2="320"/><line x1="450" y1="50" x2="450" y2="320"/><line x1="600" y1="50" x2="600" y2="320"/>';
+  g+='</g>';
+  // заголовок + компас
+  g+='<text x="20" y="32" fill="#eaf0fb" font-size="15" font-weight="700" font-family="system-ui">Жезказган · карта камер</text>';
+  g+='<text x="20" y="52" fill="#8ea0c4" font-size="12" font-family="system-ui">область Ұлытау</text>';
+  g+='<g transform="translate(715,40)"><circle r="16" fill="#0b1424" stroke="#2a3c5e"/><path d="M0 -12 L5 4 L0 0 L-5 4 Z" fill="#ff7a1a"/><text y="20" text-anchor="middle" fill="#8ea0c4" font-size="9" font-family="system-ui">С</text></g>';
+  // камеры
   CAMERAS.forEach(c=>{
-    const n=camCount(c), r=8+Math.min(24,n*1.5), x=X(c.lng), y=Y(c.lat), col=camColor(n);
-    g+=`<circle cx="${x}" cy="${y}" r="${r}" fill="${col}" fill-opacity="0.4" stroke="${col}" stroke-width="2"/>`;
-    g+=`<text x="${x}" y="${y+4}" text-anchor="middle" class="cam-dot-lbl">${n}</text>`;
-    g+=`<text x="${x}" y="${y+r+14}" text-anchor="middle" fill="#8ea0c4" font-size="10" font-family="system-ui">${c.id}</text>`;
+    const n=camCount(c), r=10+Math.min(26,n*1.4), col=camColor(n);
+    if(c.live){ g+=`<circle cx="${c.sx}" cy="${c.sy}" r="${r+8}" fill="none" stroke="${col}" stroke-width="2" opacity="0.5"><animate attributeName="r" from="${r}" to="${r+16}" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" from="0.6" to="0" dur="1.6s" repeatCount="indefinite"/></circle>`; }
+    g+=`<circle cx="${c.sx}" cy="${c.sy}" r="${r}" fill="${col}" fill-opacity="0.45" stroke="${col}" stroke-width="2.5"/>`;
+    g+=`<text x="${c.sx}" y="${c.sy+4}" text-anchor="middle" class="cam-dot-lbl">${n}</text>`;
+    g+=`<text x="${c.sx}" y="${c.sy+r+15}" text-anchor="middle" fill="#9fb0d0" font-size="11" font-family="system-ui">${c.id}${c.live?' ●':''}</text>`;
   });
   svg.innerHTML=g;
 }
