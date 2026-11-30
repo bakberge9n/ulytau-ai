@@ -22,13 +22,11 @@ def app_state(tmp_path, monkeypatch):
     frames = tmp_path / "frames"
     frames.mkdir()
     cfg_path = tmp_path / "settings.json"
-    source = Path(__file__).resolve().parents[2] / "config" / "settings.json"
-    settings = json.loads(source.read_text(encoding="utf-8"))
+    fixtures = Path(__file__).parent / "fixtures"
+    settings = json.loads((fixtures / "synthetic_settings.json").read_text(encoding="utf-8"))
     # Test geometry is explicit synthetic data, never shipped as an active
     # production zone in a fresh customer installation.
-    settings["zones"] = json.loads((Path(__file__).parent / "fixtures/zones.json").read_text(encoding="utf-8"))
-    settings["notifications"]["telegram_enabled"] = False
-    settings["notifications"]["email_enabled"] = False
+    settings["zones"] = json.loads((fixtures / "zones.json").read_text(encoding="utf-8"))
     cfg_path.write_text(json.dumps(settings), encoding="utf-8")
     monkeypatch.setenv("ULYTAU_FRAMES", str(frames))
     monkeypatch.setenv("ULYTAU_DB", str(tmp_path / "test.sqlite3"))

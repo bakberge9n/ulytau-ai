@@ -10,11 +10,14 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
-def inspect(*, camera_id: str | None = None, cv: bool = False) -> dict:
+def inspect(*, camera_id: str | None = None, cv: bool = False, require_live: bool = False,
+            preview_only: bool = False, require_public_url: bool = False,
+            require_violation_notifications: bool = False) -> dict:
     from backend.app import auth, config, monitoring, runtime
     checks = []
 
@@ -43,6 +46,7 @@ def inspect(*, camera_id: str | None = None, cv: bool = False) -> dict:
         check('camera_and_monitoring_settings', True, 'Camera metadata, zones and monitoring intervals are valid')
     except (OSError, ValueError, TypeError):
         check('configuration', False, 'Cannot read valid configuration')
+    violation_route = False
     try:
         from backend.app.notify import settings as routes
         raw_notifications = routes.read_raw_notifications()
@@ -58,21 +62,35 @@ def inspect(*, camera_id: str | None = None, cv: bool = False) -> dict:
                 ready = routes.configured_credentials(channel, raw_notifications)[0]
             check('notification:' + channel, ready,
                   'Local credentials/routing presence only; provider acceptance and delivery are unverified')
+            if require_violation_notifications and ready and any(
+                recipient['target'] for recipient in routes.recipients_for(raw_notifications, channel, 'violations')
+            ):
+                violation_route = True
     except (OSError, ValueError, TypeError):
         check('notification_routes', False, 'Invalid recipients or notification configuration')
+    if require_violation_notifications:
+        check('violation_notifications', violation_route,
+              'At least one enabled and configured channel needs an active recipient for violations')
+    if require_public_url:
+        from backend.app.notify.outbox import public_base_url
+
+        url = public_base_url(remote=True)
+        check('operator_url', bool(url) and not urlsplit(url).path,
+              'Set ULYTAU_PUBLIC_URL to the operator-facing origin; verify reachability on the phone separately')
     if camera_id:
         try:
             from backend.worker import resolve_camera, _is_live_source
-            source, _, _ = resolve_camera(camera_id)
-            check('camera_configuration', True, 'Configured camera, source, role and zone match')
+            source, _, _ = resolve_camera(camera_id, require_live=require_live, preview_only=preview_only)
+            detail = 'Configured camera and source are ready for preview' if preview_only else 'Configured camera, source, role and zone match'
+            check('camera_configuration', True, detail)
             if not _is_live_source(source):
                 check('source_file', Path(source).is_file(), 'Local source exists; content not processed')
         except (ValueError, OSError, TypeError):
             check('camera_configuration', False, 'Camera/source/zone configuration is incomplete')
-    if cv:
-        for module in ['cv2', 'ultralytics', 'fast_alpr', 'onnxruntime']:
-            check('cv_dependency:' + module, importlib.util.find_spec(module) is not None,
-                  'Package presence only; weights and inference remain separate checks')
+    cv_modules = ['cv2', 'ultralytics', 'fast_alpr', 'onnxruntime'] if cv else ['cv2'] if preview_only else []
+    for module in cv_modules:
+        check('cv_dependency:' + module, importlib.util.find_spec(module) is not None,
+              'Package presence only; camera, weights and inference remain separate checks')
     paths = {'database_directory': Path(os.environ.get('ULYTAU_DB', config.PROJECT_ROOT / 'data' / 'ulytau.db')).parent,
              'frames_directory': config.frames_path(), 'runtime_directory': runtime.runtime_path()}
     for name, path in paths.items():
@@ -108,8 +126,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--camera')
     ap.add_argument('--cv', action='store_true')
+    ap.add_argument('--require-live-source', action='store_true')
+    ap.add_argument('--preview-only', action='store_true')
+    ap.add_argument('--require-public-url', action='store_true')
+    ap.add_argument('--require-violation-notifications', action='store_true')
     args = ap.parse_args()
-    result = inspect(camera_id=args.camera, cv=args.cv)
+    if (args.require_live_source or args.preview_only) and not args.camera:
+        ap.error('--require-live-source and --preview-only require --camera')
+    result = inspect(camera_id=args.camera, cv=args.cv, require_live=args.require_live_source,
+                     preview_only=args.preview_only, require_public_url=args.require_public_url,
+                     require_violation_notifications=args.require_violation_notifications)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     raise SystemExit(0 if result['ok'] else 2)
 

@@ -153,7 +153,7 @@ def test_worker_uses_capture_time_instead_of_later_processing_wall_time(monkeypa
         seen.append(t)
         return []
 
-    engine = SimpleNamespace(detector=SimpleNamespace(available=True),
+    engine = SimpleNamespace(detector=SimpleNamespace(available=True, warmup=lambda: None),
         recognizer=SimpleNamespace(available=False), process=process,
         invalidate=lambda reason: invalidations.append(reason))
     cap = SimpleNamespace(isOpened=lambda: True, get=lambda prop: 30)

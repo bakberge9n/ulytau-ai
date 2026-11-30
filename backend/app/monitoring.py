@@ -14,14 +14,19 @@ from .notify import outbox
 
 DEFAULTS = {'enabled': True, 'stale_after_sec': 30, 'failure_after_sec': 15,
             'startup_grace_sec': 180, 'recovery_after_sec': 10}
+SCAN_INTERVAL_SEC = 5
+STREAM_FAILURES = {'stream_interrupted', 'source_unavailable', 'stale_frame'}
 REASONS = {
     'worker_stale': 'Обработчик перестал сообщать о работе',
     'worker_not_started': 'Обработчик не запущен',
     'initialization_timeout': 'Обработчик не завершил запуск вовремя',
     'stream_interrupted': 'Прерван видеопоток',
     'source_unavailable': 'Источник видео недоступен',
-    'stale_frame': 'Нет свежего кадра для обработки',
+    'stale_frame': 'Не поступают свежие кадры',
+    'no_frame_telemetry': 'Нет подтверждения поступления новых кадров',
+    'qualifying_frames': 'Проверяется устойчивое поступление свежих кадров',
     'invalid_clock': 'Недостоверное время кадров',
+    'processing_stale_frame': 'Кадр устарел во время обработки',
     'missing_cv': 'Не установлены зависимости распознавания',
     'detector_unavailable': 'Детектор не загрузился',
     'ocr_unavailable': 'Распознавание номера недоступно',
@@ -130,25 +135,35 @@ def _observation(worker, now, policy):
     if state in {'running', 'preview'} and fresh:
         age = worker.get('reported_frame_age_seconds', worker.get('frame_age_seconds'))
         maximum = worker.get('max_frame_age_seconds')
-        if worker.get('capture_state') in {'interrupted', 'stopped'}:
+        received = worker.get('last_frame_received_at')
+        since = worker.get('stream_observed_since')
+        if worker.get('capture_state') == 'interrupted':
             return 'failed', 'stream_interrupted'
         if age is not None and maximum is not None and age > maximum:
             return 'failed', 'stale_frame'
         if state == 'running' and not worker.get('detector_ready', False):
-            return 'failed', 'detector_unavailable'
+            return 'unknown', 'detector_unavailable'
         if state == 'running' and not worker.get('ocr_ready', False):
-            return 'failed', 'ocr_unavailable'
+            return 'unknown', 'ocr_unavailable'
+        if (worker.get('capture_state') != 'running' or age is None or not maximum
+                or received is None or since is None or not 0 <= since <= received <= stamp + 1
+                or stamp - received > maximum + 1
+                or now - received > maximum + runtime.WORKER_STATUS_INTERVAL_SEC + SCAN_INTERVAL_SEC):
+            return 'unknown', 'no_frame_telemetry'
         return 'healthy', 'preview_only' if state == 'preview' else ''
-    if state in {'not_started', 'initializing', 'config_changed'} and (state == 'not_started' or fresh):
-        return 'starting', 'worker_not_started' if state == 'not_started' else 'config_changed' if state == 'config_changed' else 'initialization_timeout'
-    if state in {'stale', 'running', 'preview', 'initializing'}:
-        return 'failed', 'worker_stale'
-    if state == 'error':
+    if state == 'not_started':
+        return 'starting', 'worker_not_started'
+    if state in {'initializing', 'config_changed'} and fresh:
+        return 'starting', 'config_changed' if state == 'config_changed' else 'initialization_timeout'
+    if state == 'error' and fresh:
         reason = worker.get('error_code')
-        return 'failed', reason if reason in REASONS else 'processing_failed'
+        return ('failed' if reason in STREAM_FAILURES else 'unknown',
+                reason if reason in REASONS else 'processing_failed')
     if state in {'stopped', 'completed'}:
-        return 'failed', 'worker_stopped'
-    return 'failed', 'unknown_status'
+        return 'unknown', 'worker_stopped'
+    if state in {'stale', 'running', 'preview', 'initializing', 'config_changed', 'error'}:
+        return 'unknown', 'worker_stale'
+    return 'unknown', 'unknown_status'
 
 
 def scan(*, now=None, statuses=None) -> dict:
@@ -161,7 +176,8 @@ def scan(*, now=None, statuses=None) -> dict:
     kinds = configured_source_kinds(raw)
     cameras = [dict(camera, configured_source_kind=kinds[camera['id']])
                for camera in config.public_settings(raw=raw).get('cameras', [])]
-    statuses = runtime.read_statuses(now=now, stale_after=policy['stale_after_sec']) if statuses is None else statuses
+    if statuses is None:
+        statuses = runtime.read_statuses(now=now, stale_after=policy['stale_after_sec'], include_revision=True)
     opened, recovered, closed = [], [], []
     c = db.conn()
     c.execute('BEGIN IMMEDIATE')
@@ -190,26 +206,32 @@ def scan(*, now=None, statuses=None) -> dict:
                     h.update(first_seen_t=now, last_healthy_t=None, unhealthy_since=None, recovery_since=None)
                 observation, reason = _observation(worker, now, policy)
                 if camera['configured_source_kind'] == 'live' and worker.get('source_kind') == 'file':
-                    observation, reason = 'failed', 'source_mode_mismatch'
+                    observation, reason = 'unknown', 'source_mode_mismatch'
+                elif (worker.get('updated_at') is not None
+                        and worker.get('camera_revision') != runtime.camera_config_revision(camera_id, raw=raw)):
+                    observation, reason = 'unknown', 'config_changed'
                 if observation == 'healthy':
-                    h['last_healthy_t'] = worker['updated_at']
+                    received = worker['last_frame_received_at']
+                    h['last_healthy_t'] = received
                     if h['incident_id'] is not None:
-                        if h['recovery_since'] is None:
-                            h['recovery_since'] = now
-                        h['state'] = 'recovering'
-                        # Re-reading one saved healthy heartbeat cannot prove
-                        # recovery. The worker must report new successful work
-                        # across the recovery interval, even while its previous
-                        # heartbeat is still within stale_after_sec.
-                        if worker['updated_at'] - h['recovery_since'] >= policy['recovery_after_sec']:
+                        # Confirmation begins with an observed good frame. A
+                        # worker restart or capture gap moves its start forward.
+                        threshold_start = h['recovery_since'] if h['recovery_since'] is not None else received
+                        h['recovery_since'] = max(threshold_start, worker['stream_observed_since'],
+                                                  h['unhealthy_since'] or 0)
+                        h.update(state='recovering', reason=reason)
+                        if received - h['recovery_since'] >= policy['recovery_after_sec']:
                             incident_id = h['incident_id']
                             c.execute("UPDATE camera_incidents SET recovered_t=?,closed_t=?,close_reason='recovered' "
                                       'WHERE id=? AND closed_t IS NULL', (h['recovery_since'], now, incident_id))
                             outbox.enqueue_camera_incident(incident_id, recovered=True, commit=False)
                             recovered.append(incident_id)
                             h.update(state='healthy', reason=reason, unhealthy_since=None, recovery_since=None, incident_id=None)
-                    else:
+                    elif received - worker['stream_observed_since'] >= policy['recovery_after_sec']:
                         h.update(state='healthy', reason=reason, unhealthy_since=None, recovery_since=None)
+                    else:
+                        h.update(state='starting', reason='qualifying_frames',
+                                 unhealthy_since=None, recovery_since=None)
                 else:
                     h['recovery_since'] = None
                     if observation == 'starting' and h['state'] == 'healthy' and reason in {'config_changed', 'initialization_timeout'}:
@@ -220,6 +242,10 @@ def scan(*, now=None, statuses=None) -> dict:
                                   or h['first_seen_t'] > h['last_healthy_t']))
                     if grace:
                         h.update(state='starting', reason=reason, unhealthy_since=None)
+                    elif observation != 'failed':
+                        # Keep a confirmed incident open until there is proof of
+                        # recovery, even while the worker cannot observe video.
+                        h.update(state='unknown', reason=reason, unhealthy_since=None)
                     else:
                         if h['unhealthy_since'] is None:
                             h['unhealthy_since'] = now

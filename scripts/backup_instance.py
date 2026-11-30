@@ -41,6 +41,7 @@ def create_backup(destination: Path, *, database: Path | None = None,
                 raise ValueError('SQLite snapshot failed its integrity check')
             paths = []
             for table, columns in [('violations', ['shot_detect', 'shot_fix']),
+                                   ('zone_visits', ['shot_in', 'shot_out']),
                                    ('parkings', ['shot_in', 'shot_out'])]:
                 if target.execute('SELECT 1 FROM sqlite_master WHERE type=? AND name=?', ('table', table)).fetchone():
                     for column in columns:

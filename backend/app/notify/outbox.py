@@ -4,8 +4,8 @@ Provider acceptance is distinct from recipient delivery/read confirmation.
 Unknown outcomes require an explicit administrator decision before retrying.
 """
 from contextlib import nullcontext
-from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
 import json
 import math
 import os
@@ -16,16 +16,44 @@ from .. import db
 from . import channels, settings
 
 MAX_ATTEMPTS = 5
+KAZAKHSTAN_TIME = timezone(timedelta(hours=5))
+TEST_SOURCE = "notification_tests"
+TEST_INTERVAL = 60
+TEST_EXPIRY = 120
 
 
-def public_url(table, record_id):
-    base = os.environ.get("ULYTAU_PUBLIC_URL", "").rstrip("/")
+def public_base_url(*, remote=False):
+    base = os.environ.get("ULYTAU_PUBLIC_URL", "").strip().rstrip("/")
+    if any(char.isspace() or ord(char) < 32 or char == "\\" for char in base):
+        return ""
     try:
         parts = urlsplit(base)
         _ = parts.port
     except ValueError:
         return ""
-    if parts.scheme not in ("http", "https") or not parts.netloc or parts.username or parts.password or parts.query or parts.fragment:
+    if (parts.scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc
+            or "?" in base or "#" in base or "%" in parts.netloc):
+        return ""
+    if remote:
+        host = parts.hostname.rstrip(".")
+        if host == "localhost" or host.endswith(".localhost") or host.isdigit():
+            return ""
+        try:
+            address = ip_address(host)
+        except ValueError:
+            # Browsers also accept shortened/octal hexadecimal IPv4 literals.
+            if all(part.isdigit() or part.startswith("0x") for part in host.split(".")):
+                return ""
+        else:
+            address = getattr(address, "ipv4_mapped", None) or address
+            if address.is_loopback or address.is_unspecified:
+                return ""
+    return base
+
+
+def public_url(table, record_id):
+    base = public_base_url(remote=True)
+    if not base:
         return ""
     path = "camera-incidents" if table == "camera_incidents" else table
     return f"{base}/#/{path}/{record_id}"
@@ -45,6 +73,19 @@ def _stamp(value):
         return datetime.fromtimestamp(float(value), timezone.utc).isoformat()
     except (TypeError, ValueError, OverflowError, OSError):
         return "время не установлено"
+
+
+def _incident_stamp(value):
+    try:
+        return datetime.fromtimestamp(value, KAZAKHSTAN_TIME).strftime("%d.%m.%Y в %H:%M:%S (UTC+5)")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "время не установлено"
+
+
+def _incident_duration(start, end):
+    minutes, seconds = divmod(max(0, int(end - start)), 60)
+    hours, minutes = divmod(minutes, 60)
+    return " ".join(part for part in (f"{hours} ч" if hours else "", f"{minutes} мин" if minutes else "", f"{seconds} с") if part)
 
 
 def _queue(table, record_id, topic, text, image_path, parameters, *, commit=True):
@@ -154,16 +195,17 @@ def enqueue_camera_incident(incident_id: int, *, recovered: bool = False, commit
         return
     camera, address = _public(row.get("camera_id")), _public(row.get("address"))
     topic = "camera_recovered" if recovered else "camera_offline"
-    heading = "Наблюдение камеры восстановлено" if recovered else "Обнаружен сбой наблюдения камеры"
-    stamp = _stamp(row.get("recovered_t") if recovered else row.get("started_t"))
+    heading = "🟢 Наблюдение камеры восстановлено" if recovered else "🔴 Обнаружен сбой наблюдения камеры"
+    stamp = _incident_stamp(row["closed_t"] if recovered else row["started_t"])
     reason = _INCIDENT_REASONS.get(row.get("reason"), "Нет достоверного рабочего наблюдения")
-    details = (f"Начало наблюдаемого сбоя UTC: {_stamp(row.get('started_t'))}" if recovered
-               else reason + "; это время первого замеченного сбоя, а не доказанное время физического отключения")
+    elapsed = _incident_duration(row["started_t"], row["recovered_t"] if recovered else row["detected_t"])
+    details = (f"Начало наблюдаемого сбоя: {_incident_stamp(row['started_t'])} · "
+               f"Первые признаки восстановления: {_incident_stamp(row['recovered_t'])} · Продолжительность сбоя: {elapsed}" if recovered
+               else f"{reason} · Зарегистрирован: {_incident_stamp(row['detected_t'])} · Наблюдался к регистрации: {elapsed}")
     link = public_url("camera_incidents", incident_id)
     text = (f"{heading} · №{incident_id}\nКамера: {camera}\nАдрес: {address}\n"
-            f"{'Восстановление подтверждено' if recovered else 'Первый сбой замечен'} UTC: {stamp}\n{details}")
-    if not recovered:
-        text += f"\nОповещение сформировано UTC: {_stamp(row.get('detected_t'))}"
+            f"{'Восстановление подтверждено' if recovered else 'Первый сбой замечен'}: {stamp}\n"
+            + details.replace(" · ", "\n"))
     text += f"\nКарточка: {link}" if link else "\nПубличный адрес карточки не настроен."
     _queue("camera_incidents", incident_id, topic, text, "",
            [heading, camera, address, stamp, details, link or "Адрес карточки не настроен"], commit=commit)
@@ -172,6 +214,45 @@ def enqueue_camera_incident(incident_id: int, *, recovered: bool = False, commit
 def summaries(table: str, record_id: int):
     return db.query("SELECT id,channel,topic,recipient_label,status,attempts,last_error,created_t,updated_t,delivered_t "
                     "FROM notification_jobs WHERE source_table=? AND source_id=? ORDER BY id", (table, record_id))
+
+
+def latest_tests():
+    rows = db.query("SELECT id,channel,recipient_label,status,last_error,created_t FROM notification_jobs "
+                    "WHERE id IN (SELECT MAX(id) FROM notification_jobs WHERE source_table=? GROUP BY channel)",
+                    (TEST_SOURCE,))
+    for row in rows:
+        if row["status"] == "pending" and time.time() >= row["created_t"] + TEST_EXPIRY:
+            row.update(status="failed", last_error="test_expired")
+    return {row["channel"]: row for row in rows}
+
+
+def enqueue_test(cfg, channel, recipient, actor):
+    now = time.time()
+    heading = "ТЕСТ · Yellow Line Guard"
+    stamp = _incident_stamp(now)
+    details = "Проверка канала администратором. Инцидента нет."
+    payload = {}
+    if channel == "whatsapp":
+        template = settings.WhatsAppSettings.model_validate(cfg.get("whatsapp", {}))
+        payload = {**template.model_dump(), "parameters": [heading, "Тест", "—", stamp, details, "—"]}
+    c = db.conn()
+    with c:
+        c.execute("BEGIN IMMEDIATE")
+        previous = c.execute("SELECT created_t,status FROM notification_jobs WHERE source_table=? AND channel=? "
+                             "ORDER BY id DESC LIMIT 1", (TEST_SOURCE, channel)).fetchone()
+        if previous and (previous["created_t"] > now - TEST_INTERVAL or previous["status"] == "sending"
+                         or (previous["status"] == "pending" and previous["created_t"] > now - TEST_EXPIRY)):
+            return None
+        audit = c.execute("INSERT INTO audit_log(actor,action,source_table,source_id,note,created_t) VALUES(?,?,?,?,?,?)",
+                          (actor, "notification_test", TEST_SOURCE, 0, channel, now))
+        job = c.execute("INSERT INTO notification_jobs "
+                        "(source_table,source_id,topic,channel,recipient_key,recipient_target,recipient_label,"
+                        "payload_json,snapshot_version,text,next_attempt_t,created_t,updated_t) "
+                        "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)",
+                        (TEST_SOURCE, audit.lastrowid, recipient["topic"], channel, recipient["key"], recipient["target"],
+                         recipient["label"], json.dumps(payload, ensure_ascii=False), f"{heading}\n{stamp}\n{details}", now, now, now))
+        c.execute("UPDATE audit_log SET source_id=? WHERE id=?", (job.lastrowid, audit.lastrowid))
+    return job.lastrowid
 
 
 def recover_interrupted(now=None):
@@ -186,12 +267,15 @@ def recover_interrupted(now=None):
 def _authorized(cfg, job):
     if job.get("snapshot_version") != 1:
         return "recipient_snapshot_missing"
-    current = settings.recipients_for(cfg, job["channel"], job["topic"])
+    channel = job["channel"]
+    if job["source_table"] == TEST_SOURCE:
+        cfg = {**cfg, channel + "_enabled": True}
+    current = settings.recipients_for(cfg, channel, job["topic"])
     return "" if any(item["key"] == job["recipient_key"] and item["target"] == job["recipient_target"]
                      for item in current) else "recipient_revoked"
 
 
-def _deliver(job, *, telegram_credentials=None):
+def _deliver(job, *, telegram_credentials=None, test_credentials=None):
     image = job["image_path"] or None
     target = job["recipient_target"]
     if job["channel"] == "telegram":
@@ -201,13 +285,44 @@ def _deliver(job, *, telegram_credentials=None):
         return channels.send_telegram(job["text"], image, target)
     subject = "Yellow Line Guard: " + ("камера восстановлена" if job["topic"] == "camera_recovered"
                                       else "сбой камеры" if job["topic"] == "camera_offline" else "событие")
+    extra = {}
+    if job["source_table"] == TEST_SOURCE:
+        subject = "ТЕСТ · Yellow Line Guard"
+        extra["test_credentials"] = test_credentials
     if job["channel"] == "gmail":
-        return channels.send_gmail(subject, job["text"], image, target)
+        return channels.send_gmail(subject, job["text"], image, target, **extra)
     if job["channel"] == "email":
         return channels.send_email(subject, job["text"], image, target)
     if job["channel"] == "whatsapp":
-        return channels.send_whatsapp(job["text"], image, target, json.loads(job["payload_json"]))
+        return channels.send_whatsapp(job["text"], image, target, json.loads(job["payload_json"]), **extra)
     return channels.DeliveryResult("failed", "unsupported_channel")
+
+
+def _deliver_test(job):
+    if time.time() >= job["created_t"] + TEST_EXPIRY:
+        return channels.DeliveryResult("failed", "test_expired")
+    channel = job["channel"]
+    try:
+        cfg = settings.read_raw_notifications(refresh=True)
+        credentials = settings.credentials(channel, cfg)
+        snapshot = None
+        if channel == "telegram":
+            token = credentials["token"]
+            snapshot = channels.TelegramCredentialSnapshot(token=token)
+            cfg = {**cfg, "telegram_bot_token": token or None}
+        blocked = _authorized(cfg, job)
+        if blocked:
+            return channels.DeliveryResult("failed", blocked)
+        if channel == "whatsapp":
+            current = settings.WhatsAppSettings.model_validate(cfg.get("whatsapp", {})).model_dump()
+            queued = json.loads(job["payload_json"])
+            if any(queued[key] != value for key, value in current.items()):
+                return channels.DeliveryResult("failed", "test_template_changed")
+    except (ValueError, TypeError, KeyError, OSError):
+        return channels.DeliveryResult("failed", "invalid_notification_configuration")
+    if time.time() >= job["created_t"] + TEST_EXPIRY:
+        return channels.DeliveryResult("failed", "test_expired")
+    return _deliver(job, telegram_credentials=snapshot, test_credentials=credentials)
 
 
 def process_due(now=None, limit=20, *, heartbeat=None):
@@ -216,14 +331,12 @@ def process_due(now=None, limit=20, *, heartbeat=None):
     cfg = settings.read_raw_notifications(refresh=True)
     enabled = [channel for channel in ("telegram", "gmail", "whatsapp", "email")
                if cfg.get(channel + "_enabled")]
-    if not enabled:
-        return 0
     # Paused platforms keep their jobs, but must not block an active platform
     # merely by occupying the first LIMIT rows in the persistent queue.
-    slots = ",".join("?" for _ in enabled)
+    slots = ",".join("?" for _ in enabled) or "NULL"
     pending = db.query("SELECT * FROM notification_jobs WHERE status IN ('pending','retry') "
-                       f"AND channel IN ({slots}) AND next_attempt_t<=? ORDER BY id LIMIT ?",
-                       (*enabled, now, limit))
+                       f"AND (source_table=? OR channel IN ({slots})) AND next_attempt_t<=? ORDER BY id LIMIT ?",
+                       (TEST_SOURCE, *enabled, now, limit))
     processed = 0
     for job in pending:
         if heartbeat is not None:
@@ -231,31 +344,33 @@ def process_due(now=None, limit=20, *, heartbeat=None):
         # Re-read for every recipient: revocation between two network calls must
         # apply to the next call. An already in-flight request cannot be recalled.
         telegram_credentials = None
-        try:
-            cfg = settings.read_raw_notifications(refresh=True)
-            if not cfg.get(job["channel"] + "_enabled"):
-                continue
-            if job["channel"] == "telegram":
-                token = settings.credentials("telegram", cfg)["token"]
-                telegram_credentials = channels.TelegramCredentialSnapshot(token=token)
-                cfg = deepcopy(cfg)
-                # Authorize and send against one resolved sender credential.
-                # None intentionally represents a captured missing token:
-                # legacy_value treats an empty string as an ENV fallback.
-                # This shadow configuration is never persisted or logged.
-                cfg["telegram_bot_token"] = token if token else None
-            blocked = _authorized(cfg, job)
-        except (ValueError, TypeError, KeyError, OSError):
-            blocked = "invalid_notification_configuration"
+        is_test = job["source_table"] == TEST_SOURCE
+        blocked = ""
+        if not is_test:
+            try:
+                cfg = settings.read_raw_notifications(refresh=True)
+                if not cfg.get(job["channel"] + "_enabled"):
+                    continue
+                if job["channel"] == "telegram":
+                    token = settings.credentials("telegram", cfg)["token"]
+                    telegram_credentials = channels.TelegramCredentialSnapshot(token=token)
+                    cfg = {**cfg, "telegram_bot_token": token or None}
+                blocked = _authorized(cfg, job)
+            except (ValueError, TypeError, KeyError, OSError):
+                blocked = "invalid_notification_configuration"
         c = db.conn()
         with c:
             changed = c.execute("UPDATE notification_jobs SET status='sending',attempts=attempts+1,updated_t=? "
-                                "WHERE id=? AND status IN ('pending','retry') AND next_attempt_t<=?", (now, job["id"], now)).rowcount
+                                "WHERE id=? AND status IN ('pending','retry') AND next_attempt_t<=?",
+                                (time.time() if is_test else now, job["id"], now)).rowcount
         if not changed:
             continue
         try:
-            result = (channels.DeliveryResult("failed", blocked) if blocked
-                      else _deliver(job, telegram_credentials=telegram_credentials))
+            if is_test:
+                result = _deliver_test(job)
+            else:
+                result = (channels.DeliveryResult("failed", blocked) if blocked
+                          else _deliver(job, telegram_credentials=telegram_credentials))
             # Preserve the public adapter contract used by existing integrations.
             if isinstance(result, bool):
                 result = channels.DeliveryResult("delivered" if result else "failed", "" if result else "delivery_failed")
@@ -267,7 +382,7 @@ def process_due(now=None, limit=20, *, heartbeat=None):
         attempt = job["attempts"] + 1
         if state == "disabled":
             state = "failed"
-        if state == "retry" and attempt >= MAX_ATTEMPTS:
+        if state == "retry" and (is_test or attempt >= MAX_ATTEMPTS):
             state = "failed"
         delay = min(3600, 30 * 2 ** (attempt - 1))
         retry_after = getattr(result, "retry_after", None)

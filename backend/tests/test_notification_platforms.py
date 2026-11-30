@@ -7,10 +7,12 @@ import time
 from urllib.error import HTTPError, URLError
 
 from PIL import Image
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
 from backend.app import config, db
+from backend.app.main import app
 from backend.app.notify import channels, outbox, settings
 from backend.app.notify.channels import send_gmail as real_gmail
 from backend.app.notify.channels import send_telegram as real_telegram
@@ -119,6 +121,17 @@ def test_duplicate_recipients_cannot_multiply_notifications(duplicate):
                        "different@example.org" if duplicate == "id" else "ops@EXAMPLE.ORG")
     with pytest.raises(ValidationError):
         settings.Recipients.model_validate({"gmail": [first, second]})
+
+
+@pytest.mark.parametrize("value", ["8 701 234 56 78", "+7 (701) 234-56-78", "77012345678"])
+def test_kazakhstan_phone_has_one_country_code(value):
+    assert settings.normalize_target("whatsapp", value) == "77012345678"
+
+
+@pytest.mark.parametrize("value", ["+7 8 701 234 56 78", "7012345678", "8701234567", "+7 701 234 56 7"])
+def test_ambiguous_kazakhstan_phone_is_rejected(value):
+    with pytest.raises(ValueError, match="WhatsApp|казахстанского"):
+        settings.normalize_target("whatsapp", value)
 
 
 def test_enabled_channel_requires_active_recipient_and_whatsapp_template():
@@ -295,28 +308,165 @@ def test_disabled_channel_backlog_does_not_starve_enabled_channel(app_state, mon
 
 
 def test_incident_outage_and_confirmed_recovery_are_separate_idempotent_topics(app_state, monkeypatch):
-    routes(app_state, telegram_enabled=True, recipients={"telegram": [recipient(topics=[
-        "camera_offline", "camera_recovered"])]})
+    routes(app_state, telegram_enabled=True, whatsapp_enabled=True, recipients={
+        "telegram": [recipient(topics=["camera_offline", "camera_recovered"])],
+        "whatsapp": [recipient(target="15555550123", topics=["camera_offline", "camera_recovered"])]})
     monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://guard.example")
     identifier = incident()
     outbox.enqueue_camera_incident(identifier)
     outbox.enqueue_camera_incident(identifier)
     with pytest.raises(ValueError, match="Recovery was not observed"):
         outbox.enqueue_camera_incident(identifier, recovered=True)
-    db.update("camera_incidents", identifier, {"recovered_t": 200, "closed_t": 200,
+    db.update("camera_incidents", identifier, {"recovered_t": 200, "closed_t": 215,
                                                "close_reason": "recovered"})
     outbox.enqueue_camera_incident(identifier, recovered=True)
     outbox.enqueue_camera_incident(identifier, recovered=True)
-    jobs = db.query("SELECT * FROM notification_jobs ORDER BY id")
+    jobs = db.query("SELECT * FROM notification_jobs WHERE channel='telegram' ORDER BY id")
     assert [j["topic"] for j in jobs] == ["camera_offline", "camera_recovered"]
     assert all(j["source_table"] == "camera_incidents" and j["source_id"] == identifier for j in jobs)
     assert "CAM-07" in jobs[0]["text"] and "Алматы, улица 1" in jobs[0]["text"]
-    assert "1970-01-01T00:01:40+00:00" in jobs[0]["text"]
-    assert "1970-01-01T00:02:10+00:00" in jobs[0]["text"]
-    assert "а не доказанное время физического отключения" in jobs[0]["text"]
+    assert jobs[0]["text"].startswith("🔴")
+    assert "Первый сбой замечен: 01.01.1970 в 05:01:40 (UTC+5)" in jobs[0]["text"]
+    assert "Зарегистрирован: 01.01.1970 в 05:02:10 (UTC+5)" in jobs[0]["text"]
+    assert "Наблюдался к регистрации: 30 с" in jobs[0]["text"]
     assert f"/#/camera-incidents/{identifier}" in jobs[0]["text"]
-    assert "1970-01-01T00:03:20+00:00" in jobs[1]["text"]
+    assert jobs[1]["text"].startswith("🟢")
+    assert "Восстановление подтверждено: 01.01.1970 в 05:03:35 (UTC+5)" in jobs[1]["text"]
+    assert "Первые признаки восстановления: 01.01.1970 в 05:03:20 (UTC+5)" in jobs[1]["text"]
+    assert "Продолжительность сбоя: 1 мин 40 с" in jobs[1]["text"]
     assert all(j["image_path"] == "" for j in jobs)
+    templates = [json.loads(row["payload_json"])["parameters"] for row in
+                 db.query("SELECT payload_json FROM notification_jobs WHERE channel='whatsapp' ORDER BY id")]
+    assert [len(params) for params in templates] == [6, 6]
+    assert templates[0][0].startswith("🔴") and templates[1][0].startswith("🟢")
+    assert "Продолжительность сбоя: 1 мин 40 с" in templates[1][4]
+    assert templates[1][5] == f"https://guard.example/#/camera-incidents/{identifier}"
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8000", "https://localhost.", "http://[::1]:80",
+    "http://[::ffff:127.0.0.1]", "http://127.1", "http://0x7f000001", "http://0.0.0.0:8000",
+    "https://user:secret@guard.example", "https://guard.example/?token=secret", "https://guard.example/#fragment"])
+def test_incident_link_rejects_local_or_credential_bearing_urls(monkeypatch, url):
+    monkeypatch.setenv("ULYTAU_PUBLIC_URL", url)
+    assert outbox.public_url("camera_incidents", 42) == ""
+
+
+def test_incident_link_preserves_configured_installation_prefix(monkeypatch):
+    monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://guard.example/guard/")
+    assert outbox.public_url("camera_incidents", 42) == "https://guard.example/guard/#/camera-incidents/42"
+
+
+@pytest.fixture
+def saved_test_routes(app_state, monkeypatch):
+    provider_env(monkeypatch)
+    return routes(app_state, recipients={
+        "telegram": [recipient("selected"), recipient("other", "1234567"), recipient("disabled", "1234568", enabled=False)],
+        "gmail": [recipient("selected", "test@example.invalid")],
+        "whatsapp": [recipient("selected", "15555550123")],
+    })
+
+
+@pytest.mark.parametrize("channel,target", [("telegram", "-1001234567890"), ("gmail", "test@example.invalid"),
+                                             ("whatsapp", "15555550123")])
+def test_admin_test_sends_one_saved_destination_while_automatic_channel_is_disabled(
+        monkeypatch, saved_test_routes, channel, target):
+    calls = []
+    monkeypatch.setattr(channels, "send_" + channel, lambda *args, **kwargs: calls.append((args, kwargs)) or True)
+    with TestClient(app) as client:
+        def bearer(name):
+            token = client.post("/api/login", json={"username": name, "password": name + "-test"}).json()["token"]
+            return {"Authorization": "Bearer " + token}
+
+        admin, operator = bearer("admin"), bearer("operator")
+        path = "/api/admin/notification-tests"
+        request = {"recipient_id": "selected", "expected_target": target, "confirmed": True}
+        assert client.get(path, headers=operator).status_code == 403
+        assert client.post(path + "/" + channel, json=request, headers=operator).status_code == 403
+        state = client.get(path, headers=admin)
+        assert "synthetic-token" not in state.text and "abcd efgh" not in state.text
+        assert state.json()["recipients"][channel][0]["target"] == target
+        assert "disabled" not in {item["id"] for item in state.json()["recipients"][channel]}
+        matched = {**admin, "If-Match": state.headers["etag"]}
+        url = path + "/" + channel
+        assert client.post(url, json=request, headers=admin).status_code == 428
+        assert client.post(url, json=request, headers={**admin, "If-Match": '"stale"'}).status_code == 412
+        assert client.post(url, json={**request, "target": "someone-else"}, headers=matched).status_code == 422
+        assert client.post(url, json={**request, "expected_target": "different-saved-target"}, headers=matched).status_code == 409
+        assert client.post(url, json={**request, "confirmed": False}, headers=matched).status_code == 422
+        assert client.post(url, json=request, headers=matched).status_code == 202
+        assert client.post(url, json=request, headers=matched).status_code == 429
+        assert not calls
+        assert outbox.process_due() == 1
+        assert outbox.process_due() == 0
+        outcome = client.get(path, headers=admin).json()["latest"][channel]
+        assert outcome["status"] == "delivered" and "recipient_target" not in outcome
+    assert len(calls) == 1
+    args, _ = calls[0]
+    assert args[3 if channel == "gmail" else 2] == target
+    assert "ТЕСТ" in args[0]
+    if channel == "whatsapp":
+        assert args[3]["parameters"][0].startswith("ТЕСТ") and len(args[3]["parameters"]) == 6
+    assert saved_test_routes[channel + "_enabled"] is False
+
+
+@pytest.mark.parametrize("scenario,reason", [("expired", "test_expired"), ("revoked", "recipient_revoked"),
+                                            ("rate_limited", "provider_rate_limit")])
+def test_test_delivery_never_repeats_or_sends_expired_or_revoked_routes(
+        app_state, monkeypatch, saved_test_routes, scenario, reason):
+    selected = settings.test_routes(saved_test_routes, "telegram")["selected"]
+    assert outbox.enqueue_test(saved_test_routes, "telegram", selected, "admin")
+    sent = []
+    monkeypatch.setattr(channels, "send_telegram", lambda *args, **kwargs:
+                        sent.append(args) or channels.DeliveryResult("retry", "provider_rate_limit"))
+    if scenario == "expired":
+        db.conn().execute("UPDATE notification_jobs SET created_t=?", (time.time() - outbox.TEST_EXPIRY - 1,))
+        db.conn().commit()
+    elif scenario == "revoked":
+        saved_test_routes["recipients"]["telegram"][0]["target"] = "56789012"
+        persist(app_state)
+    assert outbox.process_due() == 1
+    job = outbox.latest_tests()["telegram"]
+    assert (job["status"], job["last_error"]) == ("failed", reason)
+    assert len(sent) == int(scenario == "rate_limited")
+    assert not outbox.process_due(now=time.time() + 5000)
+    with TestClient(app) as client:
+        token = client.post("/api/login", json={"username": "admin", "password": "admin-test"}).json()["token"]
+        response = client.post(f"/api/notifications/{job['id']}/retry", json={"note": "synthetic blocked retry"},
+                               headers={"Authorization": "Bearer " + token})
+        assert response.status_code == 409
+
+
+def test_legacy_telegram_env_change_cannot_retarget_a_test_request(app_state, monkeypatch):
+    routes(app_state, recipients={}, telegram_chat_id="ENV:TELEGRAM_CHAT_ID")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123456")
+    with TestClient(app) as client:
+        token = client.post("/api/login", json={"username": "admin", "password": "admin-test"}).json()["token"]
+        headers = {"Authorization": "Bearer " + token}
+        path = "/api/admin/notification-tests"
+        before = client.get(path, headers=headers)
+        selection = before.json()["recipients"]["telegram"][0]
+        assert selection["target"] == "123456"
+        monkeypatch.setenv("TELEGRAM_CHAT_ID", "789012")
+        after = client.get(path, headers=headers)
+        assert after.headers["etag"] == before.headers["etag"]
+        assert after.json()["recipients"]["telegram"][0]["target"] == "789012"
+        rejected = client.post(path + "/telegram", headers={**headers, "If-Match": before.headers["etag"]},
+                               json={"recipient_id": selection["id"], "expected_target": selection["target"],
+                                     "confirmed": True})
+        assert rejected.status_code == 409
+        assert not outbox.latest_tests()
+
+
+def test_whatsapp_test_skips_transport_when_approved_template_changes(app_state, monkeypatch, saved_test_routes):
+    selected = settings.test_routes(saved_test_routes, "whatsapp")["selected"]
+    assert outbox.enqueue_test(saved_test_routes, "whatsapp", selected, "admin")
+    calls = []
+    monkeypatch.setattr(channels, "send_whatsapp", lambda *args, **kwargs: calls.append(args))
+    saved_test_routes["whatsapp"]["template_name"] = "new_approved_template"
+    persist(app_state)
+    assert outbox.process_due() == 1
+    assert outbox.latest_tests()["whatsapp"]["last_error"] == "test_template_changed"
+    assert not calls
 
 
 def test_camera_incident_and_outbox_share_rollback_boundary(app_state):

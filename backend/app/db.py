@@ -5,7 +5,7 @@ from pathlib import Path
 _DB_PATH = Path(os.environ.get("ULYTAU_DB",
                Path(__file__).resolve().parents[2] / "data" / "ulytau.db"))
 _local = threading.local()
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 6
 
 NOTIFICATION_TABLE = """
 CREATE TABLE IF NOT EXISTS notification_jobs(
@@ -36,6 +36,18 @@ CREATE TABLE IF NOT EXISTS parkings(
   enter_t REAL, exit_t REAL, duration_sec REAL, paid_min REAL, amount INTEGER,
   shot_in TEXT, shot_out TEXT, sent INTEGER, hour INTEGER, created_at REAL
 );
+CREATE TABLE IF NOT EXISTS zone_visits(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  camera_id TEXT NOT NULL, address TEXT NOT NULL DEFAULT '',
+  zone_id TEXT NOT NULL, zone TEXT NOT NULL,
+  first_seen_t REAL NOT NULL, departed_t REAL, exit_frame_t REAL,
+  state TEXT NOT NULL CHECK(state IN ('observing', 'departed', 'interrupted')),
+  interruption_reason TEXT NOT NULL DEFAULT '',
+  plate TEXT NOT NULL DEFAULT '', plate_valid INTEGER NOT NULL DEFAULT 0,
+  shot_in TEXT, shot_out TEXT, violation_id INTEGER UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_zone_visits_period ON zone_visits(camera_id,first_seen_t);
+CREATE INDEX IF NOT EXISTS idx_zone_visits_active ON zone_visits(camera_id) WHERE state='observing';
 CREATE TABLE IF NOT EXISTS corrections(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   source_table TEXT, source_id INTEGER,
@@ -56,6 +68,7 @@ CREATE TABLE IF NOT EXISTS audit_log(
 );
 CREATE INDEX IF NOT EXISTS idx_violations_period ON violations(camera_id,detected_t);
 CREATE INDEX IF NOT EXISTS idx_parkings_period ON parkings(camera_id,enter_t);
+CREATE INDEX IF NOT EXISTS idx_violations_recent_fixed ON violations(fixed_t DESC,id DESC) WHERE status='fixed';
 CREATE TABLE IF NOT EXISTS camera_health(
   camera_id TEXT PRIMARY KEY,
   first_seen_t REAL NOT NULL, state TEXT NOT NULL DEFAULT 'starting',
@@ -71,6 +84,11 @@ CREATE TABLE IF NOT EXISTS camera_incidents(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_camera_incident_open ON camera_incidents(camera_id) WHERE closed_t IS NULL;
 CREATE INDEX IF NOT EXISTS idx_camera_incident_time ON camera_incidents(camera_id,started_t DESC,id DESC);
+CREATE TABLE IF NOT EXISTS camera_incident_reads(
+  incident_id INTEGER NOT NULL REFERENCES camera_incidents(id),
+  account_id TEXT NOT NULL, acknowledged_t REAL NOT NULL,
+  PRIMARY KEY(incident_id, account_id)
+);
 CREATE TABLE IF NOT EXISTS service_heartbeats(
   name TEXT PRIMARY KEY, updated_t REAL NOT NULL, state TEXT NOT NULL,
   detail TEXT NOT NULL DEFAULT ''
@@ -82,7 +100,7 @@ CREATE TABLE IF NOT EXISTS notification_batches(
 );
 """ + NOTIFICATION_TABLE
 
-_TABLES = {"violations", "parkings", "corrections", "episode_guards", "notification_jobs", "audit_log",
+_TABLES = {"violations", "parkings", "zone_visits", "corrections", "episode_guards", "notification_jobs", "audit_log",
            "camera_incidents", "camera_health", "service_heartbeats"}
 
 
@@ -110,7 +128,8 @@ def _migrate(c: sqlite3.Connection) -> None:
     try:
         _migrate_notifications(c)
         for table, additions in {
-            "violations": {"review_reason": "TEXT NOT NULL DEFAULT ''"},
+            "violations": {"review_reason": "TEXT NOT NULL DEFAULT ''", "first_in_zone_t": "REAL",
+                           "departed_t": "REAL"},
             "parkings": {"status": "TEXT NOT NULL DEFAULT 'completed'", "review_reason": "TEXT NOT NULL DEFAULT ''"},
             "episode_guards": {"released_t": "REAL"},
         }.items():

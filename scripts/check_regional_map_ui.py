@@ -2,18 +2,22 @@
 
 All cameras, health rows, credentials and frames are synthetic. No worker,
 monitor, model or notification dispatcher starts. External browser requests,
-including map tiles, are blocked before transport. This is not a measurement
+including map tiles, are blocked before transport by default. --live-tiles
+also checks the current synthetic viewport against OSM. This is not a measurement
 of real camera uptime, map-provider availability, CV accuracy or delivery.
 """
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import socket
 import sqlite3
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,7 +34,7 @@ LOCATED = 42
 
 
 def run(chromium: str | None = None, screenshots: Path | None = None,
-        preflight_only: bool = False) -> None:
+        preflight_only: bool = False, live_tiles: bool = False) -> None:
     checks: list[str] = []
     with tempfile.TemporaryDirectory(prefix="ulytau-regional-map-") as directory:
         work = Path(directory)
@@ -38,8 +42,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
         (frames / "previews").mkdir(parents=True)
         runtime.mkdir()
         cfg_path, db_path = work / "settings.json", work / "test.sqlite3"
-        config = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
-        config.pop("accounts", None)
+        config = json.loads((ROOT / "backend/tests/fixtures/synthetic_settings.json").read_text(encoding="utf-8"))
         config["zones"] = []
         config["notifications"] = {"telegram_enabled": False, "gmail_enabled": False,
             "whatsapp_enabled": False, "email_enabled": False,
@@ -56,6 +59,8 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                 "maintenance": False, "latitude": 46.2 + (index % 7) * .42 if index < LOCATED else None,
                 "longitude": 64.0 + (index // 7) * 1.1 if index < LOCATED else None})
         config["cameras"][0]["stream_url"] = private_source
+        config["cameras"][31].update(latitude=config["cameras"][0]["latitude"],
+                                     longitude=config["cameras"][0]["longitude"])
         config["cameras"][2].update(latitude=43.238, longitude=76.945,
                                      address="Synthetic outside-region location")
         config["cameras"][5]["address"] = '<img src=x onerror="window.mapInjected=1">'
@@ -97,14 +102,15 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                 "frame_age_seconds": .1, "dropped_frames": 0, "max_frame_age_seconds": 2.0}
             (runtime / (hashlib.sha256(b"MAP-00").hexdigest() + ".json")).write_text(
                 json.dumps(status), encoding="utf-8")
-            with sqlite3.connect(db_path) as db:
+            with closing(sqlite3.connect(db_path)) as db, db:
                 db.execute("UPDATE service_heartbeats SET updated_t=?", (stamp,))
                 db.execute("UPDATE camera_health SET updated_t=?", (stamp,))
 
-        with (work / "server.log").open("w+") as log:
+        with tempfile.TemporaryFile(mode="w+b") as log:
             server = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app",
                 "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env,
-                stdout=log, stderr=subprocess.STDOUT)
+                stdout=log, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
             try:
                 for _ in range(100):
                     try:
@@ -121,13 +127,16 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     for role in ("operator", "inspector", "admin")}
                 api("/api/cameras", tokens["operator"])
                 stamp = time.time()
-                with sqlite3.connect(db_path) as db:
+                with closing(sqlite3.connect(db_path)) as db, db:
                     db.execute("INSERT INTO service_heartbeats(name,updated_t,state) VALUES(?,?,?)",
                                ("monitor", stamp, "running"))
                     db.execute("INSERT INTO camera_health(camera_id,first_seen_t,state,last_healthy_t,reason,updated_t) VALUES(?,?,?,?,?,?)",
                                ("MAP-00", stamp - 900, "healthy", stamp, "", stamp))
                     db.execute("INSERT INTO camera_health(camera_id,first_seen_t,state,last_healthy_t,unhealthy_since,reason,updated_t) VALUES(?,?,?,?,?,?,?)",
-                               ("MAP-31", stamp - 900, "offline", stamp - 301, stamp - 300, "worker_not_started", stamp))
+                               ("MAP-31", stamp - 900, "offline", stamp - 301, stamp - 300, "stream_interrupted", stamp))
+                    db.execute("INSERT INTO camera_incidents(id,camera_id,address,started_t,detected_t,reason) VALUES(1,?,?,?,?,?)",
+                               ("MAP-31", "Synthetic map location 31", stamp-300, stamp-285, "stream_interrupted"))
+                    db.execute("UPDATE camera_health SET incident_id=1 WHERE camera_id='MAP-31'")
                 refresh_health()
                 try:
                     api("/api/map/cameras")
@@ -165,6 +174,34 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     if chromium:
                         launch["executable_path"] = chromium
                     browser = playwright.chromium.launch(**launch)
+                    if live_tiles:
+                        tile_page = browser.new_page(viewport={"width": 1280, "height": 950})
+                        tile_url = "https://tile.openstreetmap.org/"
+                        replies, failures = [], []
+                        tile_page.on("response", lambda response: replies.append(response.status)
+                                     if response.url.startswith(tile_url) else None)
+                        tile_page.on("requestfailed", lambda request: failures.append(request.failure)
+                                     if request.url.startswith(tile_url) else None)
+                        tile_page.goto(origin + "/")
+                        tile_page.locator("#username").fill("operator")
+                        tile_page.locator("#password").fill(env["ULYTAU_OPERATOR_PW"])
+                        tile_page.locator("#loginButton").click()
+                        tile_page.locator("#tab-cameras").click()
+                        with tile_page.expect_request(lambda req: req.url.startswith(tile_url)) as first_tile:
+                            tile_page.locator("#mapTiles").check()
+                        try:
+                            expect(tile_page.locator("#mapStatus")).to_contain_text("OpenStreetMap включена", timeout=15000)
+                        finally:
+                            print(json.dumps({"osm_responses": replies, "osm_failures": failures,
+                                "osm_referer_matches_app_origin": first_tile.value.all_headers().get("referer") == origin + "/"}))
+                        assert first_tile.value.all_headers().get("referer") == origin + "/"
+                        checks.append("real_osm_viewport_tiles_decoded_with_origin_referer")
+                        if screenshots:
+                            screenshots.mkdir(parents=True, exist_ok=True)
+                            tile_page.wait_for_function("""() => [...document.querySelectorAll('#fleetMap img.leaflet-tile-loaded')]
+                                .every(image => Number(getComputedStyle(image).opacity) === 1)""", timeout=5000)
+                            tile_page.locator("#regionalMapHost").screenshot(path=screenshots / "regional-map-live-osm.png")
+                        tile_page.context.close()
                     context = browser.new_context(viewport={"width": 1440, "height": 1080},
                                                   timezone_id="Asia/Qyzylorda")
                     blocked_external: list[str] = []
@@ -207,10 +244,21 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
 
                     login("operator")
                     expect(page.locator("#fleetCameraList [data-camera-id]")).to_have_count(20)
-                    expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(LOCATED)
-                    expect(page.locator('#fleetMap [data-map-marker="MAP-31"]')).to_have_attribute("fill", "#dc5963")
-                    expect(page.locator('#fleetMap [data-map-marker="MAP-01"]')).to_have_attribute("fill", "#738394")
-                    expect(page.locator('#fleetMap [data-map-marker="MAP-00"]')).to_have_attribute("fill", "#258367")
+                    page.wait_for_function("""count => {
+                        const singles = document.querySelectorAll('#fleetMap [data-map-marker]').length;
+                        const grouped = [...document.querySelectorAll('#fleetMap [data-cluster-size]')];
+                        return singles + grouped.reduce((sum, marker) => sum + Number(marker.dataset.clusterSize), 0) === count;
+                    }""", arg=LOCATED)
+                    cluster = page.locator('#fleetMap [data-cluster-size]:has([data-health="offline"])')
+                    expect(cluster).to_have_count(1)
+                    expect(cluster.locator(".rm-map-marker")).to_have_css("background-color", "rgb(220, 89, 99)")
+                    cluster.click()
+                    expect(page.locator(".rm-cluster-list")).to_contain_text("MAP-00")
+                    expect(page.locator(".rm-cluster-list")).to_contain_text("MAP-31")
+                    page.locator(".rm-cluster-list").get_by_role("button", name="MAP-00 · Работает").click()
+                    expect(page.locator(".leaflet-popup-content")).to_contain_text("MAP-00")
+                    page.locator(".leaflet-popup-close-button").click()
+                    checks.append("coincident_offline_and_healthy_cameras_remain_individually_selectable")
                     expect(page.locator("#mapCreate")).to_be_hidden()
                     expect(page.locator("[data-map-edit]")).to_have_count(0)
                     expect(page.locator('#mapCameraList [data-map-camera="MAP-05"]')).to_contain_text("<img src=x")
@@ -220,12 +268,20 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     page.locator('#cameraPager [data-page="next"]').click()
                     expect(page.locator("#fleetCameraList [data-camera-id]")).to_have_count(20)
                     expect(page.locator('#fleetCameraList [data-camera-id="MAP-31"]')).to_have_count(1)
-                    expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(LOCATED)
+                    page.wait_for_function("""count => {
+                        const singles = document.querySelectorAll('#fleetMap [data-map-marker]').length;
+                        const grouped = [...document.querySelectorAll('#fleetMap [data-cluster-size]')];
+                        return singles + grouped.reduce((sum, marker) => sum + Number(marker.dataset.clusterSize), 0) === count;
+                    }""", arg=LOCATED)
                     page.locator("#cameraQuery").fill("MAP-00")
                     page.locator("#camerasFilter button[type=submit]").click()
                     expect(page.locator("#fleetCameraList [data-camera-id]")).to_have_count(1)
-                    expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(LOCATED)
-                    checks.append("operator_all_42_markers_survive_list_paging_and_filtering_address_xss_prevented")
+                    page.wait_for_function("""count => {
+                        const singles = document.querySelectorAll('#fleetMap [data-map-marker]').length;
+                        const grouped = [...document.querySelectorAll('#fleetMap [data-cluster-size]')];
+                        return singles + grouped.reduce((sum, marker) => sum + Number(marker.dataset.clusterSize), 0) === count;
+                    }""", arg=LOCATED)
+                    checks.append("operator_all_42_cameras_represented_across_paging_and_filtering_address_safe")
                     page.locator("#mapQuery").fill("MAP-31")
                     expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(1)
                     expect(page.locator('#mapCameraList [data-map-camera="MAP-31"]')).to_contain_text("Сбой")
@@ -235,16 +291,24 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     page.locator("#mapQuery").fill("")
                     page.locator("#mapHealth").select_option("offline")
                     expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(1)
-                    expect(page.locator('#fleetMap [data-map-marker="MAP-31"]')).to_have_attribute("data-health", "offline")
+                    expect(page.locator('#fleetMap [data-map-marker="MAP-31"] [data-health="offline"], #fleetMap [data-cluster-size] [data-health="offline"]')).to_have_count(1)
                     page.locator("#mapHealth").select_option("unlocated")
                     expect(page.locator("#mapCameraList [data-map-camera]")).to_have_count(2)
                     expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(0)
                     expect(page.locator("#mapEmpty")).to_contain_text("нет координат")
                     page.locator("#mapHealth").select_option("all")
-                    expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(LOCATED)
-                    page.locator('#fleetMap [data-map-marker="MAP-00"]').focus()
+                    page.wait_for_function("""count => {
+                        const singles = document.querySelectorAll('#fleetMap [data-map-marker]').length;
+                        const grouped = [...document.querySelectorAll('#fleetMap [data-cluster-size]')];
+                        return singles + grouped.reduce((sum, marker) => sum + Number(marker.dataset.clusterSize), 0) === count;
+                    }""", arg=LOCATED)
+                    page.locator("#mapQuery").fill("MAP-00")
+                    single = page.locator('#fleetMap [data-map-marker="MAP-00"]')
+                    expect(single.locator(".rm-map-marker")).to_have_css("background-color", "rgb(37, 131, 103)")
+                    single.focus()
                     page.keyboard.press("Enter")
                     expect(page.locator(".leaflet-popup-content")).to_contain_text("MAP-00")
+                    page.locator("#mapQuery").fill("")
                     page.locator(".leaflet-popup-close-button").click()
                     page.locator("#mapRegion").click()
                     snap("regional-map-all-network.png")
@@ -259,21 +323,64 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     expect(page.locator("#regionalMapError")).to_be_visible()
                     expect(page.locator('#fleetMap [data-health="offline"]')).to_have_count(0)
                     expect(page.locator('#fleetMap [data-health="healthy"]')).to_have_count(0)
-                    expect(page.locator('#fleetMap [data-health="unknown"]')).to_have_count(LOCATED)
+                    expect(page.locator('#fleetMap [data-health="unknown"]').first).to_be_visible()
+                    expect(page.locator("#mapStatus")).to_contain_text("Данные устарели")
+                    expect(page.locator("#mapStatus")).to_contain_text("Получены")
                     expect(page.locator("#mapStatus")).to_contain_text("последние координаты")
                     context.unroute("**/api/map/cameras", fail_map)
                     refresh_health()
                     page.locator("#camerasRefresh").click()
                     expect(page.locator("#regionalMapError")).to_be_hidden()
-                    expect(page.locator('#fleetMap [data-map-marker="MAP-31"]')).to_have_attribute("data-health", "offline")
+                    expect(page.locator('#fleetMap [data-map-marker="MAP-31"] [data-health="offline"], #fleetMap [data-cluster-size] [data-health="offline"]')).to_have_count(1)
                     page.locator("#mapTiles").check()
                     expect(page.locator("#mapStatus")).to_contain_text("недоступна")
                     assert blocked_external and all(url.startswith("https://tile.openstreetmap.org/") for url in blocked_external)
                     assert all("MAP-" not in url and "Synthetic" not in url and "private" not in url for url in blocked_external)
                     assert page.locator("#fleetMap img.leaflet-tile").first.evaluate("img => img.referrerPolicy") == "origin"
-                    expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(LOCATED)
+                    page.wait_for_function("""count => {
+                        const singles = document.querySelectorAll('#fleetMap [data-map-marker]').length;
+                        const grouped = [...document.querySelectorAll('#fleetMap [data-cluster-size]')];
+                        return singles + grouped.reduce((sum, marker) => sum + Number(marker.dataset.clusterSize), 0) === count;
+                    }""", arg=LOCATED)
+                    with BytesIO() as tile:
+                        Image.new("RGB", (256, 256), (190, 215, 190)).save(tile, "PNG")
+                        test_tile = tile.getvalue()
+                    context.route("https://tile.openstreetmap.org/**", lambda route:
+                                  route.fulfill(content_type="image/png", body=test_tile))
+                    page.locator("#mapRetryTiles").click()
+                    expect(page.locator("#mapStatus")).to_contain_text("OpenStreetMap включена")
                     page.locator("#mapTiles").uncheck()
-                    checks.append("map_api_failure_grays_stale_health_recovery_and_external_tiles_opt_in_failure")
+                    checks.append("map_api_failure_grays_stale_health_and_tiles_recover_in_a_new_viewport")
+                    initial = origin + "/#/camera-incidents/1"
+                    page.locator("#logoutButton").click()
+                    page.goto(initial)
+                    page.locator("#username").fill("operator")
+                    page.locator("#password").fill(env["ULYTAU_OPERATOR_PW"])
+                    page.locator("#loginButton").click()
+                    expect(page.locator("#fleetDialogBody")).to_contain_text("MAP-31")
+                    expect(page.locator("#fleetDialogBody")).to_contain_text("Прерван видеопоток")
+                    expect(page.locator("#mapCameraList [data-map-camera='MAP-31']")).to_have_class("rm-item selected")
+                    page.get_by_role("button", name="Отметить прочитанным").click()
+                    expect(page.locator("#fleetDialogBody")).to_contain_text("Вы отметили прочтение")
+                    snap("incident-offline-and-read.png")
+                    page.locator("#closeFleetDialog").click()
+                    assert api("/api/camera-incidents/1", tokens["operator"])["closed_t"] is None
+                    assert api("/api/camera-incidents/1", tokens["inspector"])["acknowledged_t"] is None
+                    for _ in range(2):
+                        page.locator("#camerasRefresh").click()
+                        expect(page.locator('#incidentList [data-incident-id="1"]')).to_have_count(1)
+                        expect(page.locator("#camerasRefresh")).to_be_enabled()
+                    with closing(sqlite3.connect(db_path)) as db, db:
+                        stamp = time.time()
+                        db.execute("UPDATE camera_health SET state='healthy',incident_id=NULL,reason='',updated_t=? WHERE camera_id='MAP-31'", (stamp,))
+                        db.execute("UPDATE camera_incidents SET recovered_t=?,closed_t=?,close_reason='recovered' WHERE id=1", (stamp-10,stamp))
+                    refresh_health()
+                    page.locator("#camerasRefresh").click()
+                    expect(page.locator('#incidentList [data-incident-id="1"]')).to_contain_text("Поток восстановлен")
+                    expect(page.locator('#incidentList [data-incident-id="1"]')).to_have_count(1)
+                    snap("incident-recovered.png")
+                    checks.append("map_incident_login_focus_read_receipt_dedup_and_recovery_history")
+
 
                     page.set_viewport_size({"width": 390, "height": 844})
                     page.locator("#regionalMapHost").scroll_into_view_if_needed()
@@ -346,17 +453,21 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
             except Exception:
                 log.flush()
                 log.seek(0)
-                print(log.read(), file=sys.stderr)
+                print(log.read().decode("utf-8", errors="replace"), file=sys.stderr)
                 raise
             finally:
-                server.terminate()
+                if server.poll() is None:
+                    if os.name == "nt":
+                        server.send_signal(signal.CTRL_BREAK_EVENT)
+                    else:
+                        server.terminate()
                 try:
                     server.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     server.kill()
                     server.wait(timeout=5)
-    print(json.dumps({"checks": checks, "passed": len(checks),
-        "fixture": "synthetic; no real cameras, external tiles, CV or notifications"}, indent=2))
+    print(json.dumps({"checks": checks, "passed": len(checks), "real_osm_tiles_requested": live_tiles,
+        "fixture": "synthetic cameras and health; no CV or notifications"}, indent=2))
 
 
 if __name__ == "__main__":
@@ -364,5 +475,6 @@ if __name__ == "__main__":
     parser.add_argument("--chromium", help="Optional real Chromium executable")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--preflight-only", action="store_true", help="Verify API fixture only; does not claim browser checks")
+    parser.add_argument("--live-tiles", action="store_true", help="Also load visible OSM tiles in the synthetic browser fixture")
     arguments = parser.parse_args()
-    run(arguments.chromium, arguments.screenshots, arguments.preflight_only)
+    run(arguments.chromium, arguments.screenshots, arguments.preflight_only, arguments.live_tiles)

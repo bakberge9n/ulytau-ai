@@ -1,5 +1,6 @@
 """Authenticated reports built from the same database filters as the journals."""
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import os
 import re
@@ -16,6 +17,7 @@ STATUS_NAMES = {"detected": "Обнаружено", "fixed": "Зафиксиро
                 "review": "Нужна проверка", "dismissed": "Отклонено", "completed": "Завершено", "open": "На парковке"}
 REVIEW_REASON_NAMES = {
     "plate_unverified": "Номер автомобиля не подтверждён точными повторными чтениями; начисление не выполнено.",
+    "departure_after_unobserved_deadline": "Автомобиль впервые замечен вне зоны после окончания срока. В момент окончания срока его положение не подтверждено.",
 }
 VIOLATION_COLUMNS = [("id", "ID"), ("plate", "Номер / кандидат OCR"), ("plate_valid", "Формат KZ"),
     ("camera_id", "Камера"), ("zone", "Зона"), ("status", "Статус"), ("detected_t", "Обнаружено UTC"),
@@ -62,6 +64,17 @@ def metadata(table, rows, filters):
             ("Примечание", "Материалы для проверки сотрудником. Система не выносит штраф. При entry_not_observed время означает первое наблюдение, не подтверждённый въезд.")]
 
 
+def violation_totals(rows):
+    statuses = Counter(row.get("status") for row in rows)
+    fixed = [row for row in rows if row.get("status") == "fixed"]
+    plates = Counter(row["plate"] for row in fixed if row.get("plate_valid") == 1 and row.get("plate"))
+    metrics = [("Всего обнаружений", len(rows)), ("Зафиксировано", statuses["fixed"]),
+               ("Устранено", statuses["cured"]), ("Требуют проверки", statuses["review"]),
+               ("Устранено за срок, %", round(statuses["cured"] * 100 / len(rows), 1) if rows else 0),
+               ("Повторные номера среди зафиксированных", sum(count > 1 for count in plates.values()))]
+    return metrics, fixed
+
+
 def xlsx(table, rows, filters):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
@@ -77,7 +90,22 @@ def xlsx(table, rows, filters):
     info = book.create_sheet("Параметры")
     for pair in metadata(table, rows, filters):
         info.append([report_text(item) if isinstance(item, str) else item for item in pair])
-    for page in (sheet, info):
+    pages = [sheet, info]
+    if table == "violations":
+        totals, fixed = violation_totals(rows)
+        summary = book.create_sheet("Сводка")
+        summary.append(("Группа", "Показатель", "Всего"))
+        for label, count in totals:
+            summary.append(("Общее", label, count))
+        for camera, count in sorted(Counter(row.get("camera_id") or "—" for row in fixed).items()):
+            summary.append(("Камеры", camera, count))
+        for hour, count in sorted(Counter(row["hour"] for row in fixed if row.get("hour") is not None).items()):
+            summary.append(("Час UTC", f"{hour:02}:00", count))
+        summary.column_dimensions["A"].width = 19
+        summary.column_dimensions["B"].width = 46
+        summary.column_dimensions["C"].width = 12
+        pages.append(summary)
+    for page in pages:
         # Every external string is literal text, even '=...', '+...' and URLs.
         for row in page:
             for cell in row:
@@ -111,18 +139,72 @@ def report_font():
     raise ValueError("Для PDF нужен шрифт с кириллицей: задайте ULYTAU_REPORT_FONT или установите DejaVu Sans")
 
 
+def pdf_font():
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    font = "UlytauReport"
+    if font not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(font, report_font()))
+    return font
+
+
+def violation_card_pdf(row, frames, *, confirmed_plate=None):
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer
+
+    heading_text = f"Карточка нарушения № {row['id']}"
+    out = BytesIO()
+    doc = SimpleDocTemplate(out, pagesize=A4, leftMargin=38, rightMargin=38,
+                            topMargin=36, bottomMargin=36, title=heading_text)
+    body = ParagraphStyle("card_body", fontName=pdf_font(), fontSize=10, leading=14, spaceAfter=5)
+    heading = ParagraphStyle("card_heading", parent=body, fontSize=17, leading=22, spaceAfter=13)
+    local_tz = timezone(timedelta(hours=5))
+
+    def stamp(key):
+        timestamp = row.get(key)
+        return datetime.fromtimestamp(timestamp, local_tz).strftime("%Y-%m-%d %H:%M:%S") if timestamp is not None else "—"
+
+    plate = row.get("plate")
+    confirmed_format = row.get("plate_valid") == 1 and plate
+    plate_label = "ГРНЗ, проверенный сотрудником" if confirmed_plate else "ГРНЗ по OCR"
+    fields = [("Статус", value(row, "status")), (plate_label, confirmed_plate or (plate if confirmed_format else "Не распознан")),
+              ("Камера", row.get("camera_id")), ("Адрес", row.get("address")), ("Зона", row.get("zone")),
+              ("Первое наблюдение в зоне", stamp("first_in_zone_t")), ("Обнаружено", stamp("detected_t")),
+              ("Зафиксировано", stamp("fixed_t")), ("Замечен вне зоны", stamp("departed_t"))]
+    if plate and not confirmed_format:
+        fields.insert(2, ("Кандидат OCR", plate))
+    if row.get("cleared_t") is not None:
+        fields.append(("Устранено", stamp("cleared_t")))
+    if row.get("review_reason"):
+        fields.append(("Причина проверки", value(row, "review_reason")))
+    start, end = row.get("first_in_zone_t"), row.get("departed_t")
+    if start is not None and end is not None and end >= start:
+        fields.append(("Наблюдаемая длительность в зоне", f"{int(end - start)} с"))
+    story = [Paragraph(heading_text, heading), Paragraph("Время указано по Казахстану (UTC+5).", body)]
+    story.extend(Paragraph(escape(report_text(f"{label}: {detail or '—'}")), body) for label, detail in fields)
+    for key, label in (("detected", "Кадр при обнаружении"), ("fixed", "Кадр при фиксации")):
+        content = frames.get(key)
+        section = [Spacer(1, 7), Paragraph(label, body)]
+        if content:
+            section.append(Image(BytesIO(content), width=doc.width, height=188, kind="proportional", hAlign="LEFT"))
+        else:
+            section.append(Paragraph("Кадр недоступен.", body))
+        story.append(KeepTogether(section))
+    story.append(Paragraph("Материал для проверки уполномоченным сотрудником.", body))
+    doc.build(story)
+    return out.getvalue()
+
+
 def pdf(table, rows, filters):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle
 
     # Register a local Unicode font. No data or fonts are fetched from a network.
-    font = "UlytauReport"
-    if font not in pdfmetrics.getRegisteredFontNames():
-        pdfmetrics.registerFont(TTFont(font, report_font()))
+    font = pdf_font()
     out = BytesIO()
     doc = SimpleDocTemplate(out, pagesize=landscape(A4), leftMargin=28, rightMargin=28,
                             topMargin=28, bottomMargin=32, title=title(table), author="Ulytau AI")
@@ -132,6 +214,10 @@ def pdf(table, rows, filters):
     story = [Paragraph(escape(title(table)), heading)]
     for key, item in metadata(table, rows, filters):
         story.append(Paragraph(escape(report_text(f"{key}: {item}")), regular))
+    if table == "violations":
+        totals, _ = violation_totals(rows)
+        for label, count in totals:
+            story.append(Paragraph(escape(f"{label}: {count}"), regular))
     story.append(Spacer(1, 14))
     # Full record data including reasons is present; text wraps across rows/pages.
     fields = columns(table)

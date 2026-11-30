@@ -37,6 +37,11 @@ class VehicleDetector:
     def available(self) -> bool:
         return self._available
 
+    def warmup(self) -> None:
+        import numpy as np
+
+        self.detect(np.zeros((self.imgsz, self.imgsz, 3), dtype=np.uint8))
+
     def detect(self, frame) -> list[Detection]:
         if not self._available:
             return []

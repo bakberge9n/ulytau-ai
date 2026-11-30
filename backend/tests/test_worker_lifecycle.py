@@ -11,7 +11,7 @@ from backend.app import config
 
 class FakeEngine:
     def __init__(self, *args):
-        self.detector = SimpleNamespace(available=True)
+        self.detector = SimpleNamespace(available=True, warmup=lambda: None)
         self.recognizer = SimpleNamespace(available=False)
         self.stats = SimpleNamespace(frames=0, vehicles_seen=0, plates_read=0)
         self.invalidations = []
@@ -79,6 +79,21 @@ def test_worker_can_read_source_and_role_from_camera_config(fake_run, caplog):
     assert fake_run.opened == ['rtsp://private-user:private-password@camera.invalid/stream']
     assert 'private-password' not in caplog.text
     assert 'private-user' not in caplog.text
+
+
+def test_live_worker_warms_detector_before_opening_video_and_without_processing_observations(fake_run):
+    called = []
+
+    def warmup():
+        assert not fake_run.opened
+        assert fake_run.engine.stats.frames == 0
+        called.append('warmed')
+
+    fake_run.engine.detector.warmup = warmup
+    with pytest.raises(SystemExit) as exc:
+        worker.run('CAM-01')
+    assert exc.value.code == 5  # The synthetic capture ends after two frames.
+    assert called == ['warmed'] and len(fake_run.opened) == 1
 
 
 def test_change_between_source_resolution_and_start_cannot_certify_old_source(fake_run, monkeypatch):
@@ -244,6 +259,19 @@ def test_preview_configures_empty_zones_without_constructing_models_or_events(fa
     assert final['state'] == 'completed'
     assert final['frames'] == 2
     assert final['detector_ready'] is False and final['ocr_ready'] is False
+
+
+def test_preview_once_closes_source_after_one_frame_without_models(fake_run, monkeypatch):
+    from backend.app import runtime
+
+    written = []
+    monkeypatch.setattr(runtime, 'write_preview', lambda camera, frame: written.append(camera) or True)
+    monkeypatch.setattr(worker, 'VisionEngine', lambda *a, **kw: pytest.fail('Preview started event engine'))
+    worker.run('CAM-01', 'recording.mp4', preview_once=True)
+    assert written == ['CAM-01'] and fake_run.cap.released
+    status = runtime.read_statuses()['CAM-01']
+    assert status['state'] == 'completed' and status['frames'] == 1
+    assert status['error_code'] == 'preview_completed'
 
 
 def test_preview_write_failure_never_reports_a_ready_preview(fake_run, monkeypatch):

@@ -193,7 +193,7 @@ def test_http_preferences_drive_exact_watchdog_recipients_without_duplicate_inci
     config.save(raw)
     for stamp, state in ((100, 'running'), (101, 'error'), (116, 'error'), (150, 'error')):
         monitoring.scan(now=stamp, statuses={'CAM-01': {'state': state, 'updated_at': stamp,
-            'source_kind': 'live', 'detector_ready': True, 'ocr_ready': True}})
+            'source_kind': 'live', 'error_code': 'stream_interrupted', 'camera_revision': runtime.camera_config_revision('CAM-01'), 'detector_ready': True, 'ocr_ready': True}})
     assert len(db.query('SELECT * FROM camera_incidents')) == 1
     jobs = db.query('SELECT * FROM notification_jobs ORDER BY channel')
     assert [(job['channel'], job['recipient_target']) for job in jobs] == [

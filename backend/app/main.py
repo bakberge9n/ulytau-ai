@@ -17,6 +17,7 @@ from . import accounts, auth, cases, config, db, evidence, monitoring, reports, 
 from .learning import active_learning
 from .notify import outbox
 from .notify import telegram_binding
+from .notify import settings as notification_routes
 from .notify.settings import NotificationSettings, WhatsAppSettings, export_admin_settings
 from .geometry import validate_polygon
 
@@ -301,6 +302,35 @@ def violations(q: str = Query(default="", max_length=100), status: str = "",
     return [public_record(row, "violations") for row in rows]
 
 
+@app.get("/api/zone-visits")
+def zone_visits(q: str = Query(default="", max_length=100), before: int | None = Query(default=None, gt=0),
+                limit: int = Query(default=30, ge=1, le=100),
+                filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
+    where, params = filters.where("first_seen_t")
+    if q:
+        term = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where += " AND plate LIKE ? ESCAPE '\\'"
+        params.append(f"%{term}%")
+    if before is not None:
+        where += " AND id < ?"
+        params.append(before)
+    rows = db.query(f"SELECT visits.*, "
+                    "(SELECT status FROM violations WHERE id=visits.violation_id) AS violation_status "
+                    f"FROM zone_visits visits WHERE {where} ORDER BY id DESC LIMIT ?", [*params, limit + 1])
+    items = rows[:limit]
+    for row in items:
+        row['duration_sec'] = (max(0, row['departed_t'] - row['first_seen_t'])
+                               if row['departed_t'] is not None else None)
+        for field, kind in (('shot_in', 'enter'), ('shot_out', 'exit')):
+            row[field] = f"/api/zone-visits/{row['id']}/evidence/{kind}" if row[field] else None
+    return {'items': items, 'next_before': items[-1]['id'] if len(rows) > limit else None}
+
+
+@app.get("/api/zone-visits/{visit_id}/evidence/{kind}")
+def zone_visit_evidence(visit_id: int, kind: str, user=Depends(require_user)):
+    return evidence_response("zone_visits", visit_id, kind)
+
+
 @app.post("/api/violations/{vid}/dismiss")
 def dismiss_violation(vid: int, data: ReviewIn, user=Depends(require_operator)):
     row = get_record("violations", vid)
@@ -341,6 +371,29 @@ def violation(vid: int, user=Depends(require_user)):
 @app.get("/api/violations/{vid}/evidence/{kind}")
 def violation_evidence(vid: int, kind: str, user=Depends(require_user)):
     return evidence_response("violations", vid, kind)
+
+
+@app.get("/api/violations/{vid}/card.pdf")
+def export_violation_card(vid: int, user=Depends(require_user)):
+    row = get_record("violations", vid)
+    frames = {}
+    for kind, field in (("detected", "shot_detect"), ("fixed", "shot_fix")):
+        if row.get(field):
+            try:
+                frames[kind] = evidence.read_jpeg(row[field])
+            except (OSError, ValueError, RuntimeError, TypeError, SyntaxError, Warning):
+                pass  # The document marks the specific frame as unavailable.
+    try:
+        confirmed_plate = cases.verified_export_plate(row, frames)
+    except cases.CaseConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    try:
+        data = reports.violation_card_pdf(row, frames, confirmed_plate=confirmed_plate)
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from None
+    return Response(data, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="violation-{vid}.pdf"',
+    })
 
 
 @app.get("/api/parkings")
@@ -434,8 +487,11 @@ def export_report(table: Literal["violations", "parkings"], format: Literal["xls
 def system_status(user=Depends(require_user)):
     config.load(force=True)
     counts = db.query("SELECT status,COUNT(*) count FROM notification_jobs GROUP BY status")
+    alerts = db.query("SELECT id,plate,plate_valid,camera_id,address,zone,fixed_t FROM violations "
+                      "WHERE status='fixed' AND fixed_t IS NOT NULL ORDER BY fixed_t DESC,id DESC LIMIT 10")
     return {"api": "ok", "workers": runtime.read_statuses(),
             "services": monitoring.service_statuses(),
+            "violation_alerts": alerts,
             "notifications": {row["status"]: row["count"] for row in counts},
             "notification_channels": {key: bool(config.get("notifications", {}).get(key + "_enabled"))
                                       for key in ("telegram", "email", "gmail", "whatsapp")}}
@@ -569,6 +625,13 @@ def public_incident(row: dict) -> dict:
                 notifications=outbox.summaries("camera_incidents", row["id"]))
 
 
+def _incident_reader_id(user) -> str:
+    account = accounts.lookup(user["sub"])
+    if account is None or not auth.claims_current(user, account):
+        raise HTTPException(401, "Требуется авторизация")
+    return account.get("legacy_id") or account["id"]
+
+
 @app.get("/api/camera-incidents")
 def camera_incidents(camera_id: str = Query(default="", max_length=64),
                      status: Literal["all", "open", "closed"] = "all",
@@ -582,14 +645,33 @@ def camera_incidents(camera_id: str = Query(default="", max_length=64),
         clauses.append("closed_t IS " + ("NULL" if status == "open" else "NOT NULL"))
     where = " AND ".join(clauses)
     total = db.query(f"SELECT COUNT(*) count FROM camera_incidents WHERE {where}", params)[0]["count"]
-    rows = db.query(f"SELECT * FROM camera_incidents WHERE {where} ORDER BY started_t DESC,id DESC LIMIT ? OFFSET ?",
-                    [*params, limit, offset])
+    reader = _incident_reader_id(user)
+    rows = db.query("SELECT i.*, r.acknowledged_t FROM camera_incidents AS i "
+                    "LEFT JOIN camera_incident_reads AS r ON r.incident_id=i.id AND r.account_id=? "
+                    f"WHERE {where} ORDER BY started_t DESC,i.id DESC LIMIT ? OFFSET ?",
+                    [reader, *params, limit, offset])
     return {"items": [public_incident(row) for row in rows], "total": total, "limit": limit, "offset": offset}
 
 
 @app.get("/api/camera-incidents/{incident_id}")
 def camera_incident(incident_id: int, user=Depends(require_user)):
-    return public_incident(get_record("camera_incidents", incident_id))
+    row = get_record("camera_incidents", incident_id)
+    reads = db.query("SELECT acknowledged_t FROM camera_incident_reads WHERE incident_id=? AND account_id=?",
+                     (incident_id, _incident_reader_id(user)))
+    return public_incident(dict(row, acknowledged_t=reads[0]["acknowledged_t"] if reads else None))
+
+
+@app.put("/api/camera-incidents/{incident_id}/read")
+def acknowledge_camera_incident(incident_id: int, user=Depends(require_user)):
+    reader = _incident_reader_id(user)
+    get_record("camera_incidents", incident_id)
+    with db.conn() as connection:
+        connection.execute("INSERT OR IGNORE INTO camera_incident_reads VALUES(?,?,?)",
+                           (incident_id, reader, time.time()))
+        acknowledged = connection.execute(
+            "SELECT acknowledged_t FROM camera_incident_reads WHERE incident_id=? AND account_id=?",
+            (incident_id, reader)).fetchone()[0]
+    return {"acknowledged_t": acknowledged}
 
 
 @app.get("/api/cameras/{camera_id}/frame")
@@ -611,7 +693,8 @@ def retry_notification(job_id: int, data: ReviewIn, user=Depends(require_admin))
     c = db.conn()
     with c:
         changed = c.execute("UPDATE notification_jobs SET status='pending',attempts=0,next_attempt_t=?,updated_t=?,last_error='' "
-                            "WHERE id=? AND status IN ('failed','uncertain')", (time.time(), time.time(), job_id)).rowcount
+                            "WHERE id=? AND source_table<>? AND status IN ('failed','uncertain')",
+                            (time.time(), time.time(), job_id, outbox.TEST_SOURCE)).rowcount
         if not changed:
             raise HTTPException(409, "Задание отсутствует или не требует повторной отправки")
         c.execute("INSERT INTO audit_log(actor,action,source_table,source_id,note,created_t) VALUES(?,?,?,?,?,?)",
@@ -789,6 +872,49 @@ def notification_settings(response: Response, user=Depends(require_admin)):
     raw, revision = config.raw_settings_snapshot()
     response.headers["ETag"] = f'"{revision}"'
     return export_admin_settings(raw.get("notifications", {}))
+
+
+class NotificationTestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipient_id: str = Field(min_length=1, max_length=64)
+    expected_target: str = Field(min_length=1, max_length=254)
+    confirmed: StrictBool
+
+
+@app.get("/api/admin/notification-tests")
+def notification_tests(response: Response, user=Depends(require_admin)):
+    raw, revision = config.raw_settings_snapshot()
+    response.headers["ETag"] = f'"{revision}"'
+    cfg = raw.get("notifications", {})
+    routes = {channel: [{"id": item["key"], "label": item["label"], "target": item["target"]}
+                        for item in notification_routes.test_routes(cfg, channel).values()]
+              for channel in notification_routes.CHANNELS}
+    return {"recipients": routes, "latest": outbox.latest_tests(),
+            "incident_link_configured": bool(outbox.public_base_url(remote=True))}
+
+
+@app.post("/api/admin/notification-tests/{channel}", status_code=202)
+def send_notification_test(channel: Literal["telegram", "gmail", "whatsapp"], payload: NotificationTestIn,
+                           if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    if not payload.confirmed:
+        raise HTTPException(422, "Подтвердите отправку одному выбранному получателю")
+    expected = required_revision(if_match)
+    raw, revision = config.raw_settings_snapshot()
+    if expected != revision:
+        raise HTTPException(412, "Настройки изменены. Обновите список получателей перед отправкой")
+    cfg = raw.get("notifications", {})
+    recipient = notification_routes.test_routes(cfg, channel).get(payload.recipient_id)
+    if recipient is None or recipient["target"] != payload.expected_target:
+        raise HTTPException(409, "Получатель изменился или отключён. Обновите настройки и выберите адресата")
+    complete, _ = notification_routes.configured_credentials(channel, cfg)
+    if not complete:
+        raise HTTPException(409, "Заполните данные отправителя в окружении служб API и notifier")
+    if channel == "whatsapp" and not WhatsAppSettings.model_validate(cfg.get("whatsapp", {})).template_name:
+        raise HTTPException(409, "Сохраните настройки одобренного шаблона WhatsApp")
+    job_id = outbox.enqueue_test(cfg, channel, recipient, user["sub"])
+    if job_id is None:
+        raise HTTPException(429, "Для этого канала уже запрошен тест. Проверьте его результат перед повтором")
+    return {"id": job_id, "status": "pending"}
 
 
 @app.put("/api/admin/notifications")

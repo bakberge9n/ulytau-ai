@@ -59,6 +59,29 @@ def test_login_and_empty_database_do_not_generate_events(client):
     assert client.get("/api/health").json()["vision_status"] == "not_reported"
 
 
+def test_visit_archive_filters_pages_and_checks_frame_authorization(client, app_state):
+    frame = app_state.frames / 'visit.jpg'
+    assert cv2.imwrite(str(frame), np.zeros((16, 16, 3), dtype=np.uint8))
+    row = dict(camera_id='CAM-01', address='Test', zone_id='z', zone='Zone', first_seen_t=100,
+               departed_t=102, exit_frame_t=103, state='departed', plate='689 BAK 20', plate_valid=1,
+               shot_in=str(frame))
+    first = db.insert('zone_visits', row)
+    second = db.insert('zone_visits', dict(row, first_seen_t=200, departed_t=207, exit_frame_t=208))
+    db.insert('zone_visits', dict(row, camera_id='CAM-02'))
+    assert client.get('/api/zone-visits').status_code == 401
+    headers = login(client)
+    params = {'camera_id': 'CAM-01', 'limit': 1, 'q': '689', 'from_t': 100, 'to_t': 300}
+    result = client.get('/api/zone-visits', headers=headers, params=params).json()
+    item, = result['items']
+    assert item['id'] == second and item['duration_sec'] == 7 and result['next_before'] == second
+    assert str(frame) not in str(result)
+    assert client.get(item['shot_in']).status_code == 401
+    assert client.get(item['shot_in'], headers=headers).content == frame.read_bytes()
+    result = client.get('/api/zone-visits', headers=headers, params=dict(params, before=second)).json()
+    assert result['items'][0]['id'] == first and result['next_before'] is None
+    assert client.get('/api/zone-visits', headers=headers, params=dict(params, q='%')).json()['items'] == []
+
+
 def test_unicode_passwords_are_verified_without_server_errors(client, monkeypatch):
     assert client.post("/api/login", json={"username": "operator", "password": "неверный пароль"}).status_code == 401
     monkeypatch.setitem(auth.USERS, "operator", "пароль-только-для-теста")

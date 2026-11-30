@@ -6,10 +6,12 @@ round-trips validate UI integration; only failure cases intercept API responses.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -34,7 +36,7 @@ def run(chromium: str | None, screenshots: Path | None):
         previews.mkdir(parents=True)
         runtime.mkdir()
         settings_path = work / "settings.json"
-        cfg = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
+        cfg = json.loads((ROOT / "backend/tests/fixtures/synthetic_settings.json").read_text(encoding="utf-8"))
         cfg["notifications"] = {"telegram_enabled": False, "email_enabled": False}
         cfg["cameras"] = [
             {"id": "CAM-Y", "address": "Synthetic yellow camera", "role": "yellow_line", "fps_process": 5},
@@ -53,7 +55,7 @@ def run(chromium: str | None, screenshots: Path | None):
                    ULYTAU_OPERATOR_PW="synthetic-operator-password-2026",
                    ULYTAU_ADMIN_PW="synthetic-admin-password-2026",
                    ULYTAU_INSPECTOR_PW="synthetic-inspector-password-2026",
-                   TELEGRAM_BOT_TOKEN="", TELEGRAM_CHAT_ID="", SMTP_PASSWORD="")
+                   TELEGRAM_BOT_TOKEN="", TELEGRAM_CHAT_ID="", SMTP_PASSWORD="", PYTHONIOENCODING="utf-8")
         frame = np.full((180, 320, 3), (35, 45, 55), dtype=np.uint8)
         cv2.putText(frame, "SYNTHETIC UI TEST", (10, 80), cv2.FONT_HERSHEY_SIMPLEX, .6, (255, 255, 255), 1)
         preview = previews / (hashlib.sha256(b"CAM-Y").hexdigest() + ".jpg")
@@ -69,10 +71,11 @@ def run(chromium: str | None, screenshots: Path | None):
             available.bind(("127.0.0.1", 0))
             port = available.getsockname()[1]
         origin = f"http://127.0.0.1:{port}"
-        with (work / "server.log").open("w+") as log:
+        with (work / "server.log").open("w+b") as log:
             server = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app",
                                        "--host", "127.0.0.1", "--port", str(port)],
-                                      cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+                                      cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                      creationflags=getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
             try:
                 for _ in range(100):
                     try:
@@ -94,7 +97,7 @@ def run(chromium: str | None, screenshots: Path | None):
                                              headers={"Authorization": "Bearer " + token})):
                     pass
                 now = int(time.time()) - 600
-                with sqlite3.connect(work / "test.sqlite3") as db:
+                with closing(sqlite3.connect(work / "test.sqlite3")) as db, db:
                     for vid, kind in ((1, "review"), (2, "fixed"), (3, "review")):
                         db.execute("INSERT INTO violations(id,plate,plate_valid,conf,gate,status,camera_id,zone,address,"
                                    "detected_t,fixed_t,shot_detect,shot_fix,hour,created_at,review_reason) "
@@ -140,7 +143,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     page.locator("#dismissRecord-note").fill("Synthetic operator review: no conclusive observation")
                     page.locator("#dismissRecord").click()
                     expect(page.locator("#recordBody")).to_contain_text("Отклонено оператором")
-                    with sqlite3.connect(work / "test.sqlite3") as db:
+                    with closing(sqlite3.connect(work / "test.sqlite3")) as db, db:
                         assert db.execute("SELECT status FROM violations WHERE id=1").fetchone()[0] == "dismissed"
                     page.locator("#closeCardButton").click()
                     checks.append("deep_link_login_and_review_decision_persisted")
@@ -165,7 +168,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     page.locator("#releaseGuard-note").fill("Synthetic fixture: empty zone independently verified")
                     page.locator("#releaseGuard").click()
                     expect(page.locator("#releaseGuard")).to_have_count(0)
-                    with sqlite3.connect(work / "test.sqlite3") as db:
+                    with closing(sqlite3.connect(work / "test.sqlite3")) as db, db:
                         assert db.execute("SELECT status FROM notification_jobs WHERE id=1").fetchone()[0] == "pending"
                         assert db.execute("SELECT status FROM violations WHERE id=2").fetchone()[0] == "fixed"
                         assert db.execute("SELECT COUNT(*) FROM episode_guards WHERE violation_id=2 AND released_t IS NULL").fetchone()[0] == 0
@@ -257,13 +260,13 @@ def run(chromium: str | None, screenshots: Path | None):
                     browser.close()
             except Exception:
                 log.seek(0)
-                print(log.read(), file=sys.stderr)
+                print(log.read().decode("utf-8", errors="replace"), file=sys.stderr)
                 raise
             finally:
-                server.terminate()
                 try:
+                    server.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGTERM)
                     server.wait(timeout=5)
-                except subprocess.TimeoutExpired:
+                except (OSError, subprocess.TimeoutExpired):
                     server.kill()
                     server.wait()
     print(json.dumps({"result": "passed", "checks": checks, "cv_models_tested": False,

@@ -19,6 +19,8 @@ class TrackState:
     fixed_t: float | None = None
     cleared_t: float | None = None
     events: list = field(default_factory=list)
+    first_in_zone_t: float | None = None
+    moved_during_cure: bool = False
 
 def update_track(ts: TrackState, in_zone: bool, stationary: bool, t: float,
                  thr_n: int, cure: int) -> list[dict]:
@@ -32,14 +34,18 @@ def update_track(ts: TrackState, in_zone: bool, stationary: bool, t: float,
         ts.detected_t = None
         ts.fixed_t = None
         ts.cleared_t = None
+        ts.moved_during_cure = False
 
-    # Only an observed departure establishes cure. Image-plane motion while
-    # inside the zone is handled as uncertainty by VisionEngine.
+    # An exit first seen after the deadline leaves the deadline unobserved.
     if not in_zone:
         if ts.state == VState.DETECTED:
-            ts.state = VState.CURED
-            ts.cleared_t = t
-            new_events.append({"type": "cured", "track_id": ts.track_id, "t": t})
+            if ts.detected_t is not None and t - ts.detected_t <= cure:
+                ts.state = VState.CURED
+                ts.cleared_t = t
+                new_events.append({"type": "cured", "track_id": ts.track_id, "t": t})
+            else:
+                ts.state = VState.REVIEW
+                new_events.append({"type": "review", "track_id": ts.track_id, "t": t})
         elif ts.state in (VState.DWELLING,):
             ts.state = VState.MOVING
             ts.zone_entered_t = None
@@ -60,6 +66,7 @@ def update_track(ts: TrackState, in_zone: bool, stationary: bool, t: float,
         ts.detected_t = None
         ts.fixed_t = None
         ts.cleared_t = None
+        ts.moved_during_cure = False
 
     if ts.state == VState.DWELLING:
         entered = ts.zone_entered_t if ts.zone_entered_t is not None else t

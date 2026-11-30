@@ -59,6 +59,28 @@ def test_existing_backup_is_never_overwritten(tmp_path, app_state):
         writer.close()
 
 
+def test_zone_visit_backup_and_restore_remap_both_frames(tmp_path, app_state):
+    from contextlib import closing
+    from backend.app import db
+    from scripts.restore_instance import restore_backup
+
+    shots = [app_state.frames / name for name in ('enter.jpg', 'exit.jpg')]
+    for shot in shots:
+        shot.write_bytes(shot.name.encode())
+    db.insert('zone_visits', {'camera_id': 'CAM-01', 'zone_id': '1', 'zone': 'Test', 'first_seen_t': 10,
+                             'departed_t': 13, 'exit_frame_t': 14, 'state': 'departed',
+                             'shot_in': str(shots[0]), 'shot_out': str(shots[1])})
+    backup, restored = tmp_path / 'backup-visit', tmp_path / 'restored-visit'
+    result = create_backup(backup, database=app_state.db_path, frames=app_state.frames,
+                           configuration=app_state.config_path)
+    assert result['complete'] and len(result['evidence']) == 2
+    assert restore_backup(backup, restored)['evidence_files'] == 2
+    with closing(sqlite3.connect(restored / 'data' / 'ulytau.db')) as conn:
+        inward, outward = conn.execute('SELECT shot_in,shot_out FROM zone_visits').fetchone()
+    assert [Path(inward).read_bytes(), Path(outward).read_bytes()] == [b'enter.jpg', b'exit.jpg']
+    assert Path(inward).parent == Path(outward).parent == restored / 'data' / 'frames'
+
+
 def test_missing_evidence_is_reported_as_incomplete(tmp_path, app_state):
     writer, source, frames, shot = source_database(tmp_path)
     shot.unlink()
@@ -353,17 +375,74 @@ def test_legacy_manifest_cannot_smuggle_unchecksummed_accounts(tmp_path, app_sta
         writer.close()
 
 
-def test_fresh_initialization_does_not_clone_managed_template_accounts(tmp_path, monkeypatch, backup_accounts_store):
+def test_fresh_initialization_does_not_clone_working_instance(tmp_path, monkeypatch, backup_accounts_store):
     from scripts import init_instance
     template = tmp_path / 'template'
     (template / 'config').mkdir(parents=True)
-    original = {'accounts': backup_accounts_store, 'zones': [], 'notifications': {}}
+    original = {'accounts': backup_accounts_store, 'zones': [{'id': 'private-zone'}],
+                'notifications': {'telegram_chat_id': '123'},
+                'cameras': [{'id': 'PRIVATE', 'stream_url': 'rtsp://private.invalid/live'}]}
     (template / 'config/settings.json').write_text(json.dumps(original), encoding='utf-8')
     monkeypatch.setattr(init_instance, 'PROJECT_ROOT', template)
     target = tmp_path / 'fresh'
     init_instance.initialize(target, 'http://127.0.0.1:8000')
-    assert 'accounts' not in json.loads((target / 'config/settings.json').read_bytes())
-    assert json.loads((template / 'config/settings.json').read_bytes())['accounts'] == backup_accounts_store
+    initialized = json.loads((target / 'config/settings.json').read_bytes())
+    assert 'accounts' not in initialized
+    assert initialized['zones'] == []
+    assert initialized['notifications'] == dict(telegram_enabled=False, gmail_enabled=False,
+                                                email_enabled=False, whatsapp_enabled=False)
+    assert [item['stream_url'] for item in initialized['cameras']] == ['ENV:CAM01_SOURCE', 'ENV:CAM02_SOURCE']
+    assert not initialized['cameras'][1]['enabled']
+    assert json.loads((template / 'config/settings.json').read_bytes()) == original
+
+
+def test_preflight_matches_live_worker_and_first_frame_modes(app_state, tmp_path, monkeypatch):
+    from scripts.preflight import inspect
+
+    monkeypatch.setenv('ULYTAU_RUNTIME', str(tmp_path / 'runtime'))
+    camera = app_state.settings['cameras'][0]
+    camera_id = camera['id']
+    camera['stream_url'] = 'ENV:TEST_CAMERA_SOURCE'
+    app_state.settings['zones'] = []
+    app_state.config_path.write_text(json.dumps(app_state.settings), encoding='utf-8')
+    monkeypatch.setenv('TEST_CAMERA_SOURCE', 'rtsp://user:secret@camera.invalid/live')
+    preview = inspect(camera_id=camera_id, require_live=True, preview_only=True)
+    assert preview['ok'] and not preview['camera_connection_tested']
+    assert 'secret' not in json.dumps(preview)
+    live = inspect(camera_id=camera_id, require_live=True)
+    assert not live['ok'] and any(item['check'] == 'camera_configuration' and not item['ok'] for item in live['checks'])
+    monkeypatch.setenv('TEST_CAMERA_SOURCE', str(tmp_path / 'recording.mp4'))
+    wrong_source = inspect(camera_id=camera_id, require_live=True, preview_only=True)
+    assert not wrong_source['ok']
+
+
+@pytest.mark.parametrize('url, expected', [('http://127.0.0.1:8000', False),
+                                           ('https://guard.example/guard', False),
+                                           ('https://guard.example/', True)])
+def test_defense_preflight_requires_operator_origin(app_state, tmp_path, monkeypatch, url, expected):
+    from scripts.preflight import inspect
+
+    monkeypatch.setenv('ULYTAU_RUNTIME', str(tmp_path / 'runtime'))
+    monkeypatch.setenv('ULYTAU_PUBLIC_URL', url)
+    result = inspect(require_public_url=True)
+    assert next(item for item in result['checks'] if item['check'] == 'operator_url')['ok'] is expected
+
+
+def test_defense_preflight_requires_enabled_route_for_violation_topic(app_state, tmp_path, monkeypatch):
+    from scripts.preflight import inspect
+
+    monkeypatch.setenv('ULYTAU_RUNTIME', str(tmp_path / 'runtime'))
+    monkeypatch.setenv('TELEGRAM_BOT_TOKEN', '123456:synthetic')
+    recipient = {'id': 'test-route', 'label': 'Test', 'target': '123456789', 'enabled': True,
+                 'topics': ['camera_offline']}
+    app_state.settings['notifications'] = {'telegram_enabled': True, 'recipients': {'telegram': [recipient]}}
+    app_state.config_path.write_text(json.dumps(app_state.settings), encoding='utf-8')
+    result = inspect(require_violation_notifications=True)
+    assert not next(item for item in result['checks'] if item['check'] == 'violation_notifications')['ok']
+    recipient['topics'].append('violations')
+    app_state.config_path.write_text(json.dumps(app_state.settings), encoding='utf-8')
+    result = inspect(require_violation_notifications=True)
+    assert next(item for item in result['checks'] if item['check'] == 'violation_notifications')['ok']
 
 
 def test_initialization_preserves_existing_restored_accounts(tmp_path, backup_accounts_store):
