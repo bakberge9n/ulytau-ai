@@ -76,6 +76,8 @@ def run(chromium: str | None, screenshots: Path | None):
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(origin)
+                    expect(page.locator("#username")).to_have_value("")
+                    page.locator("#username").fill("operator")
                     page.locator("#password").fill("неверный пароль")
                     page.locator("#loginButton").click()
                     expect(page.locator("#loginError")).to_be_visible()

@@ -77,18 +77,25 @@ jobs:
       - name: Install browser test dependencies
         run: python -m pip install -r requirements-ui.txt
       - name: Prepare Chromium for the isolated test
+        id: chromium
         run: python -m playwright install --with-deps chromium
       - name: Check login, records, evidence, filters, errors and expiry
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         run: python scripts/check_live_ui.py --screenshots data/ui-qa
       - name: Check exports, zones, review actions and worker telemetry
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         run: python scripts/check_release_ui.py --screenshots data/ui-qa
       - name: Check unique cases, camera incidents, roles, recipients and map fallback
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         run: python scripts/check_fleet_ui.py --screenshots data/ui-qa
       - name: Check team directory, preferences, revocation and Telegram binding UI
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         run: python scripts/check_team_ui.py --screenshots data/ui-qa
       - name: Check individual accounts and role workspaces
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         run: python scripts/check_accounts_ui.py --screenshots data/ui-qa
       - name: Check Ulytau regional map and camera administration
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         run: python scripts/check_regional_map_ui.py --screenshots data/ui-qa
       - name: Retain synthetic UI screenshots for visual review
         if: always()
