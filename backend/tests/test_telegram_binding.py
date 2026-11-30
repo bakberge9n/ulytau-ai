@@ -387,7 +387,7 @@ def test_service_round_trip_persists_hash_then_binds_once_and_clears_pending(app
     assert public["status"] == "pending" and started_revision != revision
     private, _ = team.telegram_context(identifier)
     assert private["pending"] and private["binding"] is None
-    assert code not in app_state.config_path.read_text()
+    assert code not in app_state.config_path.read_text(encoding="utf-8")
     exported, _ = team.snapshot()
     assert "nonce_hash" not in json.dumps(exported) and "credential_fingerprint" not in json.dumps(exported)
     provider[0]["getUpdates"] = [update(code, date=int(time.time()))]

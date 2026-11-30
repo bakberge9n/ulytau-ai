@@ -334,7 +334,8 @@ def test_pending_private_username_never_routes_and_binding_exports_no_proof_secr
     identifier, link, revision = start_link(app_state, monkeypatch)
     raw = config.raw_settings()["notifications"]
     nonce = parse_qs(urlsplit(link["url"]).query)["start"][0]
-    assert nonce not in app_state.config_path.read_text() and TOKEN not in app_state.config_path.read_text()
+    persisted = app_state.config_path.read_text(encoding="utf-8")
+    assert nonce not in persisted and TOKEN not in persisted
     public = team.snapshot()[0]
     assert public["members"][0]["telegram"]["status"] == "link_pending"
     assert "nonce_hash" not in json.dumps(public) and "credential_fingerprint" not in json.dumps(public)
