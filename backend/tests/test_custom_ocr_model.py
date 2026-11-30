@@ -13,8 +13,12 @@ def model_calls(monkeypatch):
     calls = []
     monkeypatch.delenv("ULYTAU_OCR_MODEL_PATH", raising=False)
     monkeypatch.delenv("ULYTAU_OCR_CONFIG_PATH", raising=False)
+    def session_options():
+        entries = {}
+        return SimpleNamespace(entries=entries, add_session_config_entry=entries.__setitem__)
+
     monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(
-        disable_telemetry_events=lambda: None, SessionOptions=SimpleNamespace))
+        disable_telemetry_events=lambda: None, SessionOptions=session_options))
     monkeypatch.setitem(sys.modules, "fast_alpr", SimpleNamespace(ALPR=lambda **kw: calls.append(kw) or object()))
     monkeypatch.setitem(sys.modules, "easyocr", SimpleNamespace(Reader=lambda *a, **kw: calls.append("fallback")))
     monkeypatch.setattr(alpr, "configure_model_cache", lambda: None)
@@ -86,3 +90,4 @@ def test_cpu_plate_models_use_bounded_session_threads(model_calls):
         session = model_calls[0][option]
         assert session.intra_op_num_threads == 2
         assert session.inter_op_num_threads == 1
+        assert session.entries["session.intra_op.allow_spinning"] == "0"

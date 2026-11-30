@@ -264,16 +264,21 @@ class VisionEngine:
             legacy_zone = guard["zone_id"].startswith("legacy:") and zone is not None and (
                 guard["zone_id"] == "legacy:*" or guard["zone_id"] == "legacy:" + zone.id)
             same_place = legacy_zone or iou(box, guard["box"]) >= .15
-            if same_plate or same_place:
+            # Spatial overlap establishes a binding inside the monitored zone.
+            if same_plate or (zone is not None and same_place):
                 bound.add(guard_id)
         if not bound:
             return False
         # A previously ambiguous occurrence does not become a fresh automatic
         # event. Retain its guard until a visible departure or admin decision.
-        if zone is None:
+        owners = self._violation_rows.values()
+        releasable = {guard_id for guard_id in bound
+                      if zone is None and self._guards[guard_id]['violation_id'] not in owners}
+        if releasable:
             since = self._outside_since.setdefault(track_id, t)
             if t - since >= 1.0:
-                for guard_id in list(bound):
+                # Only the owner may establish departure while it is tracked.
+                for guard_id in releasable:
                     self._release_guard(guard_id, t)
                 self._outside_since.pop(track_id, None)
         else:
@@ -294,13 +299,14 @@ class VisionEngine:
         self.stats.frames += 1
         W, H = self._frame_wh(frame)
         events: list[dict] = []
+        yellow_line = self.role == "yellow_line"
         camera = next((cam for cam in config.get("cameras", []) if cam["id"] == self.camera_id), {})
         fps = float(camera.get("fps_process", 5))
         max_gap = max(2.0, 3.0 / fps)
         if self._last_process_t is not None and t - self._last_process_t > max_gap:
             events += self.invalidate("observation_gap", t)
         self._last_process_t = t
-        if self.role == "yellow_line" and (self._guards_checked_t is None or t - self._guards_checked_t >= 5):
+        if yellow_line and (self._guards_checked_t is None or t - self._guards_checked_t >= 5):
             self._refresh_guards(t=t)
 
         detections = self.detector.detect(frame) if frame is not None else []
@@ -320,8 +326,17 @@ class VisionEngine:
             self._last_seen[track_id] = t
             self._boxes[track_id] = (box[0] / W, box[1] / H, box[2] / W, box[3] / H)
             nx, ny = (box[0] + box[2]) / (2 * W), box[3] / H
+            zone = self.zoneset.which(self.camera_id, nx, ny, kind="forbidden") if yellow_line else None
+            # Outside tracks still supply evidence for an observed departure
+            # or guard recovery. Other visible vehicles do not need OCR.
+            needs_plate = (not yellow_line or zone is not None or bool(self._guards)
+                           or track_id in self._zone_visits or track_id in self._zone_ids)
             reading = PlateReading(None, None, 0.0)
-            if frame is not None:
+            if not needs_plate:
+                # A tracker may reuse the same ID outside the monitored area.
+                self.voter.drop(track_id)
+                self._identity_candidates.pop(track_id, None)
+            elif frame is not None:
                 crop = self._crop(frame, box)
                 if crop is not None and getattr(crop, "size", 0):
                     reading = self.recognizer.read(crop)
@@ -364,8 +379,7 @@ class VisionEngine:
             trk = self.tracker.get(track_id)
             stationary = trk.stationary(config.get("yellow_line.motion_px_threshold", 6)) if trk else False
             self._last_plate[track_id] = (plate, conf)
-            if self.role == "yellow_line":
-                zone = self.zoneset.which(self.camera_id, nx, ny, kind="forbidden")
+            if yellow_line:
                 self._record_zone_observation(track_id, zone, t, frame, plate, observation_guard)
                 if self._blocked_by_guard(track_id, self._boxes[track_id], zone, plate, conf, nvotes, t):
                     continue

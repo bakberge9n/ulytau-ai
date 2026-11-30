@@ -45,6 +45,7 @@ class PlateRecognizer:
             # host-wide thread pool for every model when workers share a CPU.
             sessions.intra_op_num_threads = 2
             sessions.inter_op_num_threads = 1
+            sessions.add_session_config_entry("session.intra_op.allow_spinning", "0")
             options = {"detector_model": detector_model, "ocr_model": ocr_model,
                        "detector_sess_options": sessions, "ocr_sess_options": sessions}
             if paths:

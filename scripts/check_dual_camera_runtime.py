@@ -28,6 +28,7 @@ from scripts.init_instance import initialize
 
 FPS_IN = 10
 FPS_PROCESS = 2
+RECOVERY_AFTER_S = 10
 START = time.monotonic()
 TRACE = []
 CAMERAS = {
@@ -189,7 +190,7 @@ def run(private, inputs, models):
         cfg['zones'] = [{'id': camera, 'camera_id': camera, 'kind': 'forbidden', 'name': camera,
                          'polygon': case['zone']} for camera, case in CAMERAS.items()]
         cfg['monitoring'] = {'enabled': True, 'stale_after_sec': 30, 'failure_after_sec': 15,
-                             'startup_grace_sec': 180, 'recovery_after_sec': 10}
+                             'startup_grace_sec': 180, 'recovery_after_sec': RECOVERY_AFTER_S}
         assert cfg['yellow_line']['threshold_n_sec'] == 120 and cfg['yellow_line']['cure_sec'] == 60
         cfg_path.write_text(json.dumps(cfg), encoding='utf-8')
 
@@ -305,15 +306,18 @@ def run(private, inputs, models):
             return state_a and good('MEVA-A')
         wait_for(recovered_a, 35, 'both cameras healthy after recovery')
         [recovered] = incidents()
-        assert recovered['id'] == incident['id'] and recovered['closed_t'] is not None
-        mark('one_incident_closed')
+        assert recovered['id'] == incident['id'] and recovered['close_reason'] == 'recovered'
+        assert recovered['closed_t'] is not None and recovered['recovered_t'] is not None
+        recovery_interval = recovered['closed_t'] - recovered['recovered_t']
+        assert recovery_interval >= RECOVERY_AFTER_S
+        mark('one_incident_closed', recovery_interval_s=round(recovery_interval, 3))
         active = list(load_workers(fleet).values())
         stop(fleet)
         assert fleet.returncode == 0 and not any(p.is_running() for p in active)
         mark('fleet_stopped_all_children')
         checks = db_check(private / 'data/ulytau.db')
         assert checks == {'sqlite': 'ok', 'notification_jobs': 0, 'fixed_violations': 0}
-        return {'status': 'passed', 'commit': subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(),
+        return {'status': 'passed', 'commit': subprocess.check_output(['git','rev-parse','HEAD'], cwd=ROOT, text=True).strip(),
             'source_mode': 'distinct MEVA file excerpts looped over isolated localhost MJPEG; source time for live runtime',
             'attribution': 'MEVA, Kitware / IARPA, CC BY 4.0, https://mevadata.org/resources/MEVA-data-license.txt',
             'input_fps': FPS_IN, 'requested_fps_each': FPS_PROCESS, 'physical_cpu_cores': psutil.cpu_count(logical=False),

@@ -115,6 +115,63 @@ def test_archive_reuses_one_frame_per_observation_and_preserves_a_late_plate(sce
         {'plate': '689 BAK 20', 'plate_valid': 1}, {'plate': '689 BAK 20', 'plate_valid': 1}]
 
 
+def test_unrelated_vehicles_outside_the_zone_do_not_use_ocr_budget(scene, monkeypatch):
+    engine, detector, reader, frame, _ = scene
+    engine.zoneset = ZoneSet([Zone('z', 'Test zone', 'forbidden',
+                              [[.11, .1], [.8, .1], [.8, .9], [.11, .9]], 'TEST')])
+    distractor = (1050, 300, 1240, 400)
+    monkeypatch.setattr(detector, 'detect', lambda frame: [
+        Detection('car', .99, box) for box in (distractor, detector.box) if box is not None])
+    reads = []
+    read = reader.read
+
+    def account_for_read(crop):
+        reads.append(crop.shape[1])
+        return read(crop)
+
+    monkeypatch.setattr(reader, 'read', account_for_read)
+    detector.box = None
+    engine.process(frame, t=0)
+    assert reads == []
+    detector.box = (100, 300, 200, 400)
+    observe(scene, 1, 3)
+    detector.box = (80, 300, 180, 400)
+    observe(scene, 4, 6)
+    assert reads == [100] * 5
+    assert db.query('SELECT state,plate,first_seen_t,departed_t FROM zone_visits') == [
+        {'state': 'departed', 'plate': '689 BAK 20', 'first_seen_t': 1, 'departed_t': 4}]
+    reader.plate = None
+    detector.box = (100, 300, 200, 400)
+    observe(scene, 7, 8)
+    assert db.query('SELECT plate,plate_valid,state FROM zone_visits ORDER BY id') == [
+        {'plate': '689 BAK 20', 'plate_valid': 1, 'state': 'departed'},
+        {'plate': '', 'plate_valid': 0, 'state': 'observing'}]
+
+
+@pytest.mark.parametrize('owner_lost', [False, True])
+def test_an_outside_neighbor_does_not_prove_the_guarded_vehicle_departed(scene, monkeypatch, owner_lost):
+    engine, detector, reader, _, _ = scene
+    engine.zoneset = ZoneSet([Zone('z', 'Test zone', 'forbidden',
+                              [[.11, .1], [.8, .1], [.8, .9], [.11, .9]], 'TEST')])
+    owner_box = (100, 300, 220, 400)
+    monkeypatch.setattr(detector, 'detect', lambda frame: [
+        Detection('car', .99, box) for box in ((5, 300, 265, 400), owner_box) if box is not None])
+
+    def different_plates(crop):
+        plate = '689 BAK 20' if crop.shape[1] == 120 else '123 XYZ 20'
+        return PlateReading(plate, plate, .95)
+
+    monkeypatch.setattr(reader, 'read', different_plates)
+    events = observe(scene, 0, 120)
+    if owner_lost:
+        owner_box = None
+    events += observe(scene, 121, 180)
+    expected = 'review' if owner_lost else 'fixed'
+    assert [(event['type'], event['id']) for event in events] == [('detected', 1), (expected, 1)]
+    assert db.query('SELECT violation_id,released_t FROM episode_guards') == [
+        {'violation_id': 1, 'released_t': None}]
+
+
 @pytest.mark.parametrize("outside_t, expected", [(179.75, "cured"), (180.25, "review")])
 def test_departure_uses_first_confirmed_outside_time(scene, outside_t, expected):
     engine, detector, _, frame, _ = scene
