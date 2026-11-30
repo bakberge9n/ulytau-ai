@@ -5,7 +5,22 @@ from pathlib import Path
 _DB_PATH = Path(os.environ.get("ULYTAU_DB",
                Path(__file__).resolve().parents[2] / "data" / "ulytau.db"))
 _local = threading.local()
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+NOTIFICATION_TABLE = """
+CREATE TABLE IF NOT EXISTS notification_jobs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_table TEXT NOT NULL, source_id INTEGER NOT NULL, channel TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+  text TEXT NOT NULL, image_path TEXT NOT NULL DEFAULT '',
+  next_attempt_t REAL NOT NULL, created_t REAL NOT NULL, updated_t REAL NOT NULL,
+  last_error TEXT NOT NULL DEFAULT '', delivered_t REAL,
+  topic TEXT NOT NULL DEFAULT '', recipient_key TEXT NOT NULL DEFAULT 'legacy',
+  recipient_target TEXT NOT NULL DEFAULT '', recipient_label TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL DEFAULT '{}', snapshot_version INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(source_table, source_id, topic, channel, recipient_key)
+);
+"""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS violations(
@@ -34,16 +49,6 @@ CREATE TABLE IF NOT EXISTS episode_guards(
   violation_id INTEGER NOT NULL UNIQUE, updated_t REAL NOT NULL, released_t REAL
 );
 CREATE INDEX IF NOT EXISTS idx_episode_guards_camera ON episode_guards(camera_id);
-CREATE TABLE IF NOT EXISTS notification_jobs(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  source_table TEXT NOT NULL, source_id INTEGER NOT NULL, channel TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
-  text TEXT NOT NULL, image_path TEXT NOT NULL DEFAULT '',
-  next_attempt_t REAL NOT NULL, created_t REAL NOT NULL, updated_t REAL NOT NULL,
-  last_error TEXT NOT NULL DEFAULT '', delivered_t REAL,
-  UNIQUE(source_table, source_id, channel)
-);
-CREATE INDEX IF NOT EXISTS idx_notification_due ON notification_jobs(status,next_attempt_t);
 CREATE TABLE IF NOT EXISTS audit_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   actor TEXT NOT NULL, action TEXT NOT NULL, source_table TEXT NOT NULL,
@@ -51,9 +56,51 @@ CREATE TABLE IF NOT EXISTS audit_log(
 );
 CREATE INDEX IF NOT EXISTS idx_violations_period ON violations(camera_id,detected_t);
 CREATE INDEX IF NOT EXISTS idx_parkings_period ON parkings(camera_id,enter_t);
-"""
+CREATE TABLE IF NOT EXISTS camera_health(
+  camera_id TEXT PRIMARY KEY,
+  first_seen_t REAL NOT NULL, state TEXT NOT NULL DEFAULT 'starting',
+  last_healthy_t REAL, unhealthy_since REAL, recovery_since REAL,
+  incident_id INTEGER, reason TEXT NOT NULL DEFAULT '', updated_t REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS camera_incidents(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  camera_id TEXT NOT NULL, address TEXT NOT NULL DEFAULT '',
+  started_t REAL NOT NULL, detected_t REAL NOT NULL, last_healthy_t REAL,
+  reason TEXT NOT NULL, recovered_t REAL, closed_t REAL,
+  close_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_camera_incident_open ON camera_incidents(camera_id) WHERE closed_t IS NULL;
+CREATE INDEX IF NOT EXISTS idx_camera_incident_time ON camera_incidents(camera_id,started_t DESC,id DESC);
+CREATE TABLE IF NOT EXISTS service_heartbeats(
+  name TEXT PRIMARY KEY, updated_t REAL NOT NULL, state TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS notification_batches(
+  source_table TEXT NOT NULL, source_id INTEGER NOT NULL,
+  topic TEXT NOT NULL, created_t REAL NOT NULL,
+  PRIMARY KEY(source_table,source_id,topic)
+);
+""" + NOTIFICATION_TABLE
 
-_TABLES = {"violations", "parkings", "corrections", "episode_guards", "notification_jobs", "audit_log"}
+_TABLES = {"violations", "parkings", "corrections", "episode_guards", "notification_jobs", "audit_log",
+           "camera_incidents", "camera_health", "service_heartbeats"}
+
+
+def _migrate_notifications(c: sqlite3.Connection) -> None:
+    columns = {row[1] for row in c.execute('PRAGMA table_info(notification_jobs)')}
+    if 'snapshot_version' not in columns:
+        # The v2 UNIQUE key cannot represent several recipients on a platform.
+        # Rebuild in this transaction, preserving row IDs, history and sequence.
+        sequence = c.execute("SELECT seq FROM sqlite_sequence WHERE name='notification_jobs'").fetchone()
+        sequence = sequence[0] if sequence else 0
+        c.execute('ALTER TABLE notification_jobs RENAME TO notification_jobs_v2')
+        c.execute(NOTIFICATION_TABLE)
+        old = ('id,source_table,source_id,channel,status,attempts,text,image_path,'
+               'next_attempt_t,created_t,updated_t,last_error,delivered_t')
+        c.execute(f'INSERT INTO notification_jobs({old}) SELECT {old} FROM notification_jobs_v2')
+        c.execute('DROP TABLE notification_jobs_v2')
+        c.execute("UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name='notification_jobs'", (sequence,))
+    c.execute('CREATE INDEX IF NOT EXISTS idx_notification_due ON notification_jobs(status,next_attempt_t)')
 
 
 def _migrate(c: sqlite3.Connection) -> None:
@@ -61,6 +108,7 @@ def _migrate(c: sqlite3.Connection) -> None:
     # Serialize first startup by API and workers to prevent duplicate ALTERs.
     c.execute("BEGIN IMMEDIATE")
     try:
+        _migrate_notifications(c)
         for table, additions in {
             "violations": {"review_reason": "TEXT NOT NULL DEFAULT ''"},
             "parkings": {"status": "TEXT NOT NULL DEFAULT 'completed'", "review_reason": "TEXT NOT NULL DEFAULT ''"},
@@ -88,6 +136,8 @@ def conn() -> sqlite3.Connection:
             c.execute("PRAGMA busy_timeout=15000")
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
+            from .cases import SCHEMA_SQL
+            c.executescript(SCHEMA_SQL)
             _migrate(c)
         except Exception:
             c.close()

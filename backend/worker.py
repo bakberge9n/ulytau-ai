@@ -99,12 +99,15 @@ def build_zoneset() -> ZoneSet:
 
 def resolve_camera(camera_id: str, source: str | None = None,
                    role: str | None = None, *, require_live: bool = False,
-                   preview_only: bool = False):
-    cfg = config.load(force=True)
+                   preview_only: bool = False, include_revision: bool = False):
+    cfg, raw = config.load_snapshot()
+    revision = runtime.camera_config_revision(camera_id, raw=raw)
     matching = [c for c in cfg.get("cameras", []) if c.get("id") == camera_id]
     if len(matching) != 1:
         raise ValueError("Укажите одну настроенную camera / камеру")
     camera = matching[0]
+    if not camera.get('enabled', True) or camera.get('maintenance', False):
+        raise ValueError("Камера отключена или переведена на обслуживание")
     chosen_role = role or camera.get("role")
     if chosen_role not in {"yellow_line", "parking"} or chosen_role != camera.get("role"):
         raise ValueError("Роль worker должна совпадать с ролью настроенной камеры")
@@ -134,7 +137,8 @@ def resolve_camera(camera_id: str, source: str | None = None,
     if preview_only:
         # A real first frame is needed before any camera-specific polygon can
         # be drawn. Preview mode never constructs the event engine.
-        return chosen_source, chosen_role, fps_process
+        result = (chosen_source, chosen_role, fps_process)
+        return (*result, revision) if include_revision else result
     zones = [z for z in cfg.get("zones", []) if z.get("camera_id") == camera_id and z.get("kind") == kind]
     if not zones:
         raise ValueError("Для камеры нет настроенной зоны соответствующего типа")
@@ -152,7 +156,8 @@ def resolve_camera(camera_id: str, source: str | None = None,
         if abs(area) < 1e-9:
             raise ValueError("Зона камеры имеет нулевую площадь")
         validate_polygon(polygon)
-    return chosen_source, chosen_role, fps_process
+    result = (chosen_source, chosen_role, fps_process)
+    return (*result, revision) if include_revision else result
 
 
 def run(camera_id: str, source: str | None = None, role: str | None = None,
@@ -160,18 +165,18 @@ def run(camera_id: str, source: str | None = None, role: str | None = None,
         preview_only: bool = False):
     if preview_only and (simulate_time or accel != 1.0):
         raise ValueError("Предпросмотр не использует симуляцию времени")
-    source, role, fps_process = resolve_camera(camera_id, source, role,
-                                              require_live=require_live, preview_only=preview_only)
+    source, role, fps_process, revision = resolve_camera(camera_id, source, role,
+        require_live=require_live, preview_only=preview_only, include_revision=True)
     auth.validate_configuration()
     live = _is_live_source(source)
     FrameClock(live=live, epoch_anchor=0.0, accel=accel, simulate_time=simulate_time)
     with runtime.camera_lock(camera_id):
         _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time,
-                    preview_only=preview_only)
+                    preview_only=preview_only, started_revision=revision)
 
 
 def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time,
-                *, preview_only=False):
+                *, preview_only=False, started_revision=None):
     engine = None
     cap = None
     live_capture = None
@@ -180,7 +185,7 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
     max_frame_age = max(2.0, 3.0 / fps_process)
     state, reason = "error", "processing_failed"
     processed_frames = 0
-    started_revision = runtime.config_revision()
+    started_revision = runtime.camera_config_revision(camera_id) if started_revision is None else started_revision
     runtime.write_status(camera_id, "initializing")
 
     def capture_status():
@@ -196,6 +201,9 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
         return result
 
     try:
+        if runtime.camera_config_revision(camera_id) != started_revision:
+            state, reason = 'config_changed', 'config_changed'
+            raise SystemExit(6)
         # Native FFmpeg errors can include source URLs. Our own errors use codes.
         os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
         os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
@@ -260,7 +268,7 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
         while True:
             # Small raw JSON file; checking before every read also catches rapid
             # file processing. A restart is safer than retaining old zone timers.
-            if runtime.config_revision() != started_revision:
+            if runtime.camera_config_revision(camera_id) != started_revision:
                 state, reason = "config_changed", "config_changed"
                 logger.warning("[%s] Настройки изменены; требуется новый запуск worker.", camera_id)
                 raise SystemExit(6)
@@ -295,7 +303,7 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
                     logger.error("[%s] Недостоверная временная шкала источника", camera_id)
                     raise SystemExit(4)
                 def live_guard():
-                    if runtime.config_revision() != started_revision:
+                    if runtime.camera_config_revision(camera_id) != started_revision:
                         raise LiveCaptureError('config_changed')
                     live_capture.assert_fresh(current_packet, max_age=max_frame_age)
 
@@ -372,6 +380,8 @@ def main():
                     help="Явно включить симуляцию времени для локального видеофайла")
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda signum, frame: (_ for _ in ()).throw(KeyboardInterrupt()))
+    if hasattr(signal, 'SIGBREAK'):
+        signal.signal(signal.SIGBREAK, lambda signum, frame: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
         run(a.camera, a.source, a.role, a.accel, a.simulate_time,
             require_live=a.require_live_source, preview_only=a.preview_only)

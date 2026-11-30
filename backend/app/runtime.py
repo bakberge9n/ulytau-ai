@@ -52,6 +52,37 @@ def config_revision() -> str:
     return hashlib.sha256(config._CONFIG_PATH.read_bytes()).hexdigest()
 
 
+def camera_config_revision(camera_id: str, *, raw: dict | None = None) -> str:
+    """Only changes affecting this camera's evidence reset its observation.
+
+    Notification recipients, coordinates and unrelated cameras are hot-editable.
+    Hash raw references; credentials and private stream URLs never leave here.
+    """
+    raw = config.raw_settings() if raw is None else raw
+    camera = next((item for item in raw.get('cameras', []) if item['id'] == camera_id), None)
+    if camera is None:
+        return 'removed'
+    processing_camera = {'enabled': True, 'maintenance': False, 'fps_process': 5,
+                         **{key: value for key, value in camera.items()
+                            if key not in {'latitude', 'longitude', 'monitoring_enabled'}}}
+    data = {'camera': processing_camera,
+            'zones': [zone for zone in raw.get('zones', []) if zone.get('camera_id') == camera_id],
+            'recognition': raw.get('recognition', {}),
+            'policy': raw.get(camera.get('role', ''), {})}
+    def canonical(value):
+        # Pydantic may serialize 5 as 5.0. Equal numeric policy values must not
+        # interrupt a camera merely because a metadata form was round-tripped.
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        if isinstance(value, dict):
+            return {key: canonical(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [canonical(item) for item in value]
+        return value
+    return hashlib.sha256(json.dumps(canonical(data), sort_keys=True, ensure_ascii=False,
+                                    separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+
+
 def write_status(camera_id: str, state: str, *, frames: int = 0,
                  detector_ready: bool = False, ocr_ready: bool = False,
                  error_code: str | None = None, now: float | None = None,
@@ -84,15 +115,17 @@ def write_status(camera_id: str, state: str, *, frames: int = 0,
             os.unlink(temporary)
 
 
-def read_statuses(*, now: float | None = None, stale_after: float = 30.0) -> dict:
+def read_statuses(*, now: float | None = None, stale_after: float = 30.0,
+                  camera_ids: list[str] | None = None) -> dict:
     timestamp = time.time() if now is None else now
     result = {}
-    for camera in config.get('cameras', []):
-        camera_id = camera['id']
+    ids = [camera['id'] for camera in config.get('cameras', [])] if camera_ids is None else camera_ids
+    for camera_id in ids:
         empty = {'camera_id': camera_id, 'state': 'not_started', 'last_state': None,
                  'updated_at': None, 'frames': 0, 'detector_ready': False,
                  'ocr_ready': False, 'error_code': None}
         empty.update(_capture_fields(None, None, None, None, None, None))
+        empty['reported_frame_age_seconds'] = None
         try:
             path = runtime_path() / (_name(camera_id) + '.json')
             if path.stat().st_size > 8192:
@@ -107,6 +140,7 @@ def read_statuses(*, now: float | None = None, stale_after: float = 30.0) -> dic
             item = {key: saved.get(key, default) for key, default in empty.items()}
             _capture_fields(*(item[key] for key in ('source_kind', 'last_frame_received_at',
                 'frame_age_seconds', 'dropped_frames', 'capture_state', 'max_frame_age_seconds')))
+            item['reported_frame_age_seconds'] = item['frame_age_seconds']
             # This is age since application reception of the consumed frame,
             # not a claim about the camera's exposure timestamp or server buffer.
             if item['source_kind'] == 'live' and item['frame_age_seconds'] is not None:

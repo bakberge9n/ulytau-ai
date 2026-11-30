@@ -252,7 +252,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     page.locator('button[data-open-record="3"]').click()
                     expect(page.locator("#recordBody")).to_contain_text("Требует проверки")
                     expect(page.locator("#dismissRecord")).to_have_count(0)
-                    checks.append("inspector_has_no_configuration_or_review_action_controls")
+                    checks.append("inspector_has_no_configuration_or_legacy_operator_controls")
                     assert not errors, errors
                     browser.close()
             except Exception:

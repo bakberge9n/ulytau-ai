@@ -1,32 +1,63 @@
 from __future__ import annotations
-import os, ssl, smtplib, urllib.request, urllib.parse, json
+import ssl, smtplib, urllib.request, urllib.parse, json, math
 from urllib.error import HTTPError
 from dataclasses import dataclass
 from email.message import EmailMessage
-from .. import config
 from ..evidence import read_jpeg
+from . import settings
 
 @dataclass(frozen=True)
 class DeliveryResult:
     status: str
     code: str = ""
+    retry_after: float | None = None
 
     def __bool__(self):
         return self.status == "delivered"
 
 
-def send_telegram(text: str, image_path: str | None = None) -> DeliveryResult:
-    cfg = config.get("notifications", {})
+def _retry_after(value):
+    try:
+        number = float(value)
+        return min(86400, max(1, number)) if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _http_failure(exc: HTTPError, *, telegram=False) -> DeliveryResult:
+    if exc.code == 429:
+        delay = _retry_after(exc.headers.get("Retry-After")) if exc.headers else None
+        if telegram:
+            try:
+                delay = _retry_after(json.loads(exc.read(1024 * 1024)).get("parameters", {}).get("retry_after")) or delay
+            except (ValueError, OSError, AttributeError):
+                pass
+        return DeliveryResult("retry", "provider_rate_limit", delay)
+    # A remote server may have accepted a POST before returning 5xx. Retrying
+    # that unknown outcome could deliver a duplicate to the team.
+    return DeliveryResult("failed" if 400 <= exc.code < 500 else "uncertain", "provider_http_error")
+
+
+def send_telegram(text: str, image_path: str | None = None, target: str | None = None) -> DeliveryResult:
+    cfg = settings.read_raw_notifications(refresh=False)
     if not cfg.get("telegram_enabled"):
         return DeliveryResult("disabled", "channel_disabled")
-    token = cfg.get("telegram_bot_token") or os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    chat_id = cfg.get("telegram_chat_id") or os.environ.get("TELEGRAM_CHAT_ID", "")
+    token = settings.credentials("telegram", cfg)["token"]
+    chat_id = settings.legacy_value(cfg, "telegram_chat_id", "TELEGRAM_CHAT_ID") if target is None else target
     if not token or not chat_id:
         return DeliveryResult("failed", "missing_credentials")
+    if any(c in token for c in "/?# \r\n\t"):
+        return DeliveryResult("failed", "invalid_credentials")
+    try:
+        settings.public_text(str(chat_id))
+    except ValueError:
+        return DeliveryResult("failed", "invalid_recipient")
     try:
         image = read_jpeg(image_path) if image_path else None
     except (OSError, ValueError):
         return DeliveryResult("failed", "invalid_evidence")
+    if not text or len(text) > (1024 if image is not None else 4096):
+        return DeliveryResult("failed", "telegram_text_too_long")
     try:
         if image is not None:
             url = f"https://api.telegram.org/bot{token}/sendPhoto"
@@ -50,19 +81,68 @@ def send_telegram(text: str, image_path: str | None = None) -> DeliveryResult:
             payload = json.loads(response.read(1024 * 1024))
         if payload.get("ok") is True:
             return DeliveryResult("delivered")
-        return DeliveryResult("retry" if payload.get("error_code") == 429 else "failed", "provider_rejected")
+        if payload.get("error_code") == 429:
+            return DeliveryResult("retry", "provider_rate_limit", _retry_after(payload.get("parameters", {}).get("retry_after")))
+        return DeliveryResult("failed", "provider_rejected")
     except HTTPError as exc:
-        if exc.code == 429:
-            return DeliveryResult("retry", "provider_rate_limit")
-        return DeliveryResult("failed" if 400 <= exc.code < 500 else "uncertain", "provider_http_error")
+        return _http_failure(exc, telegram=True)
     except Exception:
         return DeliveryResult("uncertain", "delivery_outcome_unknown")
 
-def send_email(subject: str, text: str, image_path: str | None = None) -> DeliveryResult:
-    cfg = config.get("notifications", {})
+def _smtp_refusal(refused) -> DeliveryResult:
+    codes = [int(item[0]) for item in refused.values()]
+    return DeliveryResult("retry" if codes and all(400 <= code < 500 for code in codes) else "failed", "smtp_recipient_rejected")
+
+
+def _send_smtp(subject, text, image, *, host, port, user, password, target, implicit_tls):
+    phase = "prepare"
+    try:
+        msg = EmailMessage()
+        msg["Subject"], msg["From"], msg["To"] = subject, user, target
+        msg.set_content(text)
+        if image is not None:
+            msg.add_attachment(image, maintype="image", subtype="jpeg", filename="frame.jpg")
+        ctx = ssl.create_default_context()
+        phase = "connect"
+        connection = (smtplib.SMTP_SSL(host, port, timeout=15, context=ctx) if implicit_tls
+                      else smtplib.SMTP(host, port, timeout=15))
+        with connection as session:
+            if not implicit_tls:
+                session.starttls(context=ctx)
+            phase = "authenticate"
+            session.login(user, password)
+            phase = "send"
+            refused = session.send_message(msg)
+            acknowledgement = _smtp_refusal(refused) if refused else DeliveryResult("delivered")
+            phase = "accepted"
+        return acknowledgement
+    except smtplib.SMTPAuthenticationError:
+        return DeliveryResult("failed", "smtp_auth_failed")
+    except smtplib.SMTPRecipientsRefused as exc:
+        return _smtp_refusal(exc.recipients)
+    except smtplib.SMTPResponseException as exc:
+        if phase == "accepted":
+            # SMTP accepted DATA; a QUIT failure does not undo that acceptance.
+            return acknowledgement
+        return DeliveryResult("retry" if 400 <= exc.smtp_code < 500 else "failed", "smtp_rejected")
+    except Exception:
+        if phase == "accepted":
+            return acknowledgement
+        if phase in ("connect", "authenticate"):
+            return DeliveryResult("retry", "smtp_connection_failed")
+        return DeliveryResult("failed", "invalid_email") if phase == "prepare" else DeliveryResult("uncertain", "delivery_outcome_unknown")
+
+
+def send_email(subject: str, text: str, image_path: str | None = None, target: str | None = None) -> DeliveryResult:
+    """Compatibility for existing explicitly configured generic SMTP installs."""
+    cfg = settings.read_raw_notifications(refresh=False)
     if not cfg.get("email_enabled"):
         return DeliveryResult("disabled", "channel_disabled")
-    smtp = cfg.get("smtp", {})
+    raw = cfg.get("smtp", {})
+    smtp = {key: settings.legacy_value(raw, key, "SMTP_" + key.upper()) for key in ("host", "user", "password", "to")}
+    smtp["port"] = raw.get("port", 587)
+    if target is not None:
+        smtp["to"] = target
     try:
         image = read_jpeg(image_path) if image_path else None
     except (OSError, ValueError):
@@ -70,18 +150,88 @@ def send_email(subject: str, text: str, image_path: str | None = None) -> Delive
     if not all(smtp.get(key) for key in ("host", "user", "password", "to")):
         return DeliveryResult("failed", "missing_credentials")
     try:
-        msg = EmailMessage()
-        msg["Subject"], msg["From"], msg["To"] = subject, smtp.get("user"), smtp.get("to")
-        msg.set_content(text)
-        if image is not None:
-            msg.add_attachment(image, maintype="image", subtype="jpeg", filename="frame.jpg")
-        ctx = ssl.create_default_context()
-        with smtplib.SMTP(smtp["host"], smtp.get("port", 587), timeout=15) as s:
-            s.starttls(context=ctx)
-            s.login(smtp["user"], smtp.get("password", ""))
-            refused = s.send_message(msg)
-        return DeliveryResult("uncertain", "some_recipients_rejected") if refused else DeliveryResult("delivered")
-    except smtplib.SMTPResponseException as exc:
-        return DeliveryResult("retry" if 400 <= exc.smtp_code < 500 else "failed", "smtp_rejected")
+        smtp["to"] = settings.normalize_target("email", smtp["to"])
+    except ValueError:
+        return DeliveryResult("failed", "invalid_recipient")
+    return _send_smtp(subject, text, image, host=smtp["host"], port=smtp["port"],
+                      user=smtp["user"], password=smtp["password"], target=smtp["to"], implicit_tls=False)
+
+
+def send_gmail(subject: str, text: str, image_path: str | None = None, target: str | None = None) -> DeliveryResult:
+    cfg = settings.read_raw_notifications(refresh=False)
+    if not cfg.get("gmail_enabled"):
+        return DeliveryResult("disabled", "channel_disabled")
+    values = settings.credentials("gmail", cfg)
+    if not values["user"] or not values["password"] or not target:
+        return DeliveryResult("failed", "missing_credentials")
+    try:
+        sender = settings.normalize_target("gmail", values["user"])
+        recipient = settings.normalize_target("gmail", target)
+    except ValueError:
+        return DeliveryResult("failed", "invalid_recipient")
+    try:
+        image = read_jpeg(image_path) if image_path else None
+    except (OSError, ValueError):
+        return DeliveryResult("failed", "invalid_evidence")
+    return _send_smtp(subject, text, image, host="smtp.gmail.com", port=465,
+                      user=sender, password=values["password"].replace(" ", ""),
+                      target=recipient, implicit_tls=True)
+
+
+def send_whatsapp(text: str, image_path: str | None = None, target: str | None = None,
+                  payload: dict | None = None) -> DeliveryResult:
+    """Send a pre-approved six-parameter TEXT template, with a protected card URL.
+
+    Evidence stays behind the authenticated application. This does not upload
+    image bytes to Meta or automate a WhatsApp Web/browser session.
+    """
+    cfg = settings.read_raw_notifications(refresh=False)
+    if not cfg.get("whatsapp_enabled"):
+        return DeliveryResult("disabled", "channel_disabled")
+    values = settings.credentials("whatsapp", cfg)
+    complete, _ = settings.configured_credentials("whatsapp", cfg)
+    if not complete or not target:
+        return DeliveryResult("failed", "missing_credentials")
+    if any(ord(ch) < 33 or ord(ch) > 126 for ch in values["token"]):
+        return DeliveryResult("failed", "invalid_credentials")
+    try:
+        target = settings.normalize_target("whatsapp", target)
+    except ValueError:
+        return DeliveryResult("failed", "invalid_recipient")
+    try:
+        if image_path:
+            read_jpeg(image_path)
+    except (OSError, ValueError):
+        return DeliveryResult("failed", "invalid_evidence")
+    try:
+        template = settings.WhatsAppSettings.model_validate({
+            "template_name": (payload or {}).get("template_name", ""),
+            "language": (payload or {}).get("language", "")})
+        params = (payload or {}).get("parameters")
+        if (not template.template_name or not isinstance(params, list) or len(params) != 6
+                or any(not isinstance(value, str) or not value or len(value) > 1024
+                       or any(ord(ch) < 32 for ch in value) for value in params)):
+            raise ValueError("Invalid template snapshot")
+        body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": target,
+                "type": "template", "template": {"name": template.template_name,
+                    "language": {"code": template.language}, "components": [
+                        {"type": "body", "parameters": [{"type": "text", "text": value} for value in params]}]}}
+        request = urllib.request.Request(
+            f"https://graph.facebook.com/{values['api_version']}/{values['phone_number_id']}/messages",
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={"Authorization": "Bearer " + values["token"], "Content-Type": "application/json"})
+    except (TypeError, ValueError):
+        return DeliveryResult("failed", "invalid_template_snapshot")
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            result = json.loads(response.read(1024 * 1024))
+        messages = result.get("messages", [])
+        if messages and isinstance(messages[0].get("id"), str) and messages[0]["id"]:
+            # Like SMTP/Telegram acceptance, this is not recipient read/delivery
+            # confirmation. No delivery webhook is pretended here.
+            return DeliveryResult("delivered")
+        return DeliveryResult("uncertain", "provider_ack_missing")
+    except HTTPError as exc:
+        return _http_failure(exc)
     except Exception:
         return DeliveryResult("uncertain", "delivery_outcome_unknown")

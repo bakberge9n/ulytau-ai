@@ -29,6 +29,11 @@ jobs:
       TELEGRAM_BOT_TOKEN: ""
       TELEGRAM_CHAT_ID: ""
       SMTP_PASSWORD: ""
+      GMAIL_USERNAME: ""
+      GMAIL_APP_PASSWORD: ""
+      WHATSAPP_ACCESS_TOKEN: ""
+      WHATSAPP_PHONE_NUMBER_ID: ""
+      WHATSAPP_API_VERSION: ""
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,12 +82,16 @@ jobs:
         run: python scripts/check_live_ui.py --screenshots data/ui-qa
       - name: Check exports, zones, review actions and worker telemetry
         run: python scripts/check_release_ui.py --screenshots data/ui-qa
+      - name: Check unique cases, camera incidents, roles, recipients and map fallback
+        run: python scripts/check_fleet_ui.py --screenshots data/ui-qa
       - name: Retain synthetic UI screenshots for visual review
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: synthetic-ui-review
-          path: data/ui-qa/*.png
+          path: |
+            data/ui-qa/*.png
+            data/ui-qa/*.layout.json
           if-no-files-found: warn
           retention-days: 14
 

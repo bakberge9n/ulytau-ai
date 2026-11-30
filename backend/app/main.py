@@ -10,11 +10,12 @@ from typing import Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
-from . import auth, config, db, evidence, reports
+from . import auth, cases, config, db, evidence, monitoring, reports, runtime
 from .learning import active_learning
 from .notify import outbox
+from .notify.settings import NotificationSettings, export_admin_settings
 from .geometry import validate_polygon
 
 
@@ -25,7 +26,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Ulytau AI Hub API", version="1.2.0-rc1", lifespan=lifespan)
+app = FastAPI(title="Ulytau AI Hub API", version="1.3.0-rc1", lifespan=lifespan)
 FRONTEND = config.PROJECT_ROOT / "frontend"
 
 
@@ -61,6 +62,12 @@ def require_operator(user=Depends(require_user)):
     return user
 
 
+def require_inspector(user=Depends(require_user)):
+    if user.get("role") not in ("inspector", "admin"):
+        raise HTTPException(403, "Требуется роль проверяющего сотрудника или администратора")
+    return user
+
+
 class LoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=1024)
@@ -83,6 +90,38 @@ class CameraSettings(StrictSettings):
     address: str = Field(max_length=500)
     role: Literal["yellow_line", "parking"]
     fps_process: float = Field(default=5, gt=0, le=120)
+    enabled: StrictBool = True
+    monitoring_enabled: StrictBool = False
+    maintenance: StrictBool = False
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def coordinate_pair(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Широта и долгота задаются или очищаются вместе")
+        if ("latitude" in self.model_fields_set) != ("longitude" in self.model_fields_set):
+            raise ValueError("Передайте оба поля координат")
+        return self
+
+
+class MonitoringSettings(StrictSettings):
+    enabled: StrictBool = True
+    stale_after_sec: float = Field(default=30, ge=1, le=86400)
+    failure_after_sec: float = Field(default=15, ge=1, le=86400)
+    startup_grace_sec: float = Field(default=180, ge=1, le=86400)
+    recovery_after_sec: float = Field(default=10, ge=1, le=86400)
+
+
+class CameraSourceIn(StrictSettings):
+    source_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,119}_SOURCE$")
+
+
+class CaseReviewIn(StrictSettings):
+    action: Literal["confirm", "reject", "resolve"]
+    plate: str | None = Field(default=None, max_length=32)
+    note: str = Field(min_length=5, max_length=1000)
+    expected_version: int = Field(ge=0, strict=True)
 
 
 class ZoneSettings(StrictSettings):
@@ -115,6 +154,7 @@ class SettingsPatch(StrictSettings):
     zones: list[ZoneSettings] | None = None
     yellow_line: YellowSettings | None = None
     parking: ParkingSettings | None = None
+    monitoring: MonitoringSettings | None = None
 
     @field_validator("cameras", "zones")
     @classmethod
@@ -165,6 +205,7 @@ def public_record(row: dict, table: str) -> dict:
     result["notifications"] = outbox.summaries(table, row["id"])
     if table == "violations":
         result["active_guard"] = bool(db.query("SELECT id FROM episode_guards WHERE violation_id=? AND released_t IS NULL", (row["id"],)))
+        result["review"] = cases.review_summary(row["id"], check_integrity=True)
     return result
 
 
@@ -351,12 +392,141 @@ def export_report(table: Literal["violations", "parkings"], format: Literal["xls
 
 @app.get("/api/system")
 def system_status(user=Depends(require_user)):
-    from . import runtime
+    config.load(force=True)
     counts = db.query("SELECT status,COUNT(*) count FROM notification_jobs GROUP BY status")
     return {"api": "ok", "workers": runtime.read_statuses(),
+            "services": monitoring.service_statuses(),
             "notifications": {row["status"]: row["count"] for row in counts},
             "notification_channels": {key: bool(config.get("notifications", {}).get(key + "_enabled"))
-                                      for key in ("telegram", "email")}}
+                                      for key in ("telegram", "email", "gmail", "whatsapp")}}
+
+
+@app.exception_handler(cases.CaseNotFound)
+@app.exception_handler(cases.CaseConflict)
+@app.exception_handler(cases.CaseValidationError)
+async def case_error(request: Request, exc):
+    status = 404 if isinstance(exc, cases.CaseNotFound) else 409 if isinstance(exc, cases.CaseConflict) else 422
+    return JSONResponse({"detail": str(exc)}, status_code=status)
+
+
+@app.get("/api/cases")
+def all_camera_cases(q: str = Query(default="", max_length=100),
+                     limit: int = Query(default=20, ge=1, le=100),
+                     after: str | None = Query(default=None, max_length=16),
+                     scope: Literal["current", "history"] = "current",
+                     filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
+    return cases.list_cards(q=q, camera_id=filters.camera_id, from_t=filters.from_t, to_t=filters.to_t,
+                            limit=limit, after=after, scope=scope)
+
+
+@app.get("/api/cases/{plate_key}")
+def case_detail(plate_key: str, q: str = Query(default="", max_length=100),
+                limit: int = Query(default=50, ge=1, le=100),
+                offset: int = Query(default=0, ge=0, le=10_000_000),
+                scope: Literal["current", "history"] = "current",
+                filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
+    return cases.card_detail(plate_key, q=q, camera_id=filters.camera_id,
+                             from_t=filters.from_t, to_t=filters.to_t, limit=limit, offset=offset, scope=scope)
+
+
+@app.get("/api/violation-reviews")
+def review_queue(state: Literal["pending", "confirmed", "rejected", "resolved", "all"] = "pending",
+                 camera_id: str = Query(default="", max_length=64), q: str = Query(default="", max_length=100),
+                 limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0, le=10_000_000),
+                 user=Depends(require_user)):
+    return cases.list_review_queue(state=state, camera_id=camera_id, q=q, limit=limit, offset=offset)
+
+
+@app.post("/api/violations/{vid}/review")
+def review_case(vid: int, data: CaseReviewIn, user=Depends(require_inspector)):
+    return cases.review(vid, actor=user["sub"], **data.model_dump())
+
+
+@app.get("/api/violations/{vid}/review-history")
+def case_review_history(vid: int, limit: int = Query(default=50, ge=1, le=100),
+                         offset: int = Query(default=0, ge=0, le=10_000_000), user=Depends(require_user)):
+    return cases.review_history(vid, limit=limit, offset=offset)
+
+
+@app.get("/api/cameras")
+def camera_inventory(limit: int = Query(default=50, ge=1, le=200),
+                     offset: int = Query(default=0, ge=0, le=10_000_000),
+                     state: Literal["all", "healthy", "offline", "suspect", "starting", "recovering", "maintenance", "disabled", "unmonitored", "unknown"] = "all",
+                     q: str = Query(default="", max_length=100), user=Depends(require_user)):
+    _, raw = config.load_snapshot()
+    now = time.time()
+    policy = monitoring.settings(raw)
+    kinds = monitoring.configured_source_kinds(raw)
+    services = monitoring.service_statuses(now=now)
+    monitor = services["monitor"]
+    cameras = sorted([dict(camera, configured_source_kind=kinds[camera["id"]])
+                      for camera in config.public_settings(raw=raw).get("cameras", [])
+                      if not q or q.casefold() in (camera["id"] + " " + camera.get("address", "")).casefold()],
+                     key=lambda camera: camera["id"])
+    total = len(cameras)
+    if state == "all":
+        # Ordinary polling reads only this page's runtime files/history.
+        cameras = cameras[offset:offset + limit]
+    workers = runtime.read_statuses(now=now, stale_after=policy["stale_after_sec"],
+                                     camera_ids=[camera["id"] for camera in cameras])
+    if state == "all":
+        health = db.query("SELECT * FROM camera_health WHERE camera_id IN (" +
+                          ','.join('?' for _ in cameras) + ")", [cam['id'] for cam in cameras]) if cameras else []
+    else:
+        health = db.query("SELECT * FROM camera_health")
+    health_rows = {row["camera_id"]: row for row in health}
+    items = []
+    for camera in cameras:
+        worker = workers[camera["id"]]
+        health = monitoring.camera_health(camera, worker, now=now, monitor_state=monitor["state"],
+                                           policy=policy, health_rows=health_rows)
+        if state != "all" and health["state"] != state:
+            continue
+        item = {"enabled": True, "monitoring_enabled": False, "maintenance": False,
+                "latitude": None, "longitude": None, **camera}
+        item.update(worker=worker, health=health)
+        items.append(item)
+    if state != "all":
+        total, items = len(items), items[offset:offset + limit]
+    counts = {row["camera_id"]: row for row in db.query(
+        "SELECT v.camera_id,SUM(v.status='fixed') fixed,"
+        "SUM(CASE WHEN r.state='confirmed' THEN 1 ELSE 0 END) confirmed_open,"
+        "SUM(CASE WHEN v.status IN ('fixed','review') AND r.violation_id IS NULL THEN 1 ELSE 0 END) review_pending "
+        "FROM violations v LEFT JOIN violation_reviews r ON r.violation_id=v.id WHERE v.camera_id IN (" +
+        ','.join('?' for _ in items) + ") GROUP BY v.camera_id", [item['id'] for item in items])} if items else {}
+    for item in items:
+        item['event_counts'] = {key: counts.get(item['id'], {}).get(key, 0)
+                                for key in ("fixed", "confirmed_open", "review_pending")}
+    return {"items": items, "total": total, "limit": limit, "offset": offset,
+            "monitor": monitor, "services": services}
+
+
+def public_incident(row: dict) -> dict:
+    return dict(row, reason_text=monitoring.reason_text(row["reason"]),
+                notifications=outbox.summaries("camera_incidents", row["id"]))
+
+
+@app.get("/api/camera-incidents")
+def camera_incidents(camera_id: str = Query(default="", max_length=64),
+                     status: Literal["all", "open", "closed"] = "all",
+                     limit: int = Query(default=50, ge=1, le=100),
+                     offset: int = Query(default=0, ge=0, le=10_000_000), user=Depends(require_user)):
+    clauses, params = ["1=1"], []
+    if camera_id:
+        clauses.append("camera_id=?")
+        params.append(camera_id)
+    if status != "all":
+        clauses.append("closed_t IS " + ("NULL" if status == "open" else "NOT NULL"))
+    where = " AND ".join(clauses)
+    total = db.query(f"SELECT COUNT(*) count FROM camera_incidents WHERE {where}", params)[0]["count"]
+    rows = db.query(f"SELECT * FROM camera_incidents WHERE {where} ORDER BY started_t DESC,id DESC LIMIT ? OFFSET ?",
+                    [*params, limit, offset])
+    return {"items": [public_incident(row) for row in rows], "total": total, "limit": limit, "offset": offset}
+
+
+@app.get("/api/camera-incidents/{incident_id}")
+def camera_incident(incident_id: int, user=Depends(require_user)):
+    return public_incident(get_record("camera_incidents", incident_id))
 
 
 @app.get("/api/cameras/{camera_id}/frame")
@@ -398,10 +568,68 @@ def put_settings(payload: SettingsPatch, response: Response, if_match: str | Non
     if os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production" and not if_match:
         raise HTTPException(428, "Сначала получите актуальные настройки и передайте If-Match")
     try:
-        revision = config.save_public_settings(payload.model_dump(exclude_none=True, exclude_unset=True),
+        before = config.raw_settings()
+        patch = {key: value for key, value in payload.model_dump(exclude_unset=True).items() if value is not None}
+        for section in ("yellow_line", "parking"):
+            if section in patch:
+                patch[section] = {key: value for key, value in patch[section].items() if value is not None}
+        revision = config.save_public_settings(patch,
                                                expected_revision=if_match.strip('"') if if_match else None)
+        after = config.raw_settings()
+        identifiers = {item['id'] for item in before.get('cameras', [])} | {item['id'] for item in after.get('cameras', [])}
+        affected = sorted(identifier for identifier in identifiers
+                          if runtime.camera_config_revision(identifier, raw=before)
+                          != runtime.camera_config_revision(identifier, raw=after))
     except config.SettingsConflict as exc:
         raise HTTPException(412, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    response.headers["ETag"] = f'"{revision}"'
+    return {"ok": True, "worker_restart_required": bool(affected), "affected_cameras": affected}
+
+
+def required_revision(if_match: str | None) -> str:
+    if not if_match:
+        raise HTTPException(428, "Сначала получите актуальные настройки и передайте If-Match")
+    return if_match.strip('"')
+
+
+@app.get("/api/admin/notifications")
+def notification_settings(response: Response, user=Depends(require_admin)):
+    raw, revision = config.raw_settings_snapshot()
+    response.headers["ETag"] = f'"{revision}"'
+    return export_admin_settings(raw.get("notifications", {}))
+
+
+@app.put("/api/admin/notifications")
+def set_notification_settings(payload: NotificationSettings, response: Response,
+                              if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    try:
+        revision = config.save_notification_settings(payload.model_dump(), revision)
+    except config.SettingsConflict as exc:
+        raise HTTPException(412, str(exc)) from None
+    response.headers["ETag"] = f'"{revision}"'
+    return {"ok": True, "worker_restart_required": False, "delivery_verified": False}
+
+
+@app.get("/api/admin/camera-sources")
+def camera_sources(response: Response, user=Depends(require_admin)):
+    data, revision = config.admin_source_snapshot()
+    response.headers["ETag"] = f'"{revision}"'
+    return data
+
+
+@app.put("/api/admin/camera-sources/{camera_id}")
+def set_camera_source(camera_id: str, payload: CameraSourceIn, response: Response,
+                      if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    try:
+        revision = config.save_source(camera_id, payload.source_env, revision)
+    except config.SettingsConflict as exc:
+        raise HTTPException(412, str(exc)) from None
+    except KeyError:
+        raise HTTPException(404, "Камера не найдена") from None
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     response.headers["ETag"] = f'"{revision}"'

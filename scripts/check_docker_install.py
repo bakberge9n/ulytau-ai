@@ -191,6 +191,38 @@ db.insert('violations', dict(plate='689 BAK 20', plate_valid=1, conf=.9,
                     "External channels or notification jobs unexpectedly enabled")
             checks.append("camera_and_notification_status_remain_honest")
 
+            inventory, _ = api.json('/api/cameras')
+            require(inventory['total'] == len(settings['cameras']) and inventory['services']['monitor']['state'] == 'not_started',
+                    'Camera inventory or service status is inconsistent')
+            notification_settings, _ = api.json('/api/admin/notifications')
+            require(not notification_settings['gmail_enabled'] and not notification_settings['whatsapp_enabled'],
+                    'Fresh notification channels must remain disabled')
+            current, metadata = api.json('/api/settings')
+            current['cameras'][0]['monitoring_enabled'] = True
+            api.json('/api/settings', method='PUT', payload={'cameras': current['cameras']},
+                     headers={'If-Match': metadata.get('ETag')})
+            docker('exec', container, 'python', '-m', 'backend.monitor', '--once')
+            # A synthetic elapsed failure period, with no camera or dispatcher.
+            # The real standalone CLI must persist one incident and preserve it.
+            docker('exec', container, 'python', '-c', """
+import time
+from backend.app import db
+now = time.time()
+c = db.conn()
+c.execute("UPDATE camera_health SET first_seen_t=?,unhealthy_since=? WHERE camera_id='CAM-01'",
+          (now-300, now-30))
+c.commit()
+""")
+            docker('exec', container, 'python', '-m', 'backend.monitor', '--once')
+            docker('exec', container, 'python', '-m', 'backend.monitor', '--once')
+            incidents, _ = api.json('/api/camera-incidents?camera_id=CAM-01&status=open')
+            require(incidents['total'] == 1 and not incidents['items'][0]['notifications'],
+                    'Independent monitor lost/duplicated incident or created disabled notification jobs')
+            system, _ = api.json('/api/system')
+            require(system['services']['monitor']['state'] == 'stopped',
+                    'Completed one-shot monitor must not claim it is still running')
+            checks.append('independent_monitor_cli_persists_one_synthetic_incident_without_sending')
+
             docker("restart", "--time", "5", container)
             # Docker may allocate a different host port when restarting a
             # container whose --publish specification requested a random port.
@@ -202,6 +234,8 @@ db.insert('violations', dict(plate='689 BAK 20', plate_valid=1, conf=.9,
             require(restored["zones"] == zones and len(restored_rows) == 1,
                     "Configuration or SQLite event did not survive the container restart")
             checks.append("container_restart_preserves_configuration_and_database")
+            incidents, _ = api.json('/api/camera-incidents?status=open')
+            require(incidents['total'] == 1, 'Camera incident did not survive container restart')
         except Exception:
             print("Completed installation checks: " + ", ".join(checks), file=sys.stderr)
             # Restrict diagnostics to application logs, redacting generated
