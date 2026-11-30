@@ -12,10 +12,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
-from . import auth, cases, config, db, evidence, monitoring, reports, runtime
+from . import auth, cases, config, db, evidence, monitoring, reports, runtime, team
 from .learning import active_learning
 from .notify import outbox
-from .notify.settings import NotificationSettings, export_admin_settings
+from .notify import telegram_binding
+from .notify.settings import NotificationSettings, WhatsAppSettings, export_admin_settings
 from .geometry import validate_polygon
 
 
@@ -26,7 +27,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Ulytau AI Hub API", version="1.3.0-rc1", lifespan=lifespan)
+app = FastAPI(title="Ulytau AI Hub API", version="1.4.0-rc1", lifespan=lifespan)
 FRONTEND = config.PROJECT_ROOT / "frontend"
 
 
@@ -162,6 +163,19 @@ class SettingsPatch(StrictSettings):
         if entries is not None and len({entry.id for entry in entries}) != len(entries):
             raise ValueError("Идентификаторы должны быть уникальными")
         return entries
+
+
+class NotificationPlatformsIn(StrictSettings):
+    telegram_enabled: StrictBool = False
+    gmail_enabled: StrictBool = False
+    whatsapp_enabled: StrictBool = False
+    whatsapp: WhatsAppSettings = Field(default_factory=WhatsAppSettings)
+
+    @model_validator(mode='after')
+    def template_for_enabled_whatsapp(self):
+        if self.whatsapp_enabled and not self.whatsapp.template_name:
+            raise ValueError('Для WhatsApp укажите имя одобренного шаблона')
+        return self
 
 
 @dataclass(frozen=True)
@@ -594,6 +608,75 @@ def required_revision(if_match: str | None) -> str:
     return if_match.strip('"')
 
 
+@app.exception_handler(team.TeamError)
+async def team_error(request: Request, exc):
+    return JSONResponse({'detail': exc.message, 'code': exc.code}, status_code=exc.status_code)
+
+
+@app.exception_handler(telegram_binding.BindingError)
+async def telegram_binding_error(request: Request, exc):
+    headers = {'Retry-After': str(exc.retry_after)} if getattr(exc, 'retry_after', None) else None
+    return JSONResponse({'detail': str(exc), 'code': exc.code}, status_code=exc.status, headers=headers)
+
+
+@app.get('/api/admin/team')
+def team_directory(response: Response, user=Depends(require_admin)):
+    result, revision = team.snapshot()
+    response.headers['ETag'] = f'"{revision}"'
+    return result
+
+
+def team_write_result(operation, response: Response):
+    try:
+        result, revision = operation()
+    except config.SettingsConflict as exc:
+        raise HTTPException(412, str(exc)) from None
+    response.headers['ETag'] = f'"{revision}"'
+    return result
+
+
+@app.post('/api/admin/team', status_code=201)
+def add_team_member(payload: team.MemberIn, response: Response,
+                    if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: team.create(payload, expected_revision=revision), response)
+
+
+@app.put('/api/admin/team/{member_id}')
+def update_team_member(member_id: str, payload: team.MemberIn, response: Response,
+                       if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: team.update(member_id, payload, expected_revision=revision), response)
+
+
+@app.delete('/api/admin/team/{member_id}')
+def delete_team_member(member_id: str, response: Response,
+                       if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: team.delete(member_id, expected_revision=revision), response)
+
+
+@app.post('/api/admin/team/{member_id}/telegram/start')
+def start_team_telegram(member_id: str, response: Response,
+                        if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: telegram_binding.start(member_id, expected_revision=revision), response)
+
+
+@app.post('/api/admin/team/{member_id}/telegram/check')
+def check_team_telegram(member_id: str, response: Response,
+                        if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: telegram_binding.confirm(member_id, expected_revision=revision), response)
+
+
+@app.delete('/api/admin/team/{member_id}/telegram')
+def reset_team_telegram(member_id: str, response: Response,
+                        if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: team.reset_binding(member_id, expected_revision=revision), response)
+
+
 @app.get("/api/admin/notifications")
 def notification_settings(response: Response, user=Depends(require_admin)):
     raw, revision = config.raw_settings_snapshot()
@@ -611,6 +694,18 @@ def set_notification_settings(payload: NotificationSettings, response: Response,
         raise HTTPException(412, str(exc)) from None
     response.headers["ETag"] = f'"{revision}"'
     return {"ok": True, "worker_restart_required": False, "delivery_verified": False}
+
+
+@app.put("/api/admin/notification-platforms")
+def set_notification_platforms(payload: NotificationPlatformsIn, response: Response,
+                               if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    try:
+        revision = config.save_notification_platforms(payload.model_dump(), revision)
+    except config.SettingsConflict as exc:
+        raise HTTPException(412, str(exc)) from None
+    response.headers['ETag'] = f'"{revision}"'
+    return {'ok': True, 'worker_restart_required': False, 'delivery_verified': False}
 
 
 @app.get("/api/admin/camera-sources")

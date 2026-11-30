@@ -84,6 +84,8 @@ jobs:
         run: python scripts/check_release_ui.py --screenshots data/ui-qa
       - name: Check unique cases, camera incidents, roles, recipients and map fallback
         run: python scripts/check_fleet_ui.py --screenshots data/ui-qa
+      - name: Check team directory, preferences, revocation and Telegram binding UI
+        run: python scripts/check_team_ui.py --screenshots data/ui-qa
       - name: Retain synthetic UI screenshots for visual review
         if: always()
         uses: actions/upload-artifact@v7

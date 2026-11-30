@@ -1,5 +1,6 @@
 """All tests use disposable storage and cannot send external notifications."""
 import json
+import http.client
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,12 @@ from backend.app.notify import channels
 
 @pytest.fixture(autouse=True)
 def app_state(tmp_path, monkeypatch):
+    def blocked_external_https(*args, **kwargs):
+        raise AssertionError("External HTTPS is forbidden in application tests")
+
+    # Binding tests replace the wire with an explicit synthetic transport.
+    # An accidental authenticated provider call must never leave the suite.
+    monkeypatch.setattr(http.client, "HTTPSConnection", blocked_external_https)
     frames = tmp_path / "frames"
     frames.mkdir()
     cfg_path = tmp_path / "settings.json"

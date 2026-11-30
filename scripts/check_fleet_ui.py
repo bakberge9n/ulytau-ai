@@ -448,6 +448,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator("#tab-settings").click()
                     expect(page.locator("#saveNotifications")).to_be_enabled()
                     expect(page.locator("#notificationChannels input[type=password]")).to_have_count(0)
+                    page.locator("#legacyNotificationRoutes > summary").click()
                     for channel, target in [("telegram", "-1001234567890"), ("gmail", "synthetic-team@example.invalid"), ("whatsapp", "+15555550123")]:
                         page.locator(f"#notify-{channel}-enabled").check()
                         page.locator(f'[data-add-recipient="{channel}"]').click()
@@ -458,7 +459,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator('#notify-gmail-recipients [data-topic="camera_recovered"]').uncheck()
                     page.locator("#notify-whatsapp-template").fill("synthetic_camera_alert")
                     page.locator("#notify-whatsapp-language").fill("ru")
-                    page.locator("#saveNotifications").click()
+                    page.locator("#saveLegacyNotifications").click()
                     expect(page.locator("#notificationResult")).to_be_visible()
                     expect(page.locator("#notify-gmail-readiness")).to_contain_text("не заданы")
                     expect(page.locator("#notify-whatsapp-readiness")).to_contain_text("Доставка здесь не проверялась")
@@ -472,7 +473,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     duplicate = page.locator("#notify-telegram-recipients .recipient-card").last
                     duplicate.locator('[data-field="label"]').fill("Synthetic duplicate route")
                     duplicate.locator('[data-field="target"]').fill("-1001234567890")
-                    page.locator("#saveNotifications").click()
+                    page.locator("#saveLegacyNotifications").click()
                     expect(page.locator("#notificationError")).to_contain_text("не должны повторяться")
                     duplicate.locator(".recipient-remove").click()
                     # Saving normalized WhatsApp destinations again must remain browser-valid.
@@ -549,8 +550,8 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                             pending_settings.append(route)
                         else:
                             route.continue_()
-                    context.route("**/api/admin/notifications", hold_notification_save)
-                    with page.expect_request(lambda request: request.url.endswith("/api/admin/notifications") and request.method == "PUT"):
+                    context.route("**/api/admin/notification-platforms", hold_notification_save)
+                    with page.expect_request(lambda request: request.url.endswith("/api/admin/notification-platforms") and request.method == "PUT"):
                         page.locator("#saveNotifications").click()
                     expect(page.locator("#saveNotifications")).to_be_disabled()
                     page.locator("#tab-cameras").click()
@@ -560,7 +561,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     expect(page.locator('#notify-telegram-recipients [data-field="label"]')).to_have_value("Synthetic draft survives conflict")
                     for pending in pending_settings:
                         pending.abort()
-                    context.unroute("**/api/admin/notifications", hold_notification_save)
+                    context.unroute("**/api/admin/notification-platforms", hold_notification_save)
                     with sqlite3.connect(db_path) as db:
                         assert db.execute("SELECT status, attempts FROM notification_jobs WHERE id=1").fetchone() == ("pending", 0)
                         assert db.execute("SELECT COUNT(*) FROM violations WHERE id IN (1,2)").fetchone()[0] == 2

@@ -86,7 +86,7 @@ def test_notification_is_enqueued_once_and_only_acknowledgement_marks_sent(app_s
     assert f"https://parking.example/#/parkings/{pid}" in jobs[0]["text"]
     assert db.query("SELECT sent FROM parkings")[0]["sent"] == 0
     sent = []
-    monkeypatch.setattr(channels, "send_telegram", lambda *args: sent.append(args) or channels.DeliveryResult("delivered"))
+    monkeypatch.setattr(channels, "send_telegram", lambda *args, **kwargs: sent.append(args) or channels.DeliveryResult("delivered"))
     assert outbox.process_due(now=time.time()+1) == 1
     assert outbox.process_due(now=time.time()+2) == 0
     assert len(sent) == 1
@@ -98,11 +98,11 @@ def test_retry_and_ambiguous_delivery_are_distinct(app_state, monkeypatch):
     enable_channel(app_state)
     vid = violation_row()
     outbox.enqueue("violations", vid)
-    monkeypatch.setattr(channels, "send_telegram", lambda *args: channels.DeliveryResult("retry", "provider_rate_limit"))
+    monkeypatch.setattr(channels, "send_telegram", lambda *args, **kwargs: channels.DeliveryResult("retry", "provider_rate_limit"))
     now = time.time() + 1
     assert outbox.process_due(now=now) == 1
     assert outbox.process_due(now=now + 1) == 0
-    monkeypatch.setattr(channels, "send_telegram", lambda *args: channels.DeliveryResult("uncertain", "delivery_outcome_unknown"))
+    monkeypatch.setattr(channels, "send_telegram", lambda *args, **kwargs: channels.DeliveryResult("uncertain", "delivery_outcome_unknown"))
     assert outbox.process_due(now=now + 31) == 1
     assert outbox.process_due(now=now + 10000) == 0
     job = outbox.summaries("violations", vid)[0]

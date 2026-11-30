@@ -197,6 +197,18 @@ db.insert('violations', dict(plate='689 BAK 20', plate_valid=1, conf=.9,
             notification_settings, _ = api.json('/api/admin/notifications')
             require(not notification_settings['gmail_enabled'] and not notification_settings['whatsapp_enabled'],
                     'Fresh notification channels must remain disabled')
+            team, team_headers = api.json('/api/admin/team')
+            require(not team['members'], 'Fresh installation must not include example contacts')
+            contact = {'name': 'Synthetic installation teammate', 'role': 'technician',
+                       'contacts': {'gmail': 'ci.recipient@example.invalid',
+                                    'telegram_username': '@synthetic_install'},
+                       'platforms': ['gmail', 'telegram'], 'topics': ['camera_offline']}
+            created, _ = api.json('/api/admin/team', method='POST', payload=contact, status=201,
+                                  headers={'If-Match': team_headers.get('ETag')})
+            member_id = created['member']['id']
+            require(created['member']['telegram']['status'] == 'needs_binding',
+                    'Unverified Telegram username must not be a ready private destination')
+            checks.append('team_directory_accepts_private_preferences_without_external_sends')
             current, metadata = api.json('/api/settings')
             current['cameras'][0]['monitoring_enabled'] = True
             api.json('/api/settings', method='PUT', payload={'cameras': current['cameras']},
@@ -236,6 +248,21 @@ c.commit()
             checks.append("container_restart_preserves_configuration_and_database")
             incidents, _ = api.json('/api/camera-incidents?status=open')
             require(incidents['total'] == 1, 'Camera incident did not survive container restart')
+            team, team_headers = api.json('/api/admin/team')
+            require(len(team['members']) == 1 and team['members'][0]['id'] == member_id
+                    and all(team['members'][0][key] == value for key, value in contact.items()
+                            if key != 'contacts')
+                    and team['members'][0]['contacts']['gmail'] == contact['contacts']['gmail'],
+                    'Team member and notification preferences did not survive container restart')
+            changed, changed_headers = api.json('/api/admin/team/' + member_id, method='PUT',
+                payload=dict(contact, name='Synthetic updated teammate', enabled=False),
+                headers={'If-Match': team_headers.get('ETag')})
+            require(changed['member']['delivery']['gmail']['status'] == 'disabled',
+                    'Disabling a saved teammate did not disable the route')
+            api.json('/api/admin/team/' + member_id, method='DELETE',
+                     headers={'If-Match': changed_headers.get('ETag')})
+            require(not api.json('/api/admin/team')[0]['members'], 'Deleted teammate is still listed')
+            checks.append('team_contacts_survive_restart_and_remain_editable_and_removable')
         except Exception:
             print("Completed installation checks: " + ", ".join(checks), file=sys.stderr)
             # Restrict diagnostics to application logs, redacting generated

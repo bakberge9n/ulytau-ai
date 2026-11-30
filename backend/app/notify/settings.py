@@ -181,10 +181,12 @@ def export_admin_settings(raw_notifications: dict) -> dict:
     are shown honestly; the admin must add explicit routes before saving them.
     """
     raw = raw_notifications
-    recipients = Recipients.model_validate(raw.get("recipients", {}))
+    from .. import team
+    managed = team.has_directory(raw)
+    recipients = Recipients.model_validate(team.generated_recipients(raw) if managed else raw.get("recipients", {}))
     whatsapp = WhatsAppSettings.model_validate(raw.get("whatsapp", {}))
     result = {channel + "_enabled": bool(raw.get(channel + "_enabled", False)) for channel in CHANNELS}
-    result.update(recipients=recipients.model_dump(), whatsapp=whatsapp.model_dump(),
+    result.update(recipients=recipients.model_dump(), whatsapp=whatsapp.model_dump(), team_managed=managed,
                   legacy_email_enabled=bool(raw.get("email_enabled", False)), readiness={})
     for channel in CHANNELS:
         present, missing = configured_credentials(channel, raw)
@@ -206,7 +208,8 @@ def export_admin_settings(raw_notifications: dict) -> dict:
 def recipients_for(raw: dict, channel: str, topic: str) -> list[dict]:
     if topic not in TOPICS or not raw.get(channel + "_enabled"):
         return []
-    groups = raw.get("recipients", {})
+    from .. import team
+    groups = team.generated_recipients(raw) if team.has_directory(raw) else raw.get("recipients", {})
     if not isinstance(groups, dict):
         raise ValueError("Invalid recipients configuration")
     if channel in CHANNELS and channel in groups:
