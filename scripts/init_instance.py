@@ -74,7 +74,8 @@ def initialize(directory: Path, public_url: str) -> Path:
     cfg_path = directory / "config" / "settings.json"
     if not cfg_path.exists():
         settings = json.loads((PROJECT_ROOT / "config" / "settings.json").read_text(encoding="utf-8"))
-        settings.setdefault("notifications", {}).update(telegram_enabled=False, email_enabled=False)
+        settings.setdefault("notifications", {}).update(telegram_enabled=False, email_enabled=False,
+                                                        gmail_enabled=False, whatsapp_enabled=False)
         # A fresh customer camera has no measured geometry yet. Example or
         # developer polygons must never authorize events at an installation.
         settings["zones"] = []
@@ -92,9 +93,18 @@ def initialize(directory: Path, public_url: str) -> Path:
         "ULYTAU_DB": "data/ulytau.db",
         "ULYTAU_FRAMES": "data/frames",
         "ULYTAU_RUNTIME": "data/runtime",
+        "ULYTAU_MODELS": "models",
+        "ULYTAU_MAX_WORKERS": "4",
+        "CAM01_SOURCE": "",
+        "CAM02_SOURCE": "",
         "TELEGRAM_BOT_TOKEN": "",
         "TELEGRAM_CHAT_ID": "",
         "SMTP_PASSWORD": "",
+        "GMAIL_USERNAME": "",
+        "GMAIL_APP_PASSWORD": "",
+        "WHATSAPP_ACCESS_TOKEN": "",
+        "WHATSAPP_PHONE_NUMBER_ID": "",
+        "WHATSAPP_API_VERSION": "",
     }
     content = "# PRIVATE installation credentials. Do not commit, paste or share this file.\n"
     content += "# Passwords are random; read them locally with an editor and store securely.\n"

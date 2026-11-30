@@ -12,6 +12,8 @@
 @media(max-width:540px){.login-card{padding:25px}.shell{padding:20px 12px}.topbar{padding:14px 15px}.top-actions{width:100%;justify-content:space-between}.top-actions .user-label{display:none}.filters{grid-template-columns:1fr}.card-body,.card-head{padding:16px}.side-grid{grid-template-columns:1fr}.stats{gap:9px}.stat{padding:14px}.stat-value{font-size:25px}.tab{padding:9px 11px;font-size:12px}.tabs{width:100%}.tab{flex:1}.details{grid-template-columns:1fr;gap:5px}.details dd{margin-bottom:9px}.evidence-grid{grid-template-columns:1fr}.dialog-body,.dialog-head{padding:17px}.footer{flex-direction:column}.page-intro h1{font-size:24px}}
 .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.badge.review{background:#42341d;color:#ffe0a3}.badge.dismissed{background:#263543;color:#c2cfda}.badge.completed{background:#1c3930;color:#9ce9be}textarea{font:inherit;display:block;width:100%;min-height:80px;resize:vertical;background:#0c1724;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px}textarea:focus{outline-color:var(--teal)}.action-panel{border:1px solid var(--line);border-radius:10px;padding:14px;margin:16px 0;display:grid;gap:10px}.notification-list{display:grid;gap:10px;margin-top:12px}.notification-item{border:1px solid var(--line);border-radius:10px;padding:12px}.notification-item .action-panel{margin-bottom:0}.zone-layout{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:18px}.zone-controls{display:grid;align-content:start;gap:12px}.zone-canvas-wrap{border:1px solid var(--line);background:#07111b;border-radius:9px;overflow:hidden;min-height:130px;display:grid;place-items:center}#zoneCanvas{display:block;max-width:100%;width:100%;height:auto;cursor:crosshair;touch-action:manipulation}#zoneCanvas:focus{outline:2px solid var(--teal);outline-offset:-2px}.coordinate-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}.zone-progress{margin-top:12px}.success-box{border:1px solid #346750;border-radius:9px;padding:11px 13px;background:#173027;color:#b3f1cd}.camera-item .actions{margin-top:9px}.runtime-stamp{font-size:11px;color:var(--muted);margin-top:8px}.danger{border-color:#79434c!important;color:#ffbdc7!important}.export-caption{margin-top:5px;color:var(--muted);font-size:10px}@media(max-width:700px){.zone-layout{grid-template-columns:1fr}.zone-controls{grid-template-columns:1fr 1fr}.zone-controls .wide{grid-column:1/-1}.card-head{flex-wrap:wrap}.zone-controls .actions{align-items:stretch}}@media(max-width:420px){.zone-controls{grid-template-columns:1fr}}
 </style>
+<link rel="stylesheet" href="/app/vendor/leaflet-1.9.4/leaflet.css">
+<link rel="stylesheet" href="/app/fleet.css">
 </head>
 <body>
 <section class="login-screen" id="loginScreen">
@@ -34,9 +36,11 @@
     <div class="top-actions"><span id="connectionStatus" class="pill warn" role="status">API: подключение</span><span class="muted small user-label" id="userLabel"></span><button class="btn secondary small" id="logoutButton">Выйти</button></div>
   </header>
   <main class="shell">
-    <div class="page-intro"><div><div class="eyebrow">Мониторинг · Ұлытау</div><h1 id="pageTitle">Yellow Line Guard</h1><p class="muted small">События, сохранённые обработчиком видео. Пустой журнал означает отсутствие записей, а не подтверждённое отсутствие нарушений.</p></div><div class="statusline"><span class="status-dot" id="updateDot"></span><span id="lastUpdated">Данные ещё не загружены</span></div></div>
-    <nav class="tabs" aria-label="Модуль"><button class="tab" id="tab-yellow" aria-selected="true" type="button">Yellow Line Guard</button><button class="tab" id="tab-parking" aria-selected="false" type="button">Smart Parking</button></nav>
+    <div class="page-intro"><div><div class="eyebrow">Мониторинг · Ұлытау</div><h1 id="pageTitle">Yellow Line Guard</h1><p class="muted small" id="pageDescription">События, сохранённые обработчиком видео. Пустой журнал означает отсутствие записей, а не подтверждённое отсутствие нарушений.</p></div><div class="statusline"><span class="status-dot" id="updateDot"></span><span id="lastUpdated">Данные ещё не загружены</span></div></div>
+    <p id="roleSummary" class="role-summary muted small"></p>
+    <nav class="tabs" aria-label="Раздел системы"><button class="tab" id="tab-yellow" aria-selected="true" type="button">Yellow Line Guard</button><button class="tab" id="tab-parking" aria-selected="false" type="button">Smart Parking</button><button class="tab" id="tab-cases" aria-selected="false" type="button">Все камеры</button><button class="tab" id="tab-cameras" aria-selected="false" type="button">Камеры и карта</button><button class="tab" id="tab-settings" aria-selected="false" type="button" hidden>Настройки</button></nav>
     <div class="error-box" id="requestError" role="alert" hidden></div>
+    <div id="journalArea">
     <section class="card" aria-label="Фильтры">
       <form id="filterForm" class="card-body">
         <div class="filters">
@@ -50,6 +54,7 @@
       </form>
     </section>
     <section class="stats" id="stats" aria-label="Сводные показатели"></section>
+    <p class="muted small analytics-scope" id="analyticsScope">Сводные показатели рассчитаны по выбранному периоду и камере. Поиск по номеру и статус применяются только к журналу.</p>
     <div class="content-grid">
       <div class="stack">
         <section class="card" id="journalCard" data-state="loading">
@@ -57,14 +62,16 @@
           <div class="table-wrap"><table id="journal"><thead id="journalHead"></thead><tbody id="journalBody"></tbody></table></div>
           <div class="journal-foot" id="journalSummary">Ожидание данных API.</div>
         </section>
-        <section class="card" id="hourlyCard"><div class="card-head"><h3>Зафиксированные нарушения по часу UTC</h3></div><div class="card-body"><p class="muted small" id="analyticsScope">Сводка по выбранному периоду и камере. Поиск по номеру и статус применяются только к журналу.</p><div class="bars" id="hourBars" aria-label="Распределение нарушений по часам"></div><p class="muted small" id="hourlyNote" style="margin-top:10px">Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.</p></div></section>
+        <section class="card" id="hourlyCard"><div class="card-head"><h3>Зафиксированные нарушения по часу UTC</h3></div><div class="card-body"><div class="bars" id="hourBars" aria-label="Распределение нарушений по часам"></div><p class="muted small" id="hourlyNote" style="margin-top:10px">Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.</p></div></section>
       </div>
       <aside class="stack side-grid">
-        <section class="card"><div class="card-head"><h3>Готовность системы</h3></div><div class="card-body"><div class="service"><p class="service-title">Обработчик видео и CV</p><p class="service-note" id="workerSummary">Состояние обработчиков ещё не получено.</p></div><div class="service"><p class="service-title">Telegram / e-mail</p><p class="service-note" id="deliverySummary">Доставка не подтверждена. Ожидание состояния очереди.</p></div><div class="service"><p class="service-title">Настройки и зоны</p><p class="service-note" id="zoneHelp">Администратор может редактировать зоны по последнему полученному кадру камеры.</p><p class="runtime-stamp" id="runtimeUpdated">Состояние системы ещё не загружено.</p></div></div></section>
+        <section class="card"><div class="card-head"><h3>Готовность системы</h3></div><div class="card-body"><div class="service"><p class="service-title">Обработчик видео и CV</p><p class="service-note" id="workerSummary">Состояние обработчиков ещё не получено.</p></div><div class="service"><p class="service-title">Telegram / WhatsApp / Gmail</p><p class="service-note" id="deliverySummary">Доставка не подтверждена. Ожидание состояния очереди.</p></div><div class="service"><p class="service-title">Службы сети камер</p><div class="service-note" id="serviceSummary">Состояние служб ещё не получено.</div></div><div class="service"><p class="service-title">Настройки и зоны</p><p class="service-note" id="zoneHelp">Администратор может редактировать зоны по последнему полученному кадру камеры.</p><p class="runtime-stamp" id="runtimeUpdated">Состояние системы ещё не загружено.</p></div></div></section>
         <section class="card"><div class="card-head"><h3>Камеры из конфигурации</h3><span class="muted small" id="cameraCount">—</span></div><div class="card-body" id="cameraList"><p class="muted small">Ожидание конфигурации.</p></div></section>
         <section class="card"><div class="card-head"><h3>Параметры обработки</h3></div><div class="card-body"><dl class="summary-list" id="settingsSummary"></dl><p class="muted small" style="margin-top:13px">После изменения зон проверьте состояние обработчика. Работающий процесс должен перечитать конфигурацию при перезапуске.</p></div></section>
       </aside>
     </div>
+    </div>
+    <section id="fleetPanel" hidden aria-label="Управление сетью камер"></section>
     <footer class="footer"><span>Система готовит материалы для проверки уполномоченным сотрудником.</span><a href="/app/demo.html">Отдельный демо-симулятор</a></footer>
   </main>
 </div>
@@ -73,7 +80,7 @@
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {token:'', username:'', role:'', module:'yellow', settings:null, records:[], analytics:null, filters:{}, requestId:0, requestController:null, timer:null, cardId:0, cardController:null, objectUrls:[], lastUpdated:null, system:null, settingsVersion:null, exportController:null, zoneEditor:null, zoneVersion:0};
+const state = {token:'', username:'', role:'', module:'yellow', settings:null, records:[], analytics:null, filters:{}, requestId:0, requestController:null, timer:null, cardId:0, cardController:null, objectUrls:[], lastUpdated:null, system:null, settingsVersion:null, cameraPage:0, exportController:null, zoneEditor:null, zoneVersion:0};
 const statusNames = {detected:'Обнаружено',cured:'Устранено',fixed:'Зафиксировано',review:'Требует проверки',dismissed:'Отклонено оператором',completed:'Завершено'};
 const roleNames = {operator:'оператор',admin:'администратор',inspector:'инспектор'};
 const dateFormatter = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
@@ -97,7 +104,7 @@ async function request(path,options={}){
   const headers=new Headers(options.headers||{});if(state.token)headers.set('Authorization','Bearer '+state.token);
   let response;try{response=await serverFetch(path,{...options,headers,cache:'no-store',credentials:'same-origin'});}catch(error){if(error.name==='AbortError')throw error;throw new Error('Сервер API недоступен. Проверьте запуск FastAPI и соединение.');}
   if(response.status===401){expireSession();throw new Error('Сессия завершена. Войдите снова.');}
-  if(!response.ok){let detail='';try{const body=await response.json();if(typeof body.detail==='string')detail=body.detail;}catch(error){}throw new Error(detail||`Ошибка API (${response.status}).`);}
+  if(!response.ok){let detail='';try{const body=await response.json();if(typeof body.detail==='string')detail=body.detail;else if(Array.isArray(body.detail))detail=body.detail.slice(0,3).filter(item=>typeof item.msg==='string').map(item=>{const field=Array.isArray(item.loc)?item.loc.filter(part=>part!=='body').join('.'):'';return (field?field+': ':'')+item.msg.replace(/^Value error, /,'');}).join(' · ');}catch(error){}throw new Error(detail||`Ошибка API (${response.status}).`);}
   return response;
 }
 async function jsonRequest(path,options){const response=await request(path,options);try{return await response.json();}catch(error){throw new Error('API вернул некорректный ответ. Откройте интерфейс через FastAPI.');}}
@@ -105,6 +112,7 @@ function cancelRequests(){clearTimeout(state.timer);state.timer=null;state.reque
 function revokeImages(){for(const url of state.objectUrls)URL.revokeObjectURL(url);state.objectUrls=[];}
 function closeCard(clearRoute=true){if(clearRoute&&/^#\/(violations|parkings)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
 function logout(message=''){
+  window.FleetUI?.onLogout();
   cancelRequests();closeCard(false);closeZones();if(state.exportController)state.exportController.abort();state.system=null;state.settingsVersion=null;state.token='';state.username='';state.role='';state.records=[];state.analytics=null;state.settings=null;state.lastUpdated=null;
   $('dashboard').hidden=true;$('loginScreen').hidden=false;$('password').value='';$('journalBody').replaceChildren();$('stats').replaceChildren();$('cameraList').replaceChildren();$('settingsSummary').replaceChildren();showError('loginError',message);$('password').focus();
 }
@@ -119,8 +127,8 @@ $('loginForm').addEventListener('submit',async event=>{
     if(!data.token||typeof data.token!=='string')throw new Error('API не вернул токен авторизации.');
     state.token=data.token;state.username=username;state.role=data.role||'';$('password').value='';$('loginScreen').hidden=true;$('dashboard').hidden=false;
     $('userLabel').textContent=username+' · '+(roleNames[state.role]||state.role);$('lastUpdated').textContent='Данные ещё не загружены';showError('requestError','');setConnection('warn','API: загрузка');renderEmpty('Загрузка событий','Получаем записи из базы сервера.');renderStats(null);renderHours(null);
-    await loadSettings();if(state.token){refresh();followDeepLink();}
-  }catch(error){if(state.token){showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');refresh();followDeepLink();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Запустите FastAPI по инструкции README.':errorText(error));}
+    await loadSettings();if(state.token){window.FleetUI?.onLogin();refresh();followDeepLink();}
+  }catch(error){if(state.token){window.FleetUI?.onLogin();showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');refresh();followDeepLink();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Запустите FastAPI по инструкции README.':errorText(error));}
   finally{button.disabled=false;button.textContent='Войти';}
 });
 async function loadSettings(){
@@ -135,7 +143,9 @@ function renderCameras(){
   for(const cam of cameras){const option=node('option',`${cam.id} · ${cam.address||'Адрес не задан'}`);option.value=cam.id;select.append(option);}select.value=cameras.some(cam=>cam.id===old)?old:'';
   $('cameraCount').textContent=String(cameras.length);const list=$('cameraList');list.replaceChildren();
   if(!cameras.length){list.append(node('p','Для этого модуля камеры не настроены.','muted small'));return;}
-  for(const cam of cameras){const item=node('div',null,'camera-item');item.append(node('div',cam.id,'camera-id'),node('p',cam.address||'Адрес не задан','camera-address'));const zones=(state.settings.zones||[]).filter(zone=>zone.camera_id===cam.id);item.append(node('p',`Зон в конфигурации: ${zones.length}.`,'service-note'));item.append(node('p',workerText(cam.id),'service-note'));if(state.role==='admin'){const button=node('button','Зоны на кадре','btn secondary small');button.type='button';button.dataset.editZones=cam.id;button.addEventListener('click',()=>openZones(cam.id));const actions=node('div',null,'actions');actions.append(button);item.append(actions);}list.append(item);}
+  state.cameraPage=Math.min(state.cameraPage,Math.max(0,Math.ceil(cameras.length/10)-1));
+  for(const cam of cameras.slice(state.cameraPage*10,state.cameraPage*10+10)){const item=node('div',null,'camera-item');item.append(node('div',cam.id,'camera-id'),node('p',cam.address||'Адрес не задан','camera-address'));const zones=(state.settings.zones||[]).filter(zone=>zone.camera_id===cam.id);item.append(node('p',`Зон в конфигурации: ${zones.length}.`,'service-note'));item.append(node('p',workerText(cam.id),'service-note'));if(state.role==='admin'){const button=node('button','Зоны на кадре','btn secondary small');button.type='button';button.dataset.editZones=cam.id;button.addEventListener('click',()=>openZones(cam.id));const actions=node('div',null,'actions');actions.append(button);item.append(actions);}list.append(item);}
+  if(cameras.length>10){const pager=node('div',null,'fleet-pager');pager.append(node('p',`Страница ${state.cameraPage+1} из ${Math.ceil(cameras.length/10)}`,'muted small'));const actions=node('div',null,'actions');for(const [label,delta]of [['Назад',-1],['Далее',1]]){const button=node('button',label,'btn secondary small');button.type='button';button.disabled=delta<0?state.cameraPage===0:(state.cameraPage+1)*10>=cameras.length;button.addEventListener('click',()=>{state.cameraPage+=delta;renderCameras();});actions.append(button);}pager.append(actions);list.append(pager);}
 }
 function renderSettings(){const el=$('settingsSummary');el.replaceChildren();if(state.settings===null){el.append(node('dt','Настройки'),node('dd','Недоступны'));return;}const config=state.settings;const items=state.module==='yellow'?[['Порог остановки',`${number(config.yellow_line?.threshold_n_sec)} с`],['На устранение',`${number(config.yellow_line?.cure_sec)} с`]]:[['Бесплатный период',`${number(config.parking?.free_minutes)} мин`],['Тариф за час',`${number(config.parking?.tariff_per_hour)} ₸`]];for(const [key,value]of items)el.append(node('dt',key),node('dd',value));}
 function readFilters(){
@@ -150,7 +160,7 @@ $('filterForm').addEventListener('submit',event=>{event.preventDefault();applyFi
 $('resetFilters').addEventListener('click',()=>{$('filterForm').reset();applyFilters();});
 $('refreshButton').addEventListener('click',applyFilters);
 async function refresh(){
-  if(!state.token)return;clearTimeout(state.timer);if(state.requestController)state.requestController.abort();const controller=new AbortController();state.requestController=controller;const id=++state.requestId;const selectedModule=state.module;
+  if(!state.token||window.FleetUI?.active())return;clearTimeout(state.timer);if(state.requestController)state.requestController.abort();const controller=new AbortController();state.requestController=controller;const id=++state.requestId;const selectedModule=state.module;
   $('refreshButton').disabled=true;$('refreshButton').textContent='Обновление…';refreshSystem(id,controller.signal);
   try{
     const path=selectedModule==='yellow'?'/api/violations':'/api/parkings';const [records,analytics]=await Promise.all([jsonRequest(path+'?'+queryString(state.filters),{signal:controller.signal}),jsonRequest('/api/analytics?'+queryString(state.filters,true),{signal:controller.signal})]);
@@ -184,7 +194,8 @@ function renderStats(data){
 }
 function renderHours(data){$('hourlyCard').hidden=state.module!=='yellow';const el=$('hourBars');el.replaceChildren();if(!data){$('hourlyNote').textContent='Данные графика ещё не загружены.';return;}$('hourlyNote').textContent='Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.';const values=Array.from({length:24},(_,hour)=>number(data?.by_hour?.[String(hour)]));const max=Math.max(1,...values);for(let hour=0;hour<24;hour++){const wrap=node('div',null,'hour-column');wrap.title=`${hour}:00 — ${values[hour]}`;const bar=node('div',null,'hour-bar');bar.style.height=(values[hour]/max*70)+'px';const label=node('span',hour%3===0?String(hour):'','hour-label');wrap.append(bar,label);el.append(wrap);}}
 function switchModule(selected,keepRoute=false){
-  if(state.module===selected)return;closeCard(!keepRoute);cancelRequests();if(state.exportController)state.exportController.abort();state.module=selected;state.records=[];state.analytics=null;state.lastUpdated=null;
+  const resumed=window.FleetUI?.onJournalSwitch(selected);
+  if(state.module===selected){if(resumed)refresh();return;}closeCard(!keepRoute);cancelRequests();if(state.exportController)state.exportController.abort();state.module=selected;state.cameraPage=0;state.records=[];state.analytics=null;state.lastUpdated=null;
   $('tab-yellow').setAttribute('aria-selected',String(selected==='yellow'));$('tab-parking').setAttribute('aria-selected',String(selected==='parking'));$('pageTitle').textContent=selected==='yellow'?'Yellow Line Guard':'Smart Parking';$('journalTitle').textContent=selected==='yellow'?'Журнал нарушений':'Журнал парковок';$('statusFilterWrap').hidden=false;renderStatusOptions();$('hourlyCard').hidden=selected!=='yellow';$('lastUpdated').textContent='Данные ещё не загружены';$('cameraFilter').value='';renderCameras();renderSettings();renderStats(null);renderHours(null);renderEmpty('Загрузка событий','Получаем записи выбранного модуля.');applyFilters();
 }
 $('tab-yellow').addEventListener('click',()=>switchModule('yellow'));$('tab-parking').addEventListener('click',()=>switchModule('parking'));
@@ -230,12 +241,13 @@ function workerText(cameraId){
   return label;
 }
 function renderSystem(){
+  window.FleetUI?.renderServices(state.system?.services||{},'serviceSummary');
   if(!state.system){$('workerSummary').textContent='Состояние обработчиков неизвестно: API мониторинга недоступен или ещё не ответил.';$('deliverySummary').textContent='Состояние очереди неизвестно. Доставка не подтверждена.';renderCameras();return;}
   const workers=Object.values(state.system.workers||{}),running=workers.filter(w=>w.state==='running').length;
   $('workerSummary').textContent=`Обрабатывают кадры: ${running} из ${workers.length}. Состояния отдельных камер показаны ниже. Готовность процесса не является измерением точности распознавания.`;
   const counts=state.system.notifications||{},channels=state.system.notification_channels||{};
   const pending=number(counts.pending)+number(counts.retry)+number(counts.sending);
-  $('deliverySummary').textContent=`В настройках: Telegram ${channels.telegram?'включён':'выключен'}, e-mail ${channels.email?'включён':'выключен'}. В очереди: ${pending}; принято сервисом: ${number(counts.delivered)}; ошибок: ${number(counts.failed)}; результат неизвестен: ${number(counts.uncertain)}. Принятие сервисом не подтверждает прочтение получателем.`;
+  $('deliverySummary').textContent=`В настройках: Telegram ${channels.telegram?'включён':'выключен'}, WhatsApp ${channels.whatsapp?'включён':'выключен'}, Gmail ${channels.gmail?'включён':'выключен'}${channels.email?', прежний e-mail включён':''}. В очереди: ${pending}; принято сервисом: ${number(counts.delivered)}; ошибок: ${number(counts.failed)}; результат неизвестен: ${number(counts.uncertain)}. Принятие сервисом не подтверждает прочтение получателем.`;
   renderCameras();
 }
 async function refreshSystem(requestId,signal){
@@ -264,6 +276,7 @@ function actionForm(body,{title,explanation,label,path,id,cardVersion}){
 }
 function renderRecordActions(body,record,selectedModule,cardVersion){
   if(selectedModule!=='yellow')return;
+  window.FleetUI?.renderReviewActions(body,record,cardVersion);
   if(record.status==='review'&&['admin','operator'].includes(state.role))actionForm(body,{title:'Решение по неоднозначной карточке',explanation:'Отклонение снимает защиту от повторной карточки и разрешает начать новое наблюдение. Само действие не доказывает отсутствие нарушения; сначала изучите материалы.',label:'Отклонить после проверки',path:`/api/violations/${record.id}/dismiss`,id:'dismissRecord',cardVersion});
   if(record.active_guard&&['fixed','review'].includes(record.status)&&state.role==='admin')actionForm(body,{title:'Освобождение зоны проверено',explanation:'Используйте только после самостоятельного подтверждения, что автомобиль покинул зону. Действие снимает защиту от повторной карточки; новое наблюдение начнётся с полного отсчёта. Статус зафиксированной карточки сохранится.',label:'Подтвердить освобождение зоны',path:`/api/violations/${record.id}/release-guard`,id:'releaseGuard',cardVersion});
 }
@@ -271,7 +284,7 @@ function renderNotifications(body,record,selectedModule,cardVersion){
   body.append(node('h3','Внешние уведомления'));const jobs=Array.isArray(record.notifications)?record.notifications:[];
   if(!jobs.length){body.append(node('p','Заданий на отправку нет. Доставка не подтверждена.','muted small'));return;}
   const list=node('div',null,'notification-list');body.append(list);
-  for(const job of jobs){const item=node('section',null,'notification-item');item.dataset.notificationId=String(job.id);item.append(node('p',(job.channel==='telegram'?'Telegram':'E-mail')+' · '+(deliveryNames[job.status]||'Состояние неизвестно'),'service-title'));item.append(node('p',`Попыток: ${number(job.attempts)}. Последнее изменение: ${formatDate(job.updated_t)}.`,'muted small'));if(job.delivered_t)item.append(node('p','Принято сервисом: '+formatDate(job.delivered_t)+'. Прочтение не подтверждается.','muted small'));if(job.last_error)item.append(node('p','Код результата: '+job.last_error,'muted small'));list.append(item);
+  for(const job of jobs){const item=node('section',null,'notification-item');item.dataset.notificationId=String(job.id);item.append(node('p',({telegram:'Telegram',gmail:'Gmail',whatsapp:'WhatsApp',email:'E-mail'}[job.channel]||'Канал')+' · '+(deliveryNames[job.status]||'Состояние неизвестно'),'service-title'));if(job.recipient_label)item.append(node('p',job.recipient_label,'small'));item.append(node('p',`Попыток: ${number(job.attempts)}. Последнее изменение: ${formatDate(job.updated_t)}.`,'muted small'));if(job.delivered_t)item.append(node('p','Принято сервисом: '+formatDate(job.delivered_t)+'. Прочтение не подтверждается.','muted small'));if(job.last_error)item.append(node('p','Код результата: '+job.last_error,'muted small'));list.append(item);
     if(state.role==='admin'&&['failed','uncertain'].includes(job.status))actionForm(item,{title:'Повторная отправка',explanation:job.status==='uncertain'?'Сервис мог уже принять сообщение. Повторная отправка может создать дубликат. Проверьте канал перед подтверждением.':'Повтор поставит задание в очередь. Факт доставки появится только после ответа внешнего сервиса.',label:'Подтвердить повторную отправку',path:`/api/notifications/${job.id}/retry`,id:'retryNotification-'+job.id,cardVersion});
   }
 }
@@ -315,5 +328,7 @@ $('timezoneHint').textContent='Время браузера: '+Intl.DateTimeForma
 if(location.protocol==='file:'){$('demoLink').href='./demo.html';showError('loginError','Для реальных данных откройте этот интерфейс через FastAPI. HTML-файл сам по себе не запускает сервер.');}
 window.addEventListener('beforeunload',()=>{cancelRequests();revokeImages();closeZones();});
 </script>
+<script src="/app/vendor/leaflet-1.9.4/leaflet.js"></script>
+<script src="/app/fleet.js"></script>
 </body>
 </html>

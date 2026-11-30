@@ -14,17 +14,22 @@ MAX_JPEG_BYTES = 20 * 1024 * 1024
 MAX_JPEG_PIXELS = 24_000_000
 
 
-def read_jpeg(stored_path: str) -> bytes:
-    return read_jpeg_snapshot(stored_path)[0]
+def read_jpeg(stored_path: str, *, allowed_root: Path | None = None) -> bytes:
+    return read_jpeg_snapshot(stored_path, allowed_root=allowed_root)[0]
 
 
-def read_jpeg_snapshot(stored_path: str) -> tuple[bytes, float]:
-    """Return validated bytes and mtime from the same opened file descriptor."""
+def read_jpeg_snapshot(stored_path: str, *, allowed_root: Path | None = None) -> tuple[bytes, float]:
+    """Return validated bytes and mtime from the same opened file descriptor.
+
+    ``allowed_root`` is for the trusted offline restore tool, never an HTTP
+    parameter. Ordinary reads always use this instance's evidence directory.
+    """
     candidate = Path(stored_path)
     if not candidate.is_absolute():
         candidate = config.PROJECT_ROOT / candidate
     candidate = candidate.resolve(strict=True)
-    if not candidate.is_relative_to(config.frames_path()) or not candidate.is_file():
+    root = config.frames_path() if allowed_root is None else Path(allowed_root).resolve(strict=True)
+    if not candidate.is_relative_to(root) or not candidate.is_file():
         raise ValueError("Outside evidence directory")
     with candidate.open("rb") as source:
         content = source.read(MAX_JPEG_BYTES + 1)

@@ -43,27 +43,39 @@ def restore_backup(backup: Path, destination: Path, *, stored_frames_root: str |
     database = destination / 'data' / 'ulytau.db'
     shutil.copyfile(backup / 'ulytau.db', database)
     os.chmod(database, 0o600)
+    path_map = {}
     with sqlite3.connect(database) as conn:
         for original_ref, source, relative in verified:
             target = destination / 'data' / 'frames' / relative
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             shutil.copyfile(source, target)
             os.chmod(target, 0o600)
+            new_ref = str(PurePosixPath(stored_frames_root) / relative) if stored_frames_root else str(target)
+            if original_ref in path_map and path_map[original_ref] != new_ref:
+                raise ValueError('Ambiguous evidence reference in backup')
+            path_map[original_ref] = new_ref
             for table, columns in [('violations', ['shot_detect', 'shot_fix']),
-                                   ('parkings', ['shot_in', 'shot_out'])]:
+                                   ('parkings', ['shot_in', 'shot_out']),
+                                   ('notification_jobs', ['image_path'])]:
                 if conn.execute('SELECT 1 FROM sqlite_master WHERE type=? AND name=?', ('table', table)).fetchone():
+                    available = {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}
                     for column in columns:
+                        if column not in available:
+                            continue
                         conn.execute(f'UPDATE {table} SET {column}=? WHERE {column}=?',
-                                     (str(PurePosixPath(stored_frames_root) / relative) if stored_frames_root else str(target), original_ref))
-        conn.commit()
+                                     (new_ref, original_ref))
+        from backend.app.cases import rebind_after_restore
+        reviews = rebind_after_restore(conn, path_map, frames_root=destination / 'data' / 'frames',
+                                       stored_frames_root=stored_frames_root)
         if conn.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
             raise ValueError('Restored database failed its integrity check')
+        conn.commit()
     if manifest.get('configuration_included'):
         target = destination / 'config' / 'settings.json'
         shutil.copyfile(backup / 'settings.json', target)
         os.chmod(target, 0o600)
     return {'restored': True, 'evidence_files': len(verified), 'credentials_restored': False,
-            'models_restored': False, 'notifications_started': False}
+            'models_restored': False, 'notifications_started': False, 'reviews': reviews}
 
 
 def main():

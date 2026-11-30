@@ -36,7 +36,7 @@ def load_env(path: Path) -> None:
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--env-file', type=Path, default=Path('.env'))
-    parser.add_argument('service', choices=['api', 'worker', 'notifier', 'preflight', 'backup', 'restore'])
+    parser.add_argument('service', choices=['api', 'worker', 'fleet', 'monitor', 'notifier', 'preflight', 'backup', 'restore'])
     args, remaining = parser.parse_known_args(argv)
     environment_path = args.env_file.resolve()
     try:
@@ -46,6 +46,7 @@ def main(argv=None) -> None:
     os.chdir(environment_path.parent)
     sys.path.insert(0, str(ROOT))
     modules = {'api': 'uvicorn', 'worker': 'backend.worker', 'notifier': 'backend.notifier',
+               'fleet': 'backend.fleet', 'monitor': 'backend.monitor',
                'preflight': 'scripts.preflight', 'backup': 'scripts.backup_instance',
                'restore': 'scripts.restore_instance'}
     if args.service == 'api':

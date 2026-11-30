@@ -5,14 +5,24 @@
       "address": "Укажите адрес камеры жёлтой линии",
       "stream_url": "rtsp://LOGIN:PASSWORD@HOST:554/Streaming/Channels/101",
       "fps_process": 5,
-      "role": "yellow_line"
+      "role": "yellow_line",
+      "enabled": true,
+      "monitoring_enabled": false,
+      "maintenance": false,
+      "latitude": null,
+      "longitude": null
     },
     {
       "id": "CAM-02",
       "address": "Укажите адрес камеры парковки",
       "stream_url": "rtsp://LOGIN:PASSWORD@HOST:554/Streaming/Channels/201",
       "fps_process": 5,
-      "role": "parking"
+      "role": "parking",
+      "enabled": true,
+      "monitoring_enabled": false,
+      "maintenance": false,
+      "latitude": null,
+      "longitude": null
     }
   ],
   "yellow_line": {
@@ -36,6 +46,12 @@
     "telegram_bot_token": "ENV:TELEGRAM_BOT_TOKEN",
     "telegram_chat_id": "ENV:TELEGRAM_CHAT_ID",
     "email_enabled": false,
+    "gmail_enabled": false,
+    "whatsapp_enabled": false,
+    "whatsapp": {
+      "template_name": "",
+      "language": "ru"
+    },
     "smtp": {
       "host": "",
       "port": 587,
@@ -44,5 +60,12 @@
       "to": ""
     }
   },
-  "zones": []
+  "zones": [],
+  "monitoring": {
+    "enabled": true,
+    "stale_after_sec": 30,
+    "failure_after_sec": 15,
+    "startup_grace_sec": 180,
+    "recovery_after_sec": 10
+  }
 }

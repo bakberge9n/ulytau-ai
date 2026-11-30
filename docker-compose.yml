@@ -33,6 +33,39 @@ services:
     tmpfs:
       - /tmp
 
+  monitor:
+    <<: *common
+    build:
+      context: .
+      target: api
+    command: [python, -m, backend.monitor]
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      disable: true
+
+  fleet:
+    <<: *common
+    profiles: [fleet]
+    build:
+      context: .
+      target: cv
+    command: [python, -m, backend.fleet, --max-workers, "${ULYTAU_MAX_WORKERS:-4}"]
+    depends_on:
+      api:
+        condition: service_healthy
+      monitor:
+        condition: service_started
+    restart: unless-stopped
+    stop_grace_period: 45s
+    healthcheck:
+      disable: true
+
   worker-yellow-line:
     <<: *common
     profiles: [camera]

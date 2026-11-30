@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def inspect(*, camera_id: str | None = None, cv: bool = False) -> dict:
-    from backend.app import auth, config, runtime
+    from backend.app import auth, config, monitoring, runtime
     checks = []
 
     def check(name, ok, detail):
@@ -32,10 +32,34 @@ def inspect(*, camera_id: str | None = None, cv: bool = False) -> dict:
         check('dependency:' + module, importlib.util.find_spec(module) is not None,
               'Installed module is required; this is not an import/inference benchmark')
     try:
-        settings = config.load(force=True)
+        settings, raw = config.load_snapshot()
         check('configuration', bool(settings.get('cameras')), 'Configuration loaded with camera entries')
+        from backend.app.main import SettingsPatch
+        SettingsPatch.model_validate(config.public_settings(raw=raw))
+        monitoring.settings(raw)
+        camera_ids = {camera['id'] for camera in raw.get('cameras', [])}
+        if any(zone.get('camera_id') not in camera_ids for zone in raw.get('zones', [])):
+            raise ValueError('Zone camera mismatch')
+        check('camera_and_monitoring_settings', True, 'Camera metadata, zones and monitoring intervals are valid')
     except (OSError, ValueError, TypeError):
         check('configuration', False, 'Cannot read valid configuration')
+    try:
+        from backend.app.notify import settings as routes
+        raw_notifications = routes.read_raw_notifications()
+        exported = routes.export_admin_settings(raw_notifications)
+        check('notification_routes', True, 'Recipient formats and topics are valid; no message sent')
+        for channel in routes.CHANNELS:
+            if not raw_notifications.get(channel + '_enabled'):
+                continue
+            ready = exported['readiness'][channel]['configuration_complete']
+            if channel == 'telegram' and channel not in raw_notifications.get('recipients', {}):
+                target = routes.legacy_value(raw_notifications, 'telegram_chat_id', 'TELEGRAM_CHAT_ID')
+                routes.normalize_target('telegram', target)
+                ready = routes.configured_credentials(channel, raw_notifications)[0]
+            check('notification:' + channel, ready,
+                  'Local credentials/routing presence only; provider acceptance and delivery are unverified')
+    except (OSError, ValueError, TypeError):
+        check('notification_routes', False, 'Invalid recipients or notification configuration')
     if camera_id:
         try:
             from backend.worker import resolve_camera, _is_live_source

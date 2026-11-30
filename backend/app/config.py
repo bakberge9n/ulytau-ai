@@ -1,7 +1,9 @@
 from __future__ import annotations
 import copy
+from contextlib import contextmanager
 import hashlib
 import json, os, threading, tempfile
+import re
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -29,9 +31,62 @@ def load(force: bool = False) -> dict:
                 _cache = _resolve_env(json.load(f))
     return _cache
 
-def save(cfg: dict) -> None:
+
+def load_snapshot() -> tuple[dict, dict]:
+    """Return resolved values and the exact raw snapshot which produced them."""
+    global _cache
     with _lock:
+        raw = json.loads(_CONFIG_PATH.read_bytes())
+        _cache = _resolve_env(copy.deepcopy(raw))
+        return _cache, raw
+
+def save(cfg: dict) -> None:
+    with _lock, _writer_guard():
         _write_locked(cfg)
+
+
+@contextmanager
+def _writer_guard():
+    """Serialize compare-and-replace across API processes, including Windows."""
+    path = _CONFIG_PATH.parent / '.settings.lock'
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    locked = False
+    try:
+        if os.fstat(fd).st_size == 0:
+            os.write(fd, b'0')
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError:
+            raise SettingsConflict('Настройки изменяются другой сессией. Обновите данные и повторите') from None
+        yield
+    finally:
+        if locked:
+            os.lseek(fd, 0, os.SEEK_SET)
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def raw_settings() -> dict:
+    """Snapshot without ENV expansion; safe for public metadata/routing validation."""
+    return raw_settings_snapshot()[0]
+
+
+def raw_settings_snapshot() -> tuple[dict, str]:
+    with _lock:
+        raw = _CONFIG_PATH.read_bytes()
+    return json.loads(raw), hashlib.sha256(raw).hexdigest()
 
 
 def _write_locked(cfg: dict) -> None:
@@ -54,15 +109,17 @@ def _write_locked(cfg: dict) -> None:
 
 
 PUBLIC_FIELDS = {
-    "cameras": ("id", "address", "role", "fps_process"),
+    "cameras": ("id", "address", "role", "fps_process", "enabled", "monitoring_enabled",
+                "maintenance", "latitude", "longitude"),
     "zones": ("id", "name", "kind", "camera_id", "polygon"),
     "yellow_line": ("threshold_n_sec", "cure_sec", "motion_px_threshold"),
     "parking": ("free_minutes", "tariff_per_hour", "accelerated_time_factor"),
+    "monitoring": ("enabled", "stale_after_sec", "failure_after_sec", "startup_grace_sec", "recovery_after_sec"),
 }
 
 
-def public_settings() -> dict:
-    return public_settings_snapshot()[0]
+def public_settings(*, raw: dict | None = None) -> dict:
+    return public_settings_snapshot()[0] if raw is None else _public_settings(raw)
 
 
 def public_settings_snapshot() -> tuple[dict, str]:
@@ -72,6 +129,10 @@ def public_settings_snapshot() -> tuple[dict, str]:
     with _lock:
         raw = _CONFIG_PATH.read_bytes()
         cfg = json.loads(raw)
+    return _public_settings(cfg), hashlib.sha256(raw).hexdigest()
+
+
+def _public_settings(cfg: dict) -> dict:
     result = {}
     for section, fields in PUBLIC_FIELDS.items():
         if section in ("cameras", "zones"):
@@ -84,7 +145,7 @@ def public_settings_snapshot() -> tuple[dict, str]:
                 key: copy.deepcopy(cfg.get(section, {})[key])
                 for key in fields if key in cfg.get(section, {})
             }
-    return result, hashlib.sha256(raw).hexdigest()
+    return result
 
 
 class SettingsConflict(ValueError):
@@ -103,7 +164,7 @@ def save_public_settings(patch: dict, expected_revision: str | None = None) -> s
             for item in value:
                 reject_env_references(item)
     reject_env_references(patch)
-    with _lock:
+    with _lock, _writer_guard():
         original = _CONFIG_PATH.read_bytes()
         if expected_revision is not None and hashlib.sha256(original).hexdigest() != expected_revision:
             raise SettingsConflict("Настройки изменились в другой сессии. Обновите данные перед сохранением")
@@ -124,6 +185,49 @@ def save_public_settings(patch: dict, expected_revision: str | None = None) -> s
         if (os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production"
                 and raw.get("parking", {}).get("accelerated_time_factor", 1) != 1):
             raise ValueError("Ускорение парковочного времени запрещено в рабочем режиме")
+        _write_locked(raw)
+        return hashlib.sha256(_CONFIG_PATH.read_bytes()).hexdigest()
+
+
+def save_notification_settings(editable: dict, expected_revision: str) -> str:
+    """Merge already-validated administrative fields; preserve local credentials."""
+    with _lock, _writer_guard():
+        original = _CONFIG_PATH.read_bytes()
+        if hashlib.sha256(original).hexdigest() != expected_revision:
+            raise SettingsConflict('Настройки изменились. Обновите данные перед сохранением')
+        raw = json.loads(original)
+        raw.setdefault('notifications', {}).update(copy.deepcopy(editable))
+        _write_locked(raw)
+        return hashlib.sha256(_CONFIG_PATH.read_bytes()).hexdigest()
+
+
+def admin_source_snapshot() -> tuple[dict, str]:
+    with _lock:
+        data = _CONFIG_PATH.read_bytes()
+    raw = json.loads(data)
+    items = []
+    for camera in raw.get('cameras', []):
+        source = camera.get('stream_url', '')
+        source = source if isinstance(source, str) else ''
+        variable = source[4:] if source.startswith('ENV:') else None
+        configured = bool(os.environ.get(variable)) if variable else bool(source and '@HOST' not in source)
+        items.append({'id': camera['id'], 'source_env': variable, 'configured': configured,
+                      'kind': 'environment' if variable else 'private' if configured else 'missing'})
+    return {'items': items}, hashlib.sha256(data).hexdigest()
+
+
+def save_source(camera_id: str, variable: str, expected_revision: str) -> str:
+    if not re.fullmatch(r'[A-Z][A-Z0-9_]{0,119}_SOURCE', variable):
+        raise ValueError('Укажите имя переменной окружения, заканчивающееся на _SOURCE')
+    with _lock, _writer_guard():
+        original = _CONFIG_PATH.read_bytes()
+        if hashlib.sha256(original).hexdigest() != expected_revision:
+            raise SettingsConflict('Настройки изменились. Обновите данные перед сохранением')
+        raw = json.loads(original)
+        camera = next((cam for cam in raw.get('cameras', []) if cam['id'] == camera_id), None)
+        if camera is None:
+            raise KeyError(camera_id)
+        camera['stream_url'] = 'ENV:' + variable
         _write_locked(raw)
         return hashlib.sha256(_CONFIG_PATH.read_bytes()).hexdigest()
 

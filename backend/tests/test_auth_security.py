@@ -205,14 +205,16 @@ def test_bootstrap_new_copy_does_not_inherit_template_polygons(tmp_path, monkeyp
     template = tmp_path / "template"
     (template / "config").mkdir(parents=True)
     original = {"zones": [{"id": "unmeasured-demo-zone"}],
-                "notifications": {"telegram_enabled": True, "email_enabled": True}}
+                "notifications": {"telegram_enabled": True, "email_enabled": True,
+                                  "gmail_enabled": True, "whatsapp_enabled": True}}
     (template / "config/settings.json").write_text(json.dumps(original), encoding="utf-8")
     monkeypatch.setattr(init_instance, "PROJECT_ROOT", template)
     instance = tmp_path / "instance"
     init_instance.initialize(instance, "http://127.0.0.1:8000")
     created = json.loads((instance / "config/settings.json").read_text(encoding="utf-8"))
     assert created["zones"] == []
-    assert created["notifications"] == {"telegram_enabled": False, "email_enabled": False}
+    assert created["notifications"] == {"telegram_enabled": False, "email_enabled": False,
+                                        "gmail_enabled": False, "whatsapp_enabled": False}
     assert json.loads((template / "config/settings.json").read_text(encoding="utf-8")) == original
 
 

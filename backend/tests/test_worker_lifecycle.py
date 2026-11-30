@@ -81,6 +81,24 @@ def test_worker_can_read_source_and_role_from_camera_config(fake_run, caplog):
     assert 'private-user' not in caplog.text
 
 
+def test_change_between_source_resolution_and_start_cannot_certify_old_source(fake_run, monkeypatch):
+    from backend.app import runtime
+    original = worker.resolve_camera
+    def resolve_then_change(*args, **kwargs):
+        resolved = original(*args, **kwargs)
+        changed = config.raw_settings()
+        changed['cameras'][0]['stream_url'] = 'rtsp://new-camera.invalid/stream'
+        config.save(changed)
+        return resolved
+    monkeypatch.setattr(worker, 'resolve_camera', resolve_then_change)
+    with pytest.raises(SystemExit) as exc:
+        worker.run('CAM-01')
+    assert exc.value.code == 6
+    assert fake_run.opened == []
+    assert fake_run.engine.stats.frames == 0
+    assert runtime.read_statuses()['CAM-01']['state'] == 'config_changed'
+
+
 def test_unknown_camera_fails_before_models_or_source(monkeypatch):
     called = []
     monkeypatch.setattr(worker, 'VisionEngine', lambda *args: called.append('model'))

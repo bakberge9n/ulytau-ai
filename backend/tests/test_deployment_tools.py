@@ -152,3 +152,42 @@ def test_restore_can_remap_paths_for_container_volume(tmp_path, app_state):
         assert (target / 'data/frames/test.jpg').is_file()
     finally:
         writer.close()
+
+
+def test_restore_preserves_review_and_relocates_queued_attachment(tmp_path, app_state):
+    from PIL import Image
+    from backend.app import cases, config, db
+    from backend.app.notify import outbox
+    from scripts.restore_instance import restore_backup
+    first, second = app_state.frames / 'first.jpg', app_state.frames / 'second.jpg'
+    Image.new('RGB', (40, 24), (20, 30, 40)).save(first)
+    Image.new('RGB', (40, 24), (30, 40, 50)).save(second)
+    raw = config.raw_settings()
+    raw['notifications'].update(telegram_enabled=True, recipients={'telegram': [
+        {'id': 'synthetic', 'label': 'Synthetic team', 'target': '-100123456789',
+         'topics': ['violations'], 'enabled': True}]})
+    config.save(raw)
+    identifier = db.insert('violations', dict(plate='689 BAK 20', plate_valid=1, conf=.95,
+        gate='auto', status='fixed', camera_id='CAM-01', address='Synthetic address',
+        zone='Synthetic zone', detected_t=100, fixed_t=160, shot_detect=str(first),
+        shot_fix=str(second), hour=0, created_at=100))
+    cases.review(identifier, action='confirm', actor='inspector', plate='689 BAK 20',
+                 note='Проверены оба этапа', expected_version=0, now=200)
+    outbox.enqueue('violations', identifier)
+    old_job = db.query('SELECT * FROM notification_jobs')[0]
+    backup, target = tmp_path / 'reviewed-backup', tmp_path / 'reviewed-restored'
+    create_backup(backup, database=app_state.db_path, frames=app_state.frames,
+                  configuration=app_state.config_path)
+    result = restore_backup(backup, target)
+    assert result['reviews'] == {'revalidated': 1, 'needs_review': 0}
+    with sqlite3.connect(target / 'data' / 'ulytau.db') as restored:
+        restored.row_factory = sqlite3.Row
+        job = dict(restored.execute('SELECT * FROM notification_jobs').fetchone())
+        review = dict(restored.execute('SELECT * FROM violation_reviews').fetchone())
+        assert Path(job['image_path']) == target / 'data' / 'frames' / 'second.jpg'
+        assert Path(job['image_path']).read_bytes() == second.read_bytes()
+        for field in ('recipient_target', 'recipient_key', 'status', 'attempts', 'text'):
+            assert job[field] == old_job[field]
+        assert review['actor'] == 'inspector' and review['reviewed_t'] == 200
+        assert review['version'] == 2
+        assert restored.execute('SELECT COUNT(*) FROM violation_review_history').fetchone()[0] == 2

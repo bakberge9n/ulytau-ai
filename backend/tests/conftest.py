@@ -34,6 +34,8 @@ def app_state(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "USERS", {"operator": "operator-test", "admin": "admin-test"})
     monkeypatch.setattr(channels, "send_telegram", lambda *args, **kwargs: False)
     monkeypatch.setattr(channels, "send_email", lambda *args, **kwargs: False)
+    monkeypatch.setattr(channels, "send_gmail", lambda *args, **kwargs: False, raising=False)
+    monkeypatch.setattr(channels, "send_whatsapp", lambda *args, **kwargs: False, raising=False)
     yield SimpleNamespace(frames=frames, config_path=cfg_path, db_path=db._DB_PATH,
                           settings=settings)
     connection = getattr(db._local, "c", None)
