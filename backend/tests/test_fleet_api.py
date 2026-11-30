@@ -90,7 +90,7 @@ def test_notification_admin_settings_are_revision_guarded_and_secret_free(client
     saved = config.raw_settings()['notifications']
     assert saved['telegram_bot_token'] == raw['telegram_bot_token']
     assert saved['smtp'] == raw['smtp']
-    assert 'secret-' not in app_state.config_path.read_text()
+    assert 'secret-' not in app_state.config_path.read_text(encoding='utf-8')
     assert not db.query('SELECT * FROM notification_jobs')  # Config save sends nothing.
     assert 'recipients' not in client.get('/api/settings', headers=operator).text
 
