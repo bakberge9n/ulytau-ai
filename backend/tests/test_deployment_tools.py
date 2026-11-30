@@ -59,6 +59,39 @@ def test_existing_backup_is_never_overwritten(tmp_path, app_state):
         writer.close()
 
 
+def test_backup_and_restore_release_sqlite_handles_before_return(tmp_path, app_state, monkeypatch):
+    from scripts.restore_instance import restore_backup
+
+    writer, source, frames, _ = source_database(tmp_path)
+    writer.close()
+    connect = sqlite3.connect
+    opened = []
+
+    def track_connection(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(sqlite3, 'connect', track_connection)
+    backup = tmp_path / 'backup'
+    restored = tmp_path / 'restored'
+    try:
+        assert create_backup(backup, database=source, frames=frames,
+                             configuration=app_state.config_path)['complete']
+        assert len(opened) == 2
+        for connection in opened:
+            with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+                connection.execute('SELECT 1')
+
+        assert restore_backup(backup, restored)['restored']
+        assert len(opened) == 3
+        with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+            opened[-1].execute('SELECT 1')
+    finally:
+        for connection in opened:
+            connection.close()
+
+
 def test_zone_visit_backup_and_restore_remap_both_frames(tmp_path, app_state):
     from contextlib import closing
     from backend.app import db

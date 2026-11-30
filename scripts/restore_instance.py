@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -69,7 +70,7 @@ def restore_backup(backup: Path, destination: Path, *, stored_frames_root: str |
     shutil.copyfile(backup / 'ulytau.db', database)
     os.chmod(database, 0o600)
     path_map = {}
-    with sqlite3.connect(database) as conn:
+    with closing(sqlite3.connect(database)) as conn:
         for original_ref, source, relative in verified:
             target = destination / 'data' / 'frames' / relative
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

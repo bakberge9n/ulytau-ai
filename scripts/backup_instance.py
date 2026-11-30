@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -34,19 +35,19 @@ def create_backup(destination: Path, *, database: Path | None = None,
                 'missing_evidence': [], 'complete': False,
                 'env_included': False, 'configuration_included': False,
                 'configuration_sha256': None, 'account_hashes_included': False}
-    with sqlite3.connect(source.as_uri() + '?mode=ro', uri=True) as live:
-        with sqlite3.connect(snapshot) as target:
-            live.backup(target)
-            if target.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
-                raise ValueError('SQLite snapshot failed its integrity check')
-            paths = []
-            for table, columns in [('violations', ['shot_detect', 'shot_fix']),
-                                   ('zone_visits', ['shot_in', 'shot_out']),
-                                   ('parkings', ['shot_in', 'shot_out'])]:
-                if target.execute('SELECT 1 FROM sqlite_master WHERE type=? AND name=?', ('table', table)).fetchone():
-                    for column in columns:
-                        paths += [row[0] for row in target.execute(f'SELECT {column} FROM {table} WHERE {column} IS NOT NULL AND {column} != ?', ('',))]
-            unique_paths = sorted(set(paths))
+    with (closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as live,
+          closing(sqlite3.connect(snapshot)) as target):
+        live.backup(target)
+        if target.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+            raise ValueError('SQLite snapshot failed its integrity check')
+        paths = []
+        for table, columns in [('violations', ['shot_detect', 'shot_fix']),
+                               ('zone_visits', ['shot_in', 'shot_out']),
+                               ('parkings', ['shot_in', 'shot_out'])]:
+            if target.execute('SELECT 1 FROM sqlite_master WHERE type=? AND name=?', ('table', table)).fetchone():
+                for column in columns:
+                    paths += [row[0] for row in target.execute(f'SELECT {column} FROM {table} WHERE {column} IS NOT NULL AND {column} != ?', ('',))]
+        unique_paths = sorted(set(paths))
     os.chmod(snapshot, 0o600)
     for raw in unique_paths:
         original = Path(raw).resolve()

@@ -6,12 +6,14 @@ on:
     paths:
       - "backend/app/pipeline/**"
       - "scripts/check_cv_runtime.py"
+      - "scripts/check_dual_camera_runtime.py"
       - "requirements*.txt"
       - ".github/workflows/cv-runtime.yml"
   pull_request:
     paths:
       - "backend/app/pipeline/**"
       - "scripts/check_cv_runtime.py"
+      - "scripts/check_dual_camera_runtime.py"
       - "requirements*.txt"
       - ".github/workflows/cv-runtime.yml"
 
@@ -68,6 +70,18 @@ jobs:
         run: python -c "import torch; assert torch.version.cuda is None, 'A CUDA build was installed'; print('CPU build', torch.__version__)"
       - name: Execute vehicle detection, plate detection and OCR on synthetic input
         run: python scripts/check_cv_runtime.py --report data/cv-runtime-check.json --timeout-seconds 600
+      - name: Exercise two independent live workers on licensed MEVA recordings
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/ulytau-meva"
+          curl --fail --show-error --silent --retry 2 --max-time 180 \
+            'https://mevadata-public-01.s3.amazonaws.com/drops-123-r13/2018-03-07/11/2018-03-07.11-05-01.11-10-01.school.G328.r13.avi' \
+            -o "$RUNNER_TEMP/ulytau-meva/2018-03-07.11-05-01.11-10-01.school.G328.r13.avi"
+          curl --fail --show-error --silent --retry 2 --max-time 180 \
+            'https://mevadata-public-01.s3.amazonaws.com/drops-123-r13/2018-03-05/13/2018-03-05.13-15-00.13-20-00.hospital.G341.r13.avi' \
+            -o "$RUNNER_TEMP/ulytau-meva/2018-03-05.13-15-00.13-20-00.hospital.G341.r13.avi"
+          python scripts/check_dual_camera_runtime.py --inputs "$RUNNER_TEMP/ulytau-meva" \
+            --models "$ULYTAU_MODELS" --report data/dual-camera-runtime-check.json
       - name: Retain only runtime metadata and the synthetic-run initialization log
         if: always()
         uses: actions/upload-artifact@v7
@@ -76,5 +90,6 @@ jobs:
           path: |
             data/cv-runtime-check.json
             data/cv-runtime-check.log
+            data/dual-camera-runtime-check.json
           if-no-files-found: warn
           retention-days: 14
