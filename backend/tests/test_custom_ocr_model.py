@@ -13,7 +13,8 @@ def model_calls(monkeypatch):
     calls = []
     monkeypatch.delenv("ULYTAU_OCR_MODEL_PATH", raising=False)
     monkeypatch.delenv("ULYTAU_OCR_CONFIG_PATH", raising=False)
-    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(disable_telemetry_events=lambda: None))
+    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(
+        disable_telemetry_events=lambda: None, SessionOptions=SimpleNamespace))
     monkeypatch.setitem(sys.modules, "fast_alpr", SimpleNamespace(ALPR=lambda **kw: calls.append(kw) or object()))
     monkeypatch.setitem(sys.modules, "easyocr", SimpleNamespace(Reader=lambda *a, **kw: calls.append("fallback")))
     monkeypatch.setattr(alpr, "configure_model_cache", lambda: None)
@@ -76,3 +77,12 @@ def test_default_model_identity_is_explicit(model_calls):
     assert instance.model_identity["source"] == "model_hub"
     assert instance.model_identity["ocr_model"] == "cct-xs-v2-global-model"
     assert model_calls[0]["ocr_model"] == "cct-xs-v2-global-model"
+
+
+def test_cpu_plate_models_use_bounded_session_threads(model_calls):
+    instance = alpr.PlateRecognizer()
+    assert instance.available
+    for option in ("detector_sess_options", "ocr_sess_options"):
+        session = model_calls[0][option]
+        assert session.intra_op_num_threads == 2
+        assert session.inter_op_num_threads == 1

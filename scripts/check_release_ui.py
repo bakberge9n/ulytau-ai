@@ -204,13 +204,26 @@ def run(chromium: str | None, screenshots: Path | None):
                     new_zone = next(z for z in stored["zones"] if z["name"] == malicious_name)
                     assert new_zone["polygon"] == [[.1, .2], [.8, .2], [.8, .8]]
                     assert page.evaluate("window.zoneInjected === undefined")
-                    stored["yellow_line"]["threshold_n_sec"] += 1
-                    settings_path.write_text(json.dumps(stored))
+                    expect(page.locator("#zoneName")).to_be_enabled()
                     page.locator("#zoneName").fill("Draft should survive conflict")
-                    page.locator("#saveZones").click()
+                    editor_headers = {"Authorization": "Bearer " + token}
+                    with urllib.request.urlopen(urllib.request.Request(origin + "/api/settings",
+                                                 headers=editor_headers), timeout=5) as current_response:
+                        editor_headers["If-Match"] = current_response.headers["ETag"]
+                        threshold = json.load(current_response)["yellow_line"]["threshold_n_sec"]
+                    editor_headers["Content-Type"] = "application/json"
+                    change = json.dumps({"yellow_line": {"threshold_n_sec": threshold + 1}}).encode()
+                    with urllib.request.urlopen(urllib.request.Request(origin + "/api/settings", data=change,
+                                                 headers=editor_headers, method="PUT"), timeout=5) as edit:
+                        assert edit.status == 200
+                    with page.expect_response(lambda response: response.url == origin + "/api/settings"
+                                              and response.request.method == "PUT") as stale_edit:
+                        page.locator("#saveZones").click()
+                    assert stale_edit.value.status == 412
                     expect(page.locator("#zoneError")).to_be_visible()
                     expect(page.locator("#zoneName")).to_have_value("Draft should survive conflict")
                     current = json.loads(settings_path.read_text())
+                    assert current["yellow_line"]["threshold_n_sec"] == threshold + 1
                     assert next(z for z in current["zones"] if z["id"] == new_zone["id"])["name"] == malicious_name
                     page.locator("#closeZones").click()
                     checks.append("real_frame_zone_save_preserves_other_cameras_and_rejects_stale_edits")

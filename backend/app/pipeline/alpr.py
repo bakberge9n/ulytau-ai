@@ -40,7 +40,13 @@ class PlateRecognizer:
             ort.disable_telemetry_events()
             from fast_alpr import ALPR
             configure_model_cache()
-            options = {"detector_model": detector_model, "ocr_model": ocr_model}
+            sessions = ort.SessionOptions()
+            # Each camera has its own worker and two ONNX models. Avoid a
+            # host-wide thread pool for every model when workers share a CPU.
+            sessions.intra_op_num_threads = 2
+            sessions.inter_op_num_threads = 1
+            options = {"detector_model": detector_model, "ocr_model": ocr_model,
+                       "detector_sess_options": sessions, "ocr_sess_options": sessions}
             if paths:
                 # FastALPR 0.4.0 forwards these to LicensePlateRecognizer.
                 # None explicitly disables the model-hub selection.

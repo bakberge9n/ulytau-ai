@@ -248,6 +248,10 @@ def main(argv=None):
                                    "accuracy_measured": False, "customer_deployment_verified": False})
         status, result = "failed", 1
     print(f"CV runtime compatibility: {status}. Accuracy was NOT measured.")
+    if result:
+        report = json.loads(args.report.read_text(encoding="utf-8"))
+        print("Completed stages:", ", ".join(report.get("stages", {})) or "none")
+        print("Failure category:", report.get("error", {}).get("type", "unknown"))
     print(f"Report: {args.report}")
     print(f"Local model initialization log: {log_path}")
     return result

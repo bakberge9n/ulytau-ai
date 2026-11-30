@@ -287,8 +287,10 @@ def run(private, inputs, models):
         outage = wait_for(offline_a, 110, 'one confirmed source failure through fleet retries')
         [incident] = incidents()
         assert outage['incident_id'] == incident['id'] and incident['camera_id'] == 'MEVA-A'
-        assert worker('MEVA-B')['frames'] > camera_b
-        mark('first_source_failed_other_kept_processing', incident_id=incident['id'])
+        other_frames = worker('MEVA-B')['frames'] - camera_b
+        assert other_frames > 0
+        mark('first_source_failed_other_kept_processing', incident_id=incident['id'],
+             other_camera_new_frames=other_frames)
         enabled['MEVA-A'].set()
 
         def recovering_a():
