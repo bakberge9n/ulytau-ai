@@ -1,0 +1,207 @@
+{
+  "head": "45de0eecd5659eb4c524dcc3466fa7aa065d0195",
+  "dataset": "Wikimedia Commons / Automobiles with license plates of Kazakhstan",
+  "detector": "YOLO11n, imgsz 640, conf .35",
+  "recognizer": {
+    "source": "model_hub",
+    "ocr_model": "cct-xs-v2-global-model",
+    "plate_detector": "yolo-v9-t-384-license-plate-end2end",
+    "engine": "fast-alpr"
+  },
+  "method": "single-target hand labels prepared before inference; all candidates infer from full frame; target matched via plate position after inference",
+  "publisher_licenses": {
+    "CC BY-SA 4.0": 15,
+    "CC0": 1
+  },
+  "aggregates": {
+    "1920": {
+      "standard": {
+        "n": 13,
+        "target_detected": 13,
+        "candidate": 13,
+        "raw_exact": 9,
+        "exact_passes_strict_parser": 9,
+        "wrong_passes_strict_parser": 2,
+        "high_confidence_candidate": 11
+      },
+      "legacy": {
+        "n": 2,
+        "target_detected": 2,
+        "candidate": 2,
+        "raw_exact": 2,
+        "exact_passes_strict_parser": 0,
+        "wrong_passes_strict_parser": 0,
+        "high_confidence_candidate": 2
+      },
+      "special": {
+        "n": 1,
+        "target_detected": 1,
+        "candidate": 1,
+        "raw_exact": 0,
+        "exact_passes_strict_parser": 0,
+        "wrong_passes_strict_parser": 0,
+        "high_confidence_candidate": 0
+      },
+      "all": {
+        "n": 16,
+        "target_detected": 16,
+        "candidate": 16,
+        "raw_exact": 11,
+        "exact_passes_strict_parser": 9,
+        "wrong_passes_strict_parser": 2,
+        "high_confidence_candidate": 13
+      }
+    },
+    "1280": {
+      "standard": {
+        "n": 13,
+        "target_detected": 13,
+        "candidate": 13,
+        "raw_exact": 10,
+        "exact_passes_strict_parser": 10,
+        "wrong_passes_strict_parser": 1,
+        "high_confidence_candidate": 11
+      },
+      "legacy": {
+        "n": 2,
+        "target_detected": 2,
+        "candidate": 2,
+        "raw_exact": 2,
+        "exact_passes_strict_parser": 0,
+        "wrong_passes_strict_parser": 0,
+        "high_confidence_candidate": 2
+      },
+      "special": {
+        "n": 1,
+        "target_detected": 1,
+        "candidate": 1,
+        "raw_exact": 0,
+        "exact_passes_strict_parser": 0,
+        "wrong_passes_strict_parser": 0,
+        "high_confidence_candidate": 0
+      },
+      "all": {
+        "n": 16,
+        "target_detected": 16,
+        "candidate": 16,
+        "raw_exact": 12,
+        "exact_passes_strict_parser": 10,
+        "wrong_passes_strict_parser": 1,
+        "high_confidence_candidate": 13
+      }
+    }
+  },
+  "images": [
+    {
+      "id": "C01",
+      "sha256": "82fa518ae34284105235c12317c9c3375f817428ac865be7bb96b5eb5a539646",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:Alley,_Almaly,_Almaty_(P1180141).jpg"
+    },
+    {
+      "id": "C03",
+      "sha256": "297ae1a2dc7e5efc3539ab96d6ab33922cbd4420c3a3edd88ebbfe08c931a13f",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:Geely_Atlas,_Astana_(P1190678).jpg"
+    },
+    {
+      "id": "C04",
+      "sha256": "b69b28bafa5b73c88684f7fc1121a21a3cc7ce5d580e99cd90ac18c866b6ea81",
+      "license": "CC0",
+      "page": "https://commons.wikimedia.org/wiki/File:Moscow,_BYD_Song_Plus_EV_with_KZ_plates,_June_2026_01.jpg"
+    },
+    {
+      "id": "C06",
+      "sha256": "a551cbbcc11e0ee2c5e9bbaeab72a5086b978b824f80394d8238692cc00f3a34",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:Tank_500,_Astana_(P1190744).jpg"
+    },
+    {
+      "id": "C09",
+      "sha256": "927cd010c86e2574c83d79a38bf3a0302c23c1cc426c2004c0b723a0dbd1961f",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_Bentley_Continental_Flying_Spur_%D0%BD%D0%B0_%D0%9A%D0%B0%D1%80%D0%B8%D0%BC%D0%BE%D0%B2%D0%B0.jpg"
+    },
+    {
+      "id": "C10",
+      "sha256": "e3a28ea3879f641c06832bff90c22c7b683b694edf61162416e9899ab2fbf6f5",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_Lada_Vesta_%D0%BD%D0%B0_%D0%9A%D0%B0%D1%80%D0%B8%D0%BC%D0%BE%D0%B2%D0%B0.jpg"
+    },
+    {
+      "id": "C11",
+      "sha256": "79662abc30f146af938f771f6fdba8ae8617ae9a4527ea1cc0426455f475ee64",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_Mazda_RX-8_%D0%BD%D0%B0_%D0%9A%D0%B0%D1%80%D0%B8%D0%BC%D0%BE%D0%B2%D0%B0.jpg"
+    },
+    {
+      "id": "C14",
+      "sha256": "99227246741285cd8781ad0406696e00159d766a14fcf435c93d45d2766520a5",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_Mitsubishi_Pajero_%D0%B2%D0%BE_%D0%B4%D0%B2%D0%BE%D1%80%D0%B5_%D0%9A%D0%B0%D0%B7%D1%8B%D0%B1%D0%B5%D0%BA_%D0%B1%D0%B8-%D0%9D%D0%B0%D1%83%D1%80%D1%8B%D0%B7%D0%B1%D0%B0%D0%B9_%D0%B1%D0%B0%D1%82%D1%8B%D1%80%D0%B0.jpg"
+    },
+    {
+      "id": "C15",
+      "sha256": "192f7a4287f79d71490a44dffcd7409609b39b46c6c3053048450607b457bea2",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_Tank_300_%D0%BD%D0%B0_%D0%9A%D0%B0%D1%80%D0%B8%D0%BC%D0%BE%D0%B2%D0%B0.jpg"
+    },
+    {
+      "id": "C16",
+      "sha256": "1801d42af84f8a060d7cb85699a9e3142771961232c010641293251b36b108a5",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_Tesla_Model_3_%D0%BD%D0%B0_%D0%9A%D0%B0%D1%80%D0%B8%D0%BC%D0%BE%D0%B2%D0%B0.jpg"
+    },
+    {
+      "id": "C17",
+      "sha256": "5c5bef4143262b2b5caf15940159afbb94c99de3fd9be938cd3131aa60706518",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_Tesla_Model_Y_%D0%BD%D0%B0_%D0%9A%D0%B0%D1%80%D0%B8%D0%BC%D0%BE%D0%B2%D0%B0.jpg"
+    },
+    {
+      "id": "C18",
+      "sha256": "6510569d1622b10e1ab44de5f980f680c31c46c345bce7b7aea64fdae5b1b5ba",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_Toyota_Land_Cruiser_78_%D0%BD%D0%B0_%D0%9A%D1%83%D0%BB%D1%8B%D0%BC%D0%B1%D0%B5%D1%82%D0%BE%D0%B2%D0%B0-%D0%9A%D0%B0%D1%80%D0%B8%D0%BC%D0%BE%D0%B2%D0%B0.jpg"
+    },
+    {
+      "id": "C19",
+      "sha256": "207095296d7f75d448ddcfb4dce02c9ce44adf76c56d0cadfb5aba183c628330",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_%D0%91%D0%B0%D1%80%D0%B8%D0%B1%D0%B0%D0%B5%D0%B2%D0%B0_7,_%D0%A0%D0%90%D0%A4%D0%B8%D0%BA.jpg"
+    },
+    {
+      "id": "C20",
+      "sha256": "e6eef96cc7d10bb413c89c24cabc148efff054b00ea5d77911bbaec1a0b68eb4",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%9C%D0%B5%D0%B4%D0%B5%D0%BE,_%D1%8D%D0%BB%D0%B5%D0%BA%D1%82%D1%80%D0%BE%D0%BC%D0%BE%D0%B1%D0%B8%D0%BB%D0%B8_%D0%BD%D0%B0_%D0%BF%D0%BB%D0%BE%D1%82%D0%B8%D0%BD%D0%B5.jpg"
+    },
+    {
+      "id": "C21",
+      "sha256": "fa6fcd4105a57e835b2b711551611d3255004ce1e03f512ca5590b37f5a2cca4",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%9C%D0%B5%D0%B4%D0%B5%D0%BE,_%D1%8D%D0%BB%D0%B5%D0%BA%D1%82%D1%80%D0%BE%D0%BC%D0%BE%D0%B1%D0%B8%D0%BB%D1%8C_%D0%BD%D0%B0_%D0%BF%D0%BB%D0%BE%D1%82%D0%B8%D0%BD%D0%B5_(2).jpg"
+    },
+    {
+      "id": "C22",
+      "sha256": "114f8dbfc6de599fe981e04e161fde0eb9e94c5aebfb2043a1e76a767295debc",
+      "license": "CC BY-SA 4.0",
+      "page": "https://commons.wikimedia.org/wiki/File:%D0%9D%D0%B8%D0%B2%D0%B0.jpg"
+    }
+  ],
+  "standard_valid_format_error_by_confidence": {
+    "1920": {
+      "wrong_valid": 2,
+      "high_confidence_wrong_valid": 1
+    },
+    "1280": {
+      "wrong_valid": 1,
+      "high_confidence_wrong_valid": 0
+    }
+  },
+  "reproducibility": {
+    "category_snapshot": "https://commons.wikimedia.org/wiki/Category:Automobiles_with_license_plates_of_Kazakhstan",
+    "method": "Local reference by visual transcription, with one chosen target per picture. Original license/source and hash are listed. The detected target is the highest-confidence vehicle box containing the pre-annotated plate point. Every detected vehicle crop is passed to OCR. Metrics are single-frame, without worker temporal confirmation.",
+    "report_scope": "Aggregates and licensed source links. No plate strings or photo copies."
+  }
+}
