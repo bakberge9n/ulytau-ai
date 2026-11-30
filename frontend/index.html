@@ -38,7 +38,7 @@
   <main class="shell">
     <div class="page-intro"><div><div class="eyebrow">Мониторинг · Ұлытау</div><h1 id="pageTitle">Yellow Line Guard</h1><p class="muted small" id="pageDescription">События, сохранённые обработчиком видео. Пустой журнал означает отсутствие записей, а не подтверждённое отсутствие нарушений.</p></div><div class="statusline"><span class="status-dot" id="updateDot"></span><span id="lastUpdated">Данные ещё не загружены</span></div></div>
     <p id="roleSummary" class="role-summary muted small"></p>
-    <nav class="tabs" aria-label="Раздел системы"><button class="tab" id="tab-yellow" aria-selected="true" type="button">Yellow Line Guard</button><button class="tab" id="tab-parking" aria-selected="false" type="button">Smart Parking</button><button class="tab" id="tab-cases" aria-selected="false" type="button">Все камеры</button><button class="tab" id="tab-cameras" aria-selected="false" type="button">Камеры и карта</button><button class="tab" id="tab-settings" aria-selected="false" type="button" hidden>Настройки</button></nav>
+    <nav class="tabs" aria-label="Раздел системы"><button class="tab" id="tab-yellow" aria-selected="true" type="button">Yellow Line Guard</button><button class="tab" id="tab-parking" aria-selected="false" type="button">Smart Parking</button><button class="tab" id="tab-cases" aria-selected="false" type="button">Все камеры</button><button class="tab" id="tab-cameras" aria-selected="false" type="button">Камеры и карта</button><button class="tab" id="tab-team" aria-selected="false" type="button" hidden>Команда</button><button class="tab" id="tab-settings" aria-selected="false" type="button" hidden>Настройки</button></nav>
     <div class="error-box" id="requestError" role="alert" hidden></div>
     <div id="journalArea">
     <section class="card" aria-label="Фильтры">
@@ -92,11 +92,12 @@ function formatNumber(value){return number(value).toLocaleString('ru-RU');}
 function showError(id,message){$(id).textContent=message;$(id).hidden=!message;}
 function errorText(error){return error&&error.message?error.message:'Не удалось выполнить запрос.';}
 async function serverFetch(path,options={}){
-  const controller=new AbortController(),upstream=options.signal;let timedOut=false;
+  const {timeoutMs=15000,...fetchOptions}=options;const requestTimeout=Math.min(60000,Math.max(1000,Number(timeoutMs)||15000));
+  const controller=new AbortController(),upstream=fetchOptions.signal;let timedOut=false;
   const abort=()=>controller.abort();if(upstream?.aborted)abort();else upstream?.addEventListener('abort',abort,{once:true});
-  const timer=setTimeout(()=>{timedOut=true;controller.abort();},15000);
-  try{return await fetch(path,{...options,signal:controller.signal});}
-  catch(error){if(timedOut)throw new Error('Сервер не ответил за 15 секунд. Повторите запрос.');throw error;}
+  const timer=setTimeout(()=>{timedOut=true;controller.abort();},requestTimeout);
+  try{return await fetch(path,{...fetchOptions,signal:controller.signal});}
+  catch(error){if(timedOut)throw new Error('Сервер не ответил за '+Math.round(requestTimeout/1000)+' секунд. Повторите запрос.');throw error;}
   finally{clearTimeout(timer);upstream?.removeEventListener('abort',abort);}
 }
 function setConnection(kind,text){const el=$('connectionStatus');el.className='pill '+kind;el.textContent=text;$('updateDot').classList.toggle('error-dot',kind==='error');}
@@ -104,7 +105,7 @@ async function request(path,options={}){
   const headers=new Headers(options.headers||{});if(state.token)headers.set('Authorization','Bearer '+state.token);
   let response;try{response=await serverFetch(path,{...options,headers,cache:'no-store',credentials:'same-origin'});}catch(error){if(error.name==='AbortError')throw error;throw new Error('Сервер API недоступен. Проверьте запуск FastAPI и соединение.');}
   if(response.status===401){expireSession();throw new Error('Сессия завершена. Войдите снова.');}
-  if(!response.ok){let detail='';try{const body=await response.json();if(typeof body.detail==='string')detail=body.detail;else if(Array.isArray(body.detail))detail=body.detail.slice(0,3).filter(item=>typeof item.msg==='string').map(item=>{const field=Array.isArray(item.loc)?item.loc.filter(part=>part!=='body').join('.'):'';return (field?field+': ':'')+item.msg.replace(/^Value error, /,'');}).join(' · ');}catch(error){}throw new Error(detail||`Ошибка API (${response.status}).`);}
+  if(!response.ok){let detail='';try{const body=await response.json();if(typeof body.detail==='string')detail=body.detail;else if(Array.isArray(body.detail))detail=body.detail.slice(0,3).filter(item=>typeof item.msg==='string').map(item=>{const field=Array.isArray(item.loc)?item.loc.filter(part=>part!=='body').join('.'):'';return (field?field+': ':'')+item.msg.replace(/^Value error, /,'');}).join(' · ');}catch(error){}const problem=new Error(detail||`Ошибка API (${response.status}).`);problem.status=response.status;throw problem;}
   return response;
 }
 async function jsonRequest(path,options){const response=await request(path,options);try{return await response.json();}catch(error){throw new Error('API вернул некорректный ответ. Откройте интерфейс через FastAPI.');}}
@@ -330,5 +331,6 @@ window.addEventListener('beforeunload',()=>{cancelRequests();revokeImages();clos
 </script>
 <script src="/app/vendor/leaflet-1.9.4/leaflet.js"></script>
 <script src="/app/fleet.js"></script>
+<script src="/app/team.js"></script>
 </body>
 </html>

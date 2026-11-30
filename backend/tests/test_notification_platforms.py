@@ -240,7 +240,7 @@ def test_saved_jobs_never_send_to_revoked_or_retargeted_recipient(app_state, mon
         item["topics"] = ["camera_offline"]
     persist(app_state)
     sent = []
-    monkeypatch.setattr(channels, "send_telegram", lambda *args: sent.append(args) or True)
+    monkeypatch.setattr(channels, "send_telegram", lambda *args, **kwargs: sent.append(args) or True)
     assert outbox.process_due(now=time.time() + 1) == 1
     job = db.query("SELECT * FROM notification_jobs")[0]
     assert job["status"] == "failed" and job["last_error"] == "recipient_revoked"
@@ -271,7 +271,7 @@ def test_legacy_unsnapshotted_job_fails_without_guessing_recipient(app_state, mo
     db.insert("notification_jobs", {"source_table": "violations", "source_id": vid,
         "channel": "telegram", "text": "old", "next_attempt_t": 100, "created_t": 100, "updated_t": 100})
     calls = []
-    monkeypatch.setattr(channels, "send_telegram", lambda *args: calls.append(args) or True)
+    monkeypatch.setattr(channels, "send_telegram", lambda *args, **kwargs: calls.append(args) or True)
     assert outbox.process_due(now=time.time()) == 1
     assert db.query("SELECT status,last_error FROM notification_jobs") == [
         {"status": "failed", "last_error": "recipient_snapshot_missing"}]
@@ -351,7 +351,7 @@ def test_raw_public_environment_references_never_become_notification_text(app_st
 def test_429_delay_and_attempt_limit_are_respected(app_state, monkeypatch):
     routes(app_state, telegram_enabled=True, recipients={"telegram": [recipient()]})
     outbox.enqueue("violations", violation_row())
-    monkeypatch.setattr(channels, "send_telegram", lambda *args: channels.DeliveryResult(
+    monkeypatch.setattr(channels, "send_telegram", lambda *args, **kwargs: channels.DeliveryResult(
         "retry", "provider_rate_limit", 1800))
     now = time.time() + 1
     for attempt in range(1, outbox.MAX_ATTEMPTS + 1):
@@ -545,7 +545,7 @@ def test_notifier_once_reports_heartbeat_during_delivery_and_stops_cleanly(app_s
     routes(app_state, telegram_enabled=True, recipients={"telegram": [recipient()]})
     outbox.enqueue("violations", violation_row())
     observed = []
-    def accepted(*args):
+    def accepted(*args, **kwargs):
         observed.extend(db.query("SELECT state,detail FROM service_heartbeats WHERE name='notifier'"))
         return True
     monkeypatch.setattr(channels, "send_telegram", accepted)

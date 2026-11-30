@@ -15,7 +15,7 @@
     actions: new Set(), caseCursors: [''], casePage: 0, caseNext: null, caseOffset: 0, caseNextOffset: null, caseFilters: {},
     cameraOffset: 0, incidentOffset: 0, cameraTotal: 0, incidentTotal: 0, cameras: [],
     map: null, mapMarkers: null, tileLayer: null, tilesEnabled: false, tileFailure: false, mapSignature: '',
-    notificationRevision: null, settingsRevision: null, settingsBase: null, sourceRevision: null,
+    notificationRevision: null, notificationsStale: false, teamManaged: false, settingsRevision: null, settingsBase: null, sourceRevision: null,
     sources: [], adminOffset: 0, adminQuery: '', editedCamera: null, editorVersion: 0, editorKey: null, cameraDrafts: new Map(), settingsBusy: false, adminLoaded: false,
     caseApplied: {mode: 'current', limit: 20, q: '', camera_id: ''}, cameraApplied: {limit: 20, state: 'all', q: ''}, incidentApplied: {camera_id: '', status: 'all'}};
   const panel = $('fleetPanel');
@@ -83,11 +83,15 @@
           <div id="incidentList" class="event-list"></div><div id="incidentPager" class="fleet-pager"></div>
         </div></section>
       </div>
+      <div id="teamView" hidden></div>
       <div id="settingsView" class="settings-layout" hidden>
-        <section class="card full"><div class="card-head"><h2>Получатели и каналы уведомлений</h2><button id="reloadNotifications" class="btn secondary small" type="button">Загрузить сохранённое</button></div><div class="card-body">
-          <p class="notice fleet-panel-note">Выберите платформы и получателей для каждого типа события. Сохранение меняет правила будущих уведомлений; оно не отправляет тестовое сообщение. Секреты задаются локально в окружении сервера и не вводятся в браузере.</p>
+        <section class="card full"><div class="card-head"><h2>Платформы уведомлений</h2><button id="reloadNotifications" class="btn secondary small" type="button">Загрузить сохранённое</button></div><div class="card-body">
+          <div class="team-platform-link fleet-panel-note"><p class="fleet-help">Сотрудники, контакты и персональный выбор событий находятся в разделе «Команда».</p><button id="notificationsOpenTeam" class="btn secondary small" type="button">Открыть команду</button></div>
+          <p class="notice fleet-panel-note">Здесь включаются общие подключения для всей команды. Сохранение не отправляет тестовое сообщение. Секреты задаются в окружении сервера; в браузере они не вводятся.</p>
           <div id="notificationError" class="error-box fleet-error" role="alert" hidden></div>
-          <form id="notificationForm"><div id="notificationChannels" class="channel-grid"></div><p id="legacyEmailNotice" class="notice" hidden></p><div class="filter-footer"><p class="fleet-help">Подготовленная конфигурация и доставка внешнему сервису — разные проверки. Состояние отправок доступно в карточках и журнале сбоев.</p><button id="saveNotifications" class="btn" type="submit" disabled>Сохранить уведомления</button></div><p id="notificationResult" class="success-box form-result" role="status" hidden></p></form>
+          <form id="notificationForm"><div id="notificationChannels" class="channel-grid"></div><p id="legacyEmailNotice" class="notice" hidden></p><div class="filter-footer"><p class="fleet-help">Заполненная конфигурация не подтверждает доставку. Состояние отправок доступно в карточках и журнале сбоев.</p><button id="saveNotifications" class="btn" type="submit" disabled>Сохранить платформы</button></div><p id="notificationResult" class="success-box form-result" role="status" hidden></p></form>
+          <details id="legacyNotificationRoutes" class="legacy-routes" hidden><summary>Расширенные настройки: прежние ручные маршруты</summary><p class="notice team-legacy-notice">Для новых сотрудников используйте «Команду». При первом изменении команды прежние маршруты автоматически станут её записями, а этот редактор закроется.</p><form id="legacyNotificationForm"><div id="legacyNotificationChannels" class="channel-grid"></div><div class="filter-footer"><p class="fleet-help">Раздел сохраняет совместимость с ранее настроенными адресатами. Это отдельные правила доставки, пока команда ещё не сохранена.</p><button id="saveLegacyNotifications" class="btn secondary" type="submit" disabled>Сохранить ручные маршруты</button></div></form></details>
+          <p id="teamManagedNotice" class="notice form-result" hidden>Получатели управляются в «Команде». Ручное редактирование маршрутов выключено, чтобы контакты не расходились.</p>
         </div></section>
         <section class="card"><div class="card-head"><h2>Камеры и координаты</h2><button id="reloadCameraSettings" class="btn secondary small" type="button">Загрузить сохранённое</button></div><div class="card-body">
           <p class="fleet-help fleet-panel-note">Камеры, зоны и события имеют устойчивые ID. История не удаляется при отключении камеры. Для потока указывается только имя локальной переменной окружения.</p>
@@ -149,24 +153,28 @@
     select.value = Array.from(select.options).some(option => option.value === choice) ? choice : '';
   }
   function activate(view) {
-    if (!state.token || (view === 'settings' && state.role !== 'admin')) return;
+    if (!state.token || (['settings', 'team'].includes(view) && state.role !== 'admin')) return;
+    window.TeamUI?.onLeave();
     stop(); cancelRequests(); closeCard(); closeFleetDialog(); closeZones();
     F.view = view; $('journalArea').hidden = true; panel.hidden = false;
-    for (const item of ['cases', 'cameras', 'settings']) $(item + 'View').hidden = item !== view;
-    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === view));
+    for (const item of ['cases', 'cameras', 'team', 'settings']) $(item + 'View').hidden = item !== view;
+    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === view));
     errorBox('requestError', ''); errorBox('fleetError', '');
-    const titles = {cases: 'Все камеры', cameras: 'Камеры и карта', settings: 'Настройки системы'};
-    const descriptions = {cases: 'Актуальные материалы и отдельная история проверки каждого события. Объединение по точному подтверждённому ГРНЗ.', cameras: 'Доступность камер, адреса, время сбоя и восстановление. Состояние процесса не является измерением точности распознавания.', settings: 'Камеры, правила обработки и выбранные получатели. Доступно администратору.'};
+    const titles = {cases: 'Все камеры', cameras: 'Камеры и карта', team: 'Команда', settings: 'Настройки системы'};
+    const descriptions = {cases: 'Актуальные материалы и отдельная история проверки каждого события. Объединение по точному подтверждённому ГРНЗ.', cameras: 'Доступность камер, адреса, время сбоя и восстановление. Состояние процесса не является измерением точности распознавания.', team: 'Контакты ответственных сотрудников и персональные правила уведомлений.', settings: 'Камеры, правила обработки и выбранные получатели. Доступно администратору.'};
     $('pageTitle').textContent = titles[view]; $('pageDescription').textContent = descriptions[view];
     for (const id of ['caseCamera', 'incidentCamera']) cameraOptions(id);
     if (view === 'cases') loadCases();
     if (view === 'cameras') loadCameras();
+    if (view === 'team') window.TeamUI?.onActivate();
     if (view === 'settings' && !F.adminLoaded) loadAdmin();
+    else if (view === 'settings' && F.notificationsStale) reloadNotificationSettings();
   }
   function onJournalSwitch(selected) {
     const resumed = F.view !== 'journal';
+    window.TeamUI?.onLeave();
     stop(); closeFleetDialog(); F.view = 'journal'; panel.hidden = true; $('journalArea').hidden = false;
-    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === selected));
+    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === selected));
     $('pageTitle').textContent = selected === 'yellow' ? 'Yellow Line Guard' : 'Smart Parking';
     $('pageDescription').textContent = JOURNAL_DESCRIPTION;
     if (resumed) errorBox('requestError', '');
@@ -174,20 +182,21 @@
   }
   function onLogin() {
     F.sessionVersion++;
-    $('tab-settings').hidden = state.role !== 'admin'; $('roleSummary').textContent = ROLE_HELP[state.role] || '';
+    $('tab-settings').hidden = state.role !== 'admin'; $('tab-team').hidden = state.role !== 'admin'; $('roleSummary').textContent = ROLE_HELP[state.role] || '';
     onJournalSwitch(state.module);
     for (const id of ['caseCamera', 'incidentCamera']) cameraOptions(id);
   }
   function onLogout() {
     F.sessionVersion++;
+    window.TeamUI?.onLogout();
     stop(); closeFleetDialog(); F.map?.remove();
     Object.assign(F, {view: 'journal', map: null, mapMarkers: null, tileLayer: null, tilesEnabled: false, tileFailure: false,
-      mapSignature: '', settingsBase: null, settingsRevision: null, notificationRevision: null, sourceRevision: null,
+      mapSignature: '', settingsBase: null, settingsRevision: null, notificationRevision: null, sourceRevision: null, notificationsStale: false, teamManaged: false,
       sources: [], cameras: [], editedCamera: null, caseCursors: [''], casePage: 0, caseOffset: 0,
       cameraOffset: 0, incidentOffset: 0, adminOffset: 0, adminQuery: '', adminLoaded: false, caseFilters: {}, caseNext: null, caseNextOffset: null,
       editorVersion: F.editorVersion + 1, editorKey: null, cameraDrafts: new Map(), settingsBusy: false,
       caseApplied: {mode: 'current', limit: 20, q: '', camera_id: ''}, cameraApplied: {limit: 20, state: 'all', q: ''}, incidentApplied: {camera_id: '', status: 'all'}});
-    panel.hidden = true; $('journalArea').hidden = false; $('roleSummary').textContent = ''; $('tab-settings').hidden = true;
+    panel.hidden = true; $('journalArea').hidden = false; $('roleSummary').textContent = ''; $('tab-settings').hidden = true; $('tab-team').hidden = true;
     build();
   }
   function resetCasePages() {F.caseCursors = ['']; F.casePage = 0; F.caseOffset = 0; F.caseNext = null; F.caseNextOffset = null;}
@@ -581,6 +590,7 @@
   }
   function renderNotificationsSettings(data) {
     const config = editableNotifications(data), container = $('notificationChannels'); container.replaceChildren();
+    F.teamManaged = !!data.team_managed;
     const hints = {
       telegram: 'Бот и его токен настраиваются на сервере. Получатель должен разрешить боту писать в выбранный чат.',
       gmail: 'Отправка через Gmail SMTP. Аккаунт и пароль приложения хранятся в окружении сервера; обычный пароль здесь не нужен.',
@@ -598,19 +608,32 @@
         field(template, 'Имя одобренного шаблона', 'notify-whatsapp-template', {value: config.whatsapp.template_name, maxLength: 512, autocomplete: 'off'});
         field(template, 'Код языка шаблона', 'notify-whatsapp-language', {value: config.whatsapp.language, maxLength: 20, autocomplete: 'off'}); card.append(template);
       }
-      const list = node('div', null, 'recipient-list'); list.id = 'notify-' + channel + '-recipients';
-      for (const recipient of config.recipients[channel]) list.append(recipientRow(channel, recipient));
-      card.append(list); const add = button('Добавить получателя', () => {const row = recipientRow(channel); list.append(row); row.querySelector('[data-field="label"]').focus();}, 'btn secondary small add-recipient'); add.dataset.addRecipient = channel; card.append(add); container.append(card);
+      container.append(card);
     }
+    renderLegacyRecipients(config.recipients);
     $('legacyEmailNotice').hidden = !data.legacy_email_enabled;
     $('legacyEmailNotice').textContent = 'Старый канал e-mail включён в серверной конфигурации. Он настраивается отдельно; учтите его при переходе на Gmail, чтобы не отправлять одинаковые события дважды.';
     $('saveNotifications').disabled = !F.notificationRevision;
   }
-  function notificationPayload() {
-    const payload = {recipients: {}, whatsapp: {template_name: $('notify-whatsapp-template').value.trim(), language: $('notify-whatsapp-language').value.trim()}};
+  function renderLegacyRecipients(recipients) {
+    const container = $('legacyNotificationChannels'); container.replaceChildren();
+    $('legacyNotificationRoutes').hidden = F.teamManaged; $('teamManagedNotice').hidden = !F.teamManaged;
+    $('saveLegacyNotifications').disabled = F.teamManaged || !F.notificationRevision;
+    if (F.teamManaged) return;
+    for (const [channel, title] of Object.entries(CHANNELS)) {
+      const card = node('section', null, 'channel-card'); card.append(node('h3', title));
+      const list = node('div', null, 'recipient-list'); list.id = 'notify-' + channel + '-recipients';
+      for (const recipient of recipients[channel] || []) list.append(recipientRow(channel, recipient));
+      const add = button('Добавить ручной маршрут', () => {const row = recipientRow(channel); list.append(row); row.querySelector('[data-field="label"]').focus();}, 'btn secondary small add-recipient'); add.dataset.addRecipient = channel;
+      card.append(list, add); container.append(card);
+    }
+  }
+  function notificationPayload(legacy = false) {
+    const payload = {whatsapp: {template_name: $('notify-whatsapp-template').value.trim(), language: $('notify-whatsapp-language').value.trim()}};
+    if (legacy) payload.recipients = {};
     for (const channel of Object.keys(CHANNELS)) {
       payload[channel + '_enabled'] = $('notify-' + channel + '-enabled').checked;
-      payload.recipients[channel] = Array.from($('notify-' + channel + '-recipients').children).map(row => ({id: row.dataset.recipientId,
+      if (legacy) payload.recipients[channel] = Array.from($('notify-' + channel + '-recipients').children).map(row => ({id: row.dataset.recipientId,
         label: row.querySelector('[data-field="label"]').value.trim(), target: row.querySelector('[data-field="target"]').value.trim(),
         enabled: row.querySelector('.recipient-head input').checked,
         topics: Array.from(row.querySelectorAll('[data-topic]:checked')).map(input => input.dataset.topic)}));
@@ -619,7 +642,7 @@
   }
   async function fetchNotificationSettings(ctx) {
     const response = await request('/api/admin/notifications', {signal: ctx.signal}); const data = await response.json();
-    if (!valid(ctx)) return; F.notificationRevision = response.headers.get('ETag'); renderNotificationsSettings(data); errorBox('notificationError', '');
+    if (!valid(ctx)) return; F.notificationRevision = response.headers.get('ETag'); F.notificationsStale = false; renderNotificationsSettings(data); errorBox('notificationError', '');
     if (!F.notificationRevision) errorBox('notificationError', 'Сервер не вернул версию настроек. Сохранение выключено, чтобы не перезаписать другую сессию.');
   }
   async function fetchCameraSettings(ctx) {
@@ -678,17 +701,25 @@
       if ($(id).type === 'checkbox') $(id).checked = value; else if (!$(id).readOnly) $(id).value = value;
     }
   }
-  async function saveNotificationSettings(event) {
-    event.preventDefault(); if (state.role !== 'admin' || !F.notificationRevision || F.settingsBusy) return;
+  async function reloadNotificationSettings() {
+    if (F.settingsBusy || F.view !== 'settings') return;
+    const ctx = begin(); $('notificationResult').hidden = true; $('saveNotifications').disabled = true; $('saveLegacyNotifications').disabled = true;
+    try {await fetchNotificationSettings(ctx);} catch (problem) {failure(ctx, 'notificationError', problem);}
+  }
+  async function saveNotificationSettings(event, legacy = false) {
+    event.preventDefault(); if (state.role !== 'admin' || !F.notificationRevision || F.settingsBusy || (legacy && F.teamManaged)) return;
+    // Platform saves must not discard an independently edited legacy route draft.
+    const legacyDraft = !legacy && !F.teamManaged ? notificationPayload(true).recipients : null;
     const action = startAction(), unlock = lockSettings(action); $('saveNotifications').disabled = true; $('notificationResult').hidden = true; errorBox('notificationError', '');
     try {
-      const payload = notificationPayload();
-      for (const rows of Object.values(payload.recipients)) if (rows.some(row => !row.topics.length)) throw new Error('Для каждого получателя выберите хотя бы один тип события.');
-      const response = await request('/api/admin/notifications', {method: 'PUT', headers: {'Content-Type': 'application/json', 'If-Match': F.notificationRevision}, body: JSON.stringify(payload), signal: action.controller.signal});
+      const payload = notificationPayload(legacy);
+      if (legacy) for (const rows of Object.values(payload.recipients)) if (rows.some(row => !row.topics.length)) throw new Error('Для каждого получателя выберите хотя бы один тип события.');
+      const response = await request(legacy ? '/api/admin/notifications' : '/api/admin/notification-platforms', {method: 'PUT', headers: {'Content-Type': 'application/json', 'If-Match': F.notificationRevision}, body: JSON.stringify(payload), signal: action.controller.signal});
       if (!actionValid(action)) return; F.notificationRevision = response.headers.get('ETag');
       const fresh = await request('/api/admin/notifications', {signal: action.controller.signal}); const data = await fresh.json();
       if (!actionValid(action)) return; F.notificationRevision = fresh.headers.get('ETag'); renderNotificationsSettings(data);
-      $('notificationResult').textContent = 'Правила и получатели сохранены. Тестовые сообщения не отправлялись. Для реальной доставки проверьте окружение сервера и службу отправки.'; $('notificationResult').hidden = false;
+      if (legacyDraft && !F.teamManaged) renderLegacyRecipients(legacyDraft);
+      $('notificationResult').textContent = (legacy ? 'Ручные маршруты и платформы сохранены.' : 'Настройки платформ сохранены.') + ' Тестовые сообщения не отправлялись. Для реальной доставки проверьте окружение сервера и службу отправки.'; $('notificationResult').hidden = false;
     } catch (problem) {if (actionValid(action) && problem.name !== 'AbortError') errorBox('notificationError', errorText(problem) + ' Черновик остаётся на экране. При конфликте загрузите сохранённую версию и повторите изменения.');}
     finally {F.actions.delete(action.controller); unlock('notificationError');}
   }
@@ -839,12 +870,10 @@
     $('adminCameraFilter').addEventListener('submit', event => {event.preventDefault(); F.adminQuery = $('adminCameraQuery').value.trim().toLocaleLowerCase('ru-RU'); F.adminOffset = 0; renderAdminCameras();});
     $('newCamera').addEventListener('click', () => editCamera());
     $('notificationForm').addEventListener('submit', saveNotificationSettings);
+    $('legacyNotificationForm').addEventListener('submit', event => saveNotificationSettings(event, true));
+    $('notificationsOpenTeam').addEventListener('click', () => activate('team'));
     $('processingForm').addEventListener('submit', saveProcessing);
-    $('reloadNotifications').addEventListener('click', async () => {
-      if (F.settingsBusy) return;
-      const ctx = begin(); $('notificationResult').hidden = true; $('saveNotifications').disabled = true;
-      try {await fetchNotificationSettings(ctx);} catch (problem) {failure(ctx, 'notificationError', problem);}
-    });
+    $('reloadNotifications').addEventListener('click', reloadNotificationSettings);
     $('reloadCameraSettings').addEventListener('click', async () => {
       if (F.settingsBusy) return;
       const ctx = begin(); $('processingResult').hidden = true; $('saveProcessing').disabled = true;
@@ -862,8 +891,8 @@
     monitor.append(fields, node('p', 'Эти интервалы подавляют кратковременные сбои и определяют момент уведомления. Сохранение флага не запускает службу на сервере.', 'fleet-help'));
     form.insertBefore(monitor, $('processingError'));
   }
-  for (const view of ['cases', 'cameras', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
+  for (const view of ['cases', 'cameras', 'team', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
   window.addEventListener('beforeunload', () => {stop(); closeFleetDialog(); F.map?.remove();});
-  window.FleetUI = {active: () => F.view !== 'journal', onLogin, onLogout, onJournalSwitch, renderReviewActions, renderServices};
+  window.FleetUI = {active: () => F.view !== 'journal', open: activate, invalidateNotifications: () => {F.notificationsStale = true;}, onLogin, onLogout, onJournalSwitch, renderReviewActions, renderServices};
   build();
 })();

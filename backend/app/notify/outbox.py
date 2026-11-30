@@ -4,6 +4,7 @@ Provider acceptance is distinct from recipient delivery/read confirmation.
 Unknown outcomes require an explicit administrator decision before retrying.
 """
 from contextlib import nullcontext
+from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import math
@@ -190,10 +191,13 @@ def _authorized(cfg, job):
                      for item in current) else "recipient_revoked"
 
 
-def _deliver(job):
+def _deliver(job, *, telegram_credentials=None):
     image = job["image_path"] or None
     target = job["recipient_target"]
     if job["channel"] == "telegram":
+        if telegram_credentials is not None:
+            return channels.send_telegram(job["text"], image, target,
+                                           credential_snapshot=telegram_credentials)
         return channels.send_telegram(job["text"], image, target)
     subject = "Yellow Line Guard: " + ("камера восстановлена" if job["topic"] == "camera_recovered"
                                       else "сбой камеры" if job["topic"] == "camera_offline" else "событие")
@@ -226,10 +230,20 @@ def process_due(now=None, limit=20, *, heartbeat=None):
             heartbeat()
         # Re-read for every recipient: revocation between two network calls must
         # apply to the next call. An already in-flight request cannot be recalled.
+        telegram_credentials = None
         try:
             cfg = settings.read_raw_notifications(refresh=True)
             if not cfg.get(job["channel"] + "_enabled"):
                 continue
+            if job["channel"] == "telegram":
+                token = settings.credentials("telegram", cfg)["token"]
+                telegram_credentials = channels.TelegramCredentialSnapshot(token=token)
+                cfg = deepcopy(cfg)
+                # Authorize and send against one resolved sender credential.
+                # None intentionally represents a captured missing token:
+                # legacy_value treats an empty string as an ENV fallback.
+                # This shadow configuration is never persisted or logged.
+                cfg["telegram_bot_token"] = token if token else None
             blocked = _authorized(cfg, job)
         except (ValueError, TypeError, KeyError, OSError):
             blocked = "invalid_notification_configuration"
@@ -240,7 +254,8 @@ def process_due(now=None, limit=20, *, heartbeat=None):
         if not changed:
             continue
         try:
-            result = channels.DeliveryResult("failed", blocked) if blocked else _deliver(job)
+            result = (channels.DeliveryResult("failed", blocked) if blocked
+                      else _deliver(job, telegram_credentials=telegram_credentials))
             # Preserve the public adapter contract used by existing integrations.
             if isinstance(result, bool):
                 result = channels.DeliveryResult("delivered" if result else "failed", "" if result else "delivery_failed")

@@ -1,7 +1,7 @@
 from __future__ import annotations
 import ssl, smtplib, urllib.request, urllib.parse, json, math
 from urllib.error import HTTPError
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.message import EmailMessage
 from ..evidence import read_jpeg
 from . import settings
@@ -38,12 +38,28 @@ def _http_failure(exc: HTTPError, *, telegram=False) -> DeliveryResult:
     return DeliveryResult("failed" if 400 <= exc.code < 500 else "uncertain", "provider_http_error")
 
 
-def send_telegram(text: str, image_path: str | None = None, target: str | None = None) -> DeliveryResult:
-    cfg = settings.read_raw_notifications(refresh=False)
-    if not cfg.get("telegram_enabled"):
-        return DeliveryResult("disabled", "channel_disabled")
-    token = settings.credentials("telegram", cfg)["token"]
-    chat_id = settings.legacy_value(cfg, "telegram_chat_id", "TELEGRAM_CHAT_ID") if target is None else target
+@dataclass(frozen=True)
+class TelegramCredentialSnapshot:
+    """Process-memory sender identity used by one authorized delivery attempt."""
+    token: str = field(repr=False)
+    enabled: bool = True
+
+
+def send_telegram(text: str, image_path: str | None = None, target: str | None = None,
+                  *, credential_snapshot: TelegramCredentialSnapshot | None = None) -> DeliveryResult:
+    if credential_snapshot is None:
+        # Existing three-positional-argument integrations keep their behavior.
+        cfg = settings.read_raw_notifications(refresh=False)
+        if not cfg.get("telegram_enabled"):
+            return DeliveryResult("disabled", "channel_disabled")
+        token = settings.credentials("telegram", cfg)["token"]
+        chat_id = settings.legacy_value(cfg, "telegram_chat_id", "TELEGRAM_CHAT_ID") if target is None else target
+    else:
+        # The outbox already authorized this exact sender and explicit target.
+        # Even an empty token is a captured value, never an ENV fallback signal.
+        if not credential_snapshot.enabled:
+            return DeliveryResult("disabled", "channel_disabled")
+        token, chat_id = credential_snapshot.token, target
     if not token or not chat_id:
         return DeliveryResult("failed", "missing_credentials")
     if any(c in token for c in "/?# \r\n\t"):

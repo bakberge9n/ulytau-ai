@@ -77,7 +77,8 @@ def test_notification_admin_settings_are_revision_guarded_and_secret_free(client
     before = client.get('/api/admin/notifications', headers=admin)
     assert before.status_code == 200 and 'secret-' not in before.text
     raw = config.raw_settings()['notifications']
-    payload = {key: value for key, value in before.json().items() if key not in ('readiness', 'legacy_email_enabled')}
+    payload = {key: value for key, value in before.json().items()
+               if key not in ('readiness', 'legacy_email_enabled', 'team_managed')}
     payload.update(telegram_enabled=True, recipients={'telegram': [{
         'id': 'team', 'label': 'Команда', 'target': '-100123456789',
         'topics': ['camera_offline', 'camera_recovered'], 'enabled': True}], 'gmail': [], 'whatsapp': []})

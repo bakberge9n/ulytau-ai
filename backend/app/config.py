@@ -5,6 +5,9 @@ import hashlib
 import json, os, threading, tempfile
 import re
 from pathlib import Path
+from typing import Callable, TypeVar
+
+_MutationResult = TypeVar('_MutationResult')
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CONFIG_PATH = Path(os.environ.get(
@@ -152,6 +155,24 @@ class SettingsConflict(ValueError):
     pass
 
 
+def mutate_raw_settings(change: Callable[[dict], _MutationResult],
+                        expected_revision: str) -> tuple[_MutationResult, str]:
+    """Compare, mutate and replace one raw snapshot under the writer lock.
+
+    The internal callback must use the supplied snapshot rather than reading
+    configuration again. A rejected mutation leaves the original file intact.
+    No environment values are expanded into persisted recipient metadata.
+    """
+    with _lock, _writer_guard():
+        original = _CONFIG_PATH.read_bytes()
+        if hashlib.sha256(original).hexdigest() != expected_revision:
+            raise SettingsConflict('Настройки изменились. Обновите данные перед сохранением')
+        raw = json.loads(original)
+        result = change(raw)
+        _write_locked(raw)
+        return result, hashlib.sha256(_CONFIG_PATH.read_bytes()).hexdigest()
+
+
 def save_public_settings(patch: dict, expected_revision: str | None = None) -> str:
     """Merge validated public fields into RAW config, preserving ENV references."""
     def reject_env_references(value):
@@ -196,9 +217,24 @@ def save_notification_settings(editable: dict, expected_revision: str) -> str:
         if hashlib.sha256(original).hexdigest() != expected_revision:
             raise SettingsConflict('Настройки изменились. Обновите данные перед сохранением')
         raw = json.loads(original)
+        from . import team
+        team.guard_recipient_patch(raw.get('notifications', {}), editable.get('recipients', {}))
         raw.setdefault('notifications', {}).update(copy.deepcopy(editable))
         _write_locked(raw)
         return hashlib.sha256(_CONFIG_PATH.read_bytes()).hexdigest()
+
+
+def save_notification_platforms(editable: dict, expected_revision: str) -> str:
+    """Update global send switches/template without replacing team contacts."""
+    allowed = {'telegram_enabled', 'gmail_enabled', 'whatsapp_enabled', 'whatsapp'}
+    if set(editable) - allowed:
+        raise ValueError('Unsupported platform settings')
+
+    def change(raw):
+        raw.setdefault('notifications', {}).update(copy.deepcopy(editable))
+
+    _, revision = mutate_raw_settings(change, expected_revision)
+    return revision
 
 
 def admin_source_snapshot() -> tuple[dict, str]:
