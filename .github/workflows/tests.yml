@@ -89,7 +89,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: synthetic-ui-review
-          path: data/ui-qa/*.png
+          path: |
+            data/ui-qa/*.png
+            data/ui-qa/*.layout.json
           if-no-files-found: warn
           retention-days: 14
 

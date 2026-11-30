@@ -142,11 +142,11 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                                    (event_id, plate, 1, .9, "auto", "fixed", camera_id, "Synthetic zone", address,
                                     now - 600, now - 420, str(pair[0]), str(pair[1]), 12, now - 420))
                     db.execute("INSERT INTO camera_incidents(id,camera_id,address,started_t,detected_t,last_healthy_t,reason) VALUES(?,?,?,?,?,?,?)",
-                               (1, "CAM-02", "Synthetic camera two — test-only failure", now - 300, now - 285, now - 301, "worker_error"))
+                               (1, "CAM-02", "Synthetic camera two — test-only failure", now - 300, now - 285, now - 301, "worker_not_started"))
                     db.execute("INSERT INTO camera_health(camera_id,first_seen_t,state,last_healthy_t,unhealthy_since,incident_id,reason,updated_t) VALUES(?,?,?,?,?,?,?,?)",
-                               ("CAM-02", now - 900, "offline", now - 301, now - 300, 1, "worker_error", now))
+                               ("CAM-02", now - 900, "offline", now - 301, now - 300, 1, "worker_not_started", now))
                     db.execute("INSERT INTO camera_health(camera_id,first_seen_t,state,last_healthy_t,reason,updated_t) VALUES(?,?,?,?,?,?)",
-                               ("CAM-01", now - 900, "healthy", now, "running", now))
+                               ("CAM-01", now - 900, "healthy", now, "", now))
                     db.execute("INSERT INTO service_heartbeats(name,updated_t,state) VALUES(?,?,?)", ("monitor", now, "running"))
                     db.execute("INSERT INTO service_heartbeats(name,updated_t,state,detail) VALUES(?,?,?,?)", ("fleet", now, "error", "capacity_exceeded"))
                     db.execute("INSERT INTO service_heartbeats(name,updated_t,state) VALUES(?,?,?)", ("notifier", now, "stopped"))
@@ -196,8 +196,12 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                 inventory = api("/api/cameras?limit=20", operator)
                 assert inventory["total"] == 27 and len(inventory["items"]) == 20
                 assert set(inventory["services"]) == {"monitor", "fleet", "notifier"}
+                healthy = next(camera for camera in inventory["items"] if camera["id"] == "CAM-01")
+                assert healthy["health"]["reason"] == "" and healthy["health"]["reason_text"] == ""
                 offline = api("/api/cameras?state=offline", operator)
                 assert [camera["id"] for camera in offline["items"]] == ["CAM-02"]
+                assert offline["items"][0]["health"]["reason_text"] == "Обработчик не запущен"
+                assert api("/api/camera-incidents/1", operator)["reason_text"] == "Обработчик не запущен"
                 checks.append("api_camera_inventory_paging_and_persisted_incident_state")
                 if preflight_only:
                     print(json.dumps({"result": "api_preflight_passed", "checks": checks,
@@ -237,6 +241,10 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                         page.locator("#caseMode").select_option("current")
                         page.locator("#caseQuery").fill(query)
                         page.locator("#casesFilter button[type=submit]").click()
+                        # Activation and mode selection also load the board. Wait for
+                        # the latest applied query, not an intermediate matching card.
+                        expect(page.locator("#casesRefresh")).to_be_enabled()
+                        expect(page.locator("#fleetError")).to_be_hidden()
 
                     def open_event(event_id: int):
                         # This is the same supported deep link that notification cards use.
@@ -248,7 +256,50 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     def snap(name: str):
                         if screenshots:
                             screenshots.mkdir(parents=True, exist_ok=True)
-                            page.screenshot(path=str(screenshots / name), full_page=True)
+                            page.evaluate("""async () => {
+                                await document.fonts.ready;
+                                window.scrollTo(0, 0);
+                                await new Promise(requestAnimationFrame);
+                                await new Promise(requestAnimationFrame);
+                            }""")
+
+                            def layout():
+                                return page.evaluate("""() => {
+                                    const main = document.querySelector('main.shell');
+                                    const footer = main.querySelector('footer.footer');
+                                    return {
+                                        viewport_height: innerHeight, viewport_width: innerWidth,
+                                        scroll_y: scrollY, device_scale: devicePixelRatio,
+                                        document_height: document.documentElement.scrollHeight,
+                                        body_height: document.body.scrollHeight,
+                                        main_bottom: main.getBoundingClientRect().bottom + scrollY,
+                                        footer_bottom: footer.getBoundingClientRect().bottom + scrollY,
+                                        main_padding_bottom: parseFloat(getComputedStyle(main).paddingBottom),
+                                        ready_cards: document.querySelectorAll('#caseList [data-plate-key]').length,
+                                        attention_cards: document.querySelectorAll('#caseAttentionList [data-plate-key]').length,
+                                        case_summary: document.querySelector('#caseSummary').textContent
+                                    };
+                                }""")
+
+                            before = layout()
+                            # Do not crop or change CSS to hide a product height defect.
+                            # A full-page capture must end at the actual footer/padding,
+                            # with only the normal minimum viewport height permitted.
+                            expected_height = max(before["viewport_height"],
+                                                  before["footer_bottom"] + before["main_padding_bottom"])
+                            assert abs(before["main_bottom"] - before["footer_bottom"] - before["main_padding_bottom"]) <= 2, before
+                            assert abs(before["document_height"] - expected_height) <= 2, before
+                            png = page.screenshot(path=str(screenshots / name), full_page=True)
+                            after = layout()
+                            assert png[:8] == b"\x89PNG\r\n\x1a\n"
+                            dimensions = {"width": int.from_bytes(png[16:20], "big"),
+                                          "height": int.from_bytes(png[20:24], "big")}
+                            measured = {"screenshot": name, "before": before, "after": after, "png": dimensions}
+                            print(json.dumps(measured, ensure_ascii=False), flush=True)
+                            (screenshots / (Path(name).stem + ".layout.json")).write_text(
+                                json.dumps(measured, ensure_ascii=False, indent=2), encoding="utf-8")
+                            assert abs(after["document_height"] - before["document_height"]) <= 2, measured
+                            assert abs(dimensions["height"] - before["document_height"] * before["device_scale"]) <= 2, measured
 
                     login("operator")
                     expect(page.locator("#tab-settings")).to_be_hidden()
@@ -281,6 +332,9 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator('#casePager [data-page="previous"]').click()
                     expect(page.locator("#caseList [data-plate-key]")).to_have_count(20)
                     current_case("123")
+                    expect(page.locator("#caseList [data-plate-key]")).to_have_count(1)
+                    expect(page.locator("#caseAttentionList [data-plate-key]")).to_have_count(0)
+                    expect(page.locator("#caseSummary")).to_contain_text("Всего групп по фильтру: 1.")
                     snap("fleet-cases-desktop.png")
                     page.set_viewport_size({"width": 375, "height": 900})
                     expect(page.locator('#caseList [data-plate-key="123ABC01"]')).to_be_visible()
@@ -296,6 +350,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     expect(page.locator("#fleetServiceSummary")).to_contain_text("Отправка уведомлений")
                     expect(page.locator('#fleetCameraList [data-camera-id="CAM-03"]')).to_contain_text("завершена штатно")
                     expect(page.locator('#fleetCameraList [data-camera-id="CAM-02"]')).to_contain_text("Координаты не заданы")
+                    expect(page.locator('#fleetCameraList [data-camera-id="CAM-02"]')).to_contain_text("Обработчик не запущен")
                     expect(page.locator('#fleetCameraList [data-camera-id="CAM-04"]')).to_contain_text("<img src=x")
                     assert page.evaluate("window.fleetInjected === undefined")
                     expect(page.locator("#fleetMap")).to_be_visible()
@@ -311,6 +366,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator('[data-open-incident="1"]').click()
                     expect(page.locator("#fleetDialogBody")).to_contain_text("Synthetic camera two")
                     expect(page.locator("#fleetDialogBody")).to_contain_text("Последнее исправное")
+                    expect(page.locator("#fleetDialogBody")).to_contain_text("Обработчик не запущен")
                     expect(page.locator("#fleetDialogBody")).to_contain_text("В очереди")
                     expect(page.locator("#fleetDialogBody")).to_contain_text("Точный момент физического отключения может отличаться")
                     page.locator("#closeFleetDialog").click()
@@ -380,8 +436,10 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     assert board["items"][0]["event_count"] == 1
                     evidence[2][1].write_bytes(b"\xff\xd8\xff")
                     current_case("123")
-                    expect(page.locator('#caseList [data-plate-key="123ABC01"]')).to_have_count(0)
+                    expect(page.locator('#caseList [data-plate-key]')).to_have_count(0)
+                    expect(page.locator('#caseAttentionList [data-plate-key]')).to_have_count(1)
                     expect(page.locator('#caseAttentionList [data-plate-key="123ABC01"]')).to_have_count(1)
+                    expect(page.locator("#caseSummary")).to_contain_text("Всего групп по фильтру: 1.")
                     snap("fleet-evidence-attention.png")
                     checks.append("inspector_review_conflict_invalid_jpeg_resolve_one_event_and_changed_evidence_attention")
 
