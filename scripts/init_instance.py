@@ -74,6 +74,9 @@ def initialize(directory: Path, public_url: str) -> Path:
     cfg_path = directory / "config" / "settings.json"
     if not cfg_path.exists():
         settings = json.loads((PROJECT_ROOT / "config" / "settings.json").read_text(encoding="utf-8"))
+        # A reused template must not clone another installation's login accounts.
+        # Existing destination configuration is preserved by the branch above.
+        settings.pop("accounts", None)
         settings.setdefault("notifications", {}).update(telegram_enabled=False, email_enabled=False,
                                                         gmail_enabled=False, whatsapp_enabled=False)
         # A fresh customer camera has no measured geometry yet. Example or

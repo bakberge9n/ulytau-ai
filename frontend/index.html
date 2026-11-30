@@ -14,31 +14,33 @@
 </style>
 <link rel="stylesheet" href="/app/vendor/leaflet-1.9.4/leaflet.css">
 <link rel="stylesheet" href="/app/fleet.css">
+<link rel="stylesheet" href="/app/accounts.css">
 </head>
 <body>
 <section class="login-screen" id="loginScreen">
   <div class="login-card">
     <div class="brand"><span class="brandmark" aria-hidden="true"></span><span class="brand-name">ulytau hub</span><span class="pill live">Сервер</span></div>
-    <h1>Рабочее место<br>оператора</h1>
-    <p class="muted small">Журнал событий Yellow Line Guard и Smart Parking. Здесь отображаются только записи из базы сервера.</p>
+    <h1>Вход в рабочее<br>пространство</h1>
+    <p class="muted small">Камеры, события и работа команды. После входа откроется рабочее место для вашей роли.</p>
     <form id="loginForm">
-      <div><label for="username">Логин</label><input id="username" name="username" autocomplete="username" value="operator" required></div>
+      <div><label for="username">Личный логин</label><input id="username" name="username" autocomplete="username" required></div>
       <div><label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
       <div class="error-box small" id="loginError" role="alert" hidden></div>
       <button class="btn" id="loginButton" type="submit">Войти</button>
     </form>
-    <div class="login-foot"><p class="muted">Вход проверяется API на этом же сервере. Запустите приложение по инструкции README.</p><p style="margin-top:10px"><a href="/app/demo.html" id="demoLink">Открыть отдельный симулятор →</a></p></div>
+    <div class="login-foot"><p class="muted">Учётную запись создаёт администратор команды. Пароль можно изменить в разделе «Мой профиль».</p><p style="margin-top:10px"><a href="/app/demo.html" id="demoLink">Открыть отдельный симулятор →</a></p></div>
   </div>
 </section>
 <div id="dashboard" hidden>
   <header class="topbar">
     <div class="brand"><span class="brandmark" aria-hidden="true"></span><span class="brand-name">Ulytau AI Hub</span><span class="pill live">Данные сервера</span></div>
-    <div class="top-actions"><span id="connectionStatus" class="pill warn" role="status">API: подключение</span><span class="muted small user-label" id="userLabel"></span><button class="btn secondary small" id="logoutButton">Выйти</button></div>
+    <div class="top-actions"><span id="connectionStatus" class="pill warn" role="status">API: подключение</span><span class="muted small user-label" id="userLabel"></span><button class="btn secondary small" id="profileButton" type="button">Мой профиль</button><button class="btn secondary small" id="logoutButton">Выйти</button></div>
   </header>
   <main class="shell">
     <div class="page-intro"><div><div class="eyebrow">Мониторинг · Ұлытау</div><h1 id="pageTitle">Yellow Line Guard</h1><p class="muted small" id="pageDescription">События, сохранённые обработчиком видео. Пустой журнал означает отсутствие записей, а не подтверждённое отсутствие нарушений.</p></div><div class="statusline"><span class="status-dot" id="updateDot"></span><span id="lastUpdated">Данные ещё не загружены</span></div></div>
     <p id="roleSummary" class="role-summary muted small"></p>
-    <nav class="tabs" aria-label="Раздел системы"><button class="tab" id="tab-yellow" aria-selected="true" type="button">Yellow Line Guard</button><button class="tab" id="tab-parking" aria-selected="false" type="button">Smart Parking</button><button class="tab" id="tab-cases" aria-selected="false" type="button">Все камеры</button><button class="tab" id="tab-cameras" aria-selected="false" type="button">Камеры и карта</button><button class="tab" id="tab-team" aria-selected="false" type="button" hidden>Команда</button><button class="tab" id="tab-settings" aria-selected="false" type="button" hidden>Настройки</button></nav>
+    <section id="roleWorkspace" class="role-workspace" aria-label="Моё рабочее место"></section>
+    <nav class="tabs" aria-label="Раздел системы"><button class="tab" id="tab-yellow" aria-selected="true" type="button">Yellow Line Guard</button><button class="tab" id="tab-parking" aria-selected="false" type="button">Smart Parking</button><button class="tab" id="tab-cases" aria-selected="false" type="button">Все камеры</button><button class="tab" id="tab-cameras" aria-selected="false" type="button">Камеры и карта</button><button class="tab" id="tab-team" aria-selected="false" type="button" hidden>Команда</button><button class="tab" id="tab-users" aria-selected="false" type="button" hidden>Пользователи</button><button class="tab" id="tab-settings" aria-selected="false" type="button" hidden>Настройки</button></nav>
     <div class="error-box" id="requestError" role="alert" hidden></div>
     <div id="journalArea">
     <section class="card" aria-label="Фильтры">
@@ -80,9 +82,9 @@
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {token:'', username:'', role:'', module:'yellow', settings:null, records:[], analytics:null, filters:{}, requestId:0, requestController:null, timer:null, cardId:0, cardController:null, objectUrls:[], lastUpdated:null, system:null, settingsVersion:null, cameraPage:0, exportController:null, zoneEditor:null, zoneVersion:0};
+const state = {token:'', sessionId:0, loginController:null, username:'', displayName:'', userId:'', accountVersion:null, role:'', module:'yellow', settings:null, records:[], analytics:null, filters:{}, requestId:0, requestController:null, timer:null, cardId:0, cardController:null, objectUrls:[], lastUpdated:null, system:null, settingsVersion:null, cameraPage:0, exportController:null, zoneEditor:null, zoneVersion:0};
 const statusNames = {detected:'Обнаружено',cured:'Устранено',fixed:'Зафиксировано',review:'Требует проверки',dismissed:'Отклонено оператором',completed:'Завершено'};
-const roleNames = {operator:'оператор',admin:'администратор',inspector:'инспектор'};
+const roleNames = {operator:'Оператор',admin:'Администратор',inspector:'Сотрудник по оформлению штрафов'};
 const dateFormatter = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 function node(tag,text,className){const el=document.createElement(tag);if(text!==undefined&&text!==null)el.textContent=String(text);if(className)el.className=className;return el;}
 function number(value){const result=Number(value);return Number.isFinite(result)?result:0;}
@@ -102,8 +104,9 @@ async function serverFetch(path,options={}){
 }
 function setConnection(kind,text){const el=$('connectionStatus');el.className='pill '+kind;el.textContent=text;$('updateDot').classList.toggle('error-dot',kind==='error');}
 async function request(path,options={}){
-  const headers=new Headers(options.headers||{});if(state.token)headers.set('Authorization','Bearer '+state.token);
-  let response;try{response=await serverFetch(path,{...options,headers,cache:'no-store',credentials:'same-origin'});}catch(error){if(error.name==='AbortError')throw error;throw new Error('Сервер API недоступен. Проверьте запуск FastAPI и соединение.');}
+  const sessionId=state.sessionId,token=state.token,headers=new Headers(options.headers||{});if(token)headers.set('Authorization','Bearer '+token);
+  let response;try{response=await serverFetch(path,{...options,headers,cache:'no-store',credentials:'same-origin'});}catch(error){if(sessionId!==state.sessionId||token!==state.token)throw new DOMException('Сеанс изменился; устаревший ответ отброшен.','AbortError');if(error.name==='AbortError')throw error;throw new Error('Сервер API недоступен. Проверьте запуск FastAPI и соединение.');}
+  if(sessionId!==state.sessionId||token!==state.token)throw new DOMException('Сеанс изменился; устаревший ответ отброшен.','AbortError');
   if(response.status===401){expireSession();throw new Error('Сессия завершена. Войдите снова.');}
   if(!response.ok){let detail='';try{const body=await response.json();if(typeof body.detail==='string')detail=body.detail;else if(Array.isArray(body.detail))detail=body.detail.slice(0,3).filter(item=>typeof item.msg==='string').map(item=>{const field=Array.isArray(item.loc)?item.loc.filter(part=>part!=='body').join('.'):'';return (field?field+': ':'')+item.msg.replace(/^Value error, /,'');}).join(' · ');}catch(error){}const problem=new Error(detail||`Ошибка API (${response.status}).`);problem.status=response.status;throw problem;}
   return response;
@@ -113,27 +116,30 @@ function cancelRequests(){clearTimeout(state.timer);state.timer=null;state.reque
 function revokeImages(){for(const url of state.objectUrls)URL.revokeObjectURL(url);state.objectUrls=[];}
 function closeCard(clearRoute=true){if(clearRoute&&/^#\/(violations|parkings)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
 function logout(message=''){
+  state.sessionId++;state.loginController?.abort();state.loginController=null;$('loginButton').disabled=false;$('loginButton').textContent='Войти';
   window.FleetUI?.onLogout();
-  cancelRequests();closeCard(false);closeZones();if(state.exportController)state.exportController.abort();state.system=null;state.settingsVersion=null;state.token='';state.username='';state.role='';state.records=[];state.analytics=null;state.settings=null;state.lastUpdated=null;
-  $('dashboard').hidden=true;$('loginScreen').hidden=false;$('password').value='';$('journalBody').replaceChildren();$('stats').replaceChildren();$('cameraList').replaceChildren();$('settingsSummary').replaceChildren();showError('loginError',message);$('password').focus();
+  cancelRequests();closeCard(false);closeZones();if(state.exportController)state.exportController.abort();state.system=null;state.settingsVersion=null;state.token='';state.username='';state.displayName='';state.userId='';state.accountVersion=null;state.role='';state.records=[];state.analytics=null;state.settings=null;state.lastUpdated=null;
+  $('dashboard').hidden=true;$('loginScreen').hidden=false;$('password').value='';$('userLabel').textContent='';$('journalBody').replaceChildren();$('stats').replaceChildren();$('cameraList').replaceChildren();$('settingsSummary').replaceChildren();showError('loginError',message);$('password').focus();
 }
 function expireSession(){logout('Сессия завершена или доступ отозван. Войдите снова.');}
 $('loginForm').addEventListener('submit',async event=>{
-  event.preventDefault();const username=$('username').value.trim(),password=$('password').value;if(!username||!password)return;
-  const button=$('loginButton');button.disabled=true;button.textContent='Вход…';showError('loginError','');
+  event.preventDefault();const button=$('loginButton');if(button.disabled)return;const username=$('username').value.trim(),password=$('password').value;if(!username||!password)return;
+  const sessionId=++state.sessionId;state.loginController?.abort();state.loginController=new AbortController();button.disabled=true;button.textContent='Вход…';showError('loginError','');
   try{
-    const response=await serverFetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password}),credentials:'same-origin',cache:'no-store'});
+    const response=await serverFetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password}),credentials:'same-origin',cache:'no-store',signal:state.loginController.signal});
+    if(sessionId!==state.sessionId)return;
     if(response.status===401)throw new Error('Неверный логин или пароль.');if(response.status===429)throw new Error('Слишком много попыток входа. Повторите через '+(response.headers.get('Retry-After')||'несколько')+' с.');if(!response.ok)throw new Error(`Вход недоступен (${response.status}).`);
     let data;try{data=await response.json();}catch(error){throw new Error('Не найден API. Откройте интерфейс на сервере FastAPI.');}
+    if(sessionId!==state.sessionId)return;
     if(!data.token||typeof data.token!=='string')throw new Error('API не вернул токен авторизации.');
-    state.token=data.token;state.username=username;state.role=data.role||'';$('password').value='';$('loginScreen').hidden=true;$('dashboard').hidden=false;
-    $('userLabel').textContent=username+' · '+(roleNames[state.role]||state.role);$('lastUpdated').textContent='Данные ещё не загружены';showError('requestError','');setConnection('warn','API: загрузка');renderEmpty('Загрузка событий','Получаем записи из базы сервера.');renderStats(null);renderHours(null);
-    await loadSettings();if(state.token){window.FleetUI?.onLogin();refresh();followDeepLink();}
-  }catch(error){if(state.token){window.FleetUI?.onLogin();showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');refresh();followDeepLink();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Запустите FastAPI по инструкции README.':errorText(error));}
-  finally{button.disabled=false;button.textContent='Войти';}
+    const identity=data.user||data;state.token=data.token;state.username=identity.username||username;state.displayName=identity.display_name||state.username;state.userId=identity.id||'';state.accountVersion=identity.version??null;state.role=identity.role||data.role||'';$('password').value='';$('loginScreen').hidden=true;$('dashboard').hidden=false;
+    $('userLabel').textContent=state.displayName+' · '+state.username+' · '+(roleNames[state.role]||state.role);$('lastUpdated').textContent='Данные ещё не загружены';showError('requestError','');setConnection('warn','API: загрузка');renderEmpty('Загрузка событий','Получаем записи из базы сервера.');renderStats(null);renderHours(null);
+    await loadSettings();if(sessionId===state.sessionId&&state.token){window.FleetUI?.onLogin();window.AccountsUI?.onLogin();refresh();followDeepLink();}
+  }catch(error){if(sessionId!==state.sessionId||error.name==='AbortError')return;if(state.token){window.FleetUI?.onLogin();window.AccountsUI?.onLogin();showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');refresh();followDeepLink();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Обратитесь к администратору команды.':errorText(error));}
+  finally{if(sessionId===state.sessionId){state.loginController=null;$('password').value='';button.disabled=false;button.textContent='Войти';}}
 });
 async function loadSettings(){
-  const response=await request('/api/settings');const settings=await response.json();if(!state.token)return;state.settings=settings;state.settingsVersion=response.headers.get('ETag');renderCameras();renderSettings();
+  const sessionId=state.sessionId,response=await request('/api/settings');const settings=await response.json();if(!state.token||sessionId!==state.sessionId)return;state.settings=settings;state.settingsVersion=response.headers.get('ETag');renderCameras();renderSettings();
 }
 function renderCameras(){
   const select=$('cameraFilter');
@@ -289,7 +295,8 @@ function renderNotifications(body,record,selectedModule,cardVersion){
     if(state.role==='admin'&&['failed','uncertain'].includes(job.status))actionForm(item,{title:'Повторная отправка',explanation:job.status==='uncertain'?'Сервис мог уже принять сообщение. Повторная отправка может создать дубликат. Проверьте канал перед подтверждением.':'Повтор поставит задание в очередь. Факт доставки появится только после ответа внешнего сервиса.',label:'Подтвердить повторную отправку',path:`/api/notifications/${job.id}/retry`,id:'retryNotification-'+job.id,cardVersion});
   }
 }
-function followDeepLink(){if(!state.token)return;const match=location.hash.match(/^#\/(violations|parkings)\/([1-9]\d*)$/);if(!match)return;const id=Number(match[2]);if(!Number.isSafeInteger(id))return;switchModule(match[1]==='violations'?'yellow':'parking',true);openCard(id);}
+function recordRoute(){const match=location.hash.match(/^#\/(violations|parkings)\/([1-9]\d*)$/);if(!match)return null;const id=Number(match[2]);return Number.isSafeInteger(id)?{module:match[1]==='violations'?'yellow':'parking',id}:null;}
+function followDeepLink(){if(!state.token)return;const route=recordRoute();if(!route)return;switchModule(route.module,true);openCard(route.id);}
 window.addEventListener('hashchange',followDeepLink);
 
 function closeZones(){const editor=state.zoneEditor;if(editor){editor.controller.abort();if(editor.imageUrl)URL.revokeObjectURL(editor.imageUrl);}state.zoneEditor=null;state.zoneVersion++;if($('zoneDialog').open)$('zoneDialog').close();}
@@ -330,7 +337,9 @@ if(location.protocol==='file:'){$('demoLink').href='./demo.html';showError('logi
 window.addEventListener('beforeunload',()=>{cancelRequests();revokeImages();closeZones();});
 </script>
 <script src="/app/vendor/leaflet-1.9.4/leaflet.js"></script>
+<script src="/app/region-map.js"></script>
 <script src="/app/fleet.js"></script>
 <script src="/app/team.js"></script>
+<script src="/app/accounts.js"></script>
 </body>
 </html>

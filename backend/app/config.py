@@ -2,10 +2,11 @@ from __future__ import annotations
 import copy
 from contextlib import contextmanager
 import hashlib
-import json, os, threading, tempfile
+import json, os, threading, tempfile, time
 import re
 from pathlib import Path
 from typing import Callable, TypeVar
+from urllib.parse import urlsplit
 
 _MutationResult = TypeVar('_MutationResult')
 
@@ -173,7 +174,8 @@ def mutate_raw_settings(change: Callable[[dict], _MutationResult],
         return result, hashlib.sha256(_CONFIG_PATH.read_bytes()).hexdigest()
 
 
-def save_public_settings(patch: dict, expected_revision: str | None = None) -> str:
+def save_public_settings(patch: dict, expected_revision: str | None = None,
+                         actor: str = 'configuration') -> str:
     """Merge validated public fields into RAW config, preserving ENV references."""
     def reject_env_references(value):
         if isinstance(value, str) and value.startswith("ENV:"):
@@ -190,6 +192,7 @@ def save_public_settings(patch: dict, expected_revision: str | None = None) -> s
         if expected_revision is not None and hashlib.sha256(original).hexdigest() != expected_revision:
             raise SettingsConflict("Настройки изменились в другой сессии. Обновите данные перед сохранением")
         raw = json.loads(original)
+        original_ids = {cam['id'] for cam in raw.get('cameras', [])}
         for section, value in patch.items():
             if section not in PUBLIC_FIELDS:
                 raise ValueError("Unsupported settings section")
@@ -201,11 +204,15 @@ def save_public_settings(patch: dict, expected_revision: str | None = None) -> s
             else:
                 raw.setdefault(section, {}).update(value)
         camera_ids = {cam["id"] for cam in raw.get("cameras", [])}
+        retired = raw.get('camera_registry', {}).get('retired', {})
+        if camera_ids.intersection(retired):
+            raise ValueError('ID удалённой камеры нельзя использовать повторно. Задайте новый ID, чтобы сохранить отдельную историю')
         if any(zone["camera_id"] not in camera_ids for zone in raw.get("zones", [])):
             raise ValueError("Зона ссылается на неизвестную камеру")
         if (os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production"
                 and raw.get("parking", {}).get("accelerated_time_factor", 1) != 1):
             raise ValueError("Ускорение парковочного времени запрещено в рабочем режиме")
+        _retire_cameras(raw, original_ids - camera_ids, actor)
         _write_locked(raw)
         return hashlib.sha256(_CONFIG_PATH.read_bytes()).hexdigest()
 
@@ -266,6 +273,71 @@ def save_source(camera_id: str, variable: str, expected_revision: str) -> str:
         camera['stream_url'] = 'ENV:' + variable
         _write_locked(raw)
         return hashlib.sha256(_CONFIG_PATH.read_bytes()).hexdigest()
+
+
+def validate_private_source(value: str) -> str:
+    """Accept an administrator's stream URL without reflecting any credential."""
+    if (not isinstance(value, str) or not 1 <= len(value) <= 4096
+            or any(character.isspace() or ord(character) < 32 or ord(character) == 127
+                   for character in value)):
+        raise ValueError('Введите корректный RTSP-адрес без пробелов и управляющих символов')
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme.lower() not in {'rtsp', 'rtsps'} or not parsed.hostname
+                or parsed.fragment or parsed.port == 0):
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise ValueError('Допустим адрес rtsp:// или rtsps:// с именем либо IP-адресом камеры') from None
+    return value
+
+
+def save_private_source(camera_id: str, source_url: str, expected_revision: str,
+                        actor: str) -> str:
+    source_url = validate_private_source(source_url)
+
+    def change(raw):
+        camera = next((cam for cam in raw.get('cameras', []) if cam['id'] == camera_id), None)
+        if camera is None:
+            raise KeyError(camera_id)
+        camera['stream_url'] = source_url
+        _camera_audit(raw, 'source_changed', camera_id, actor)
+
+    _, revision = mutate_raw_settings(change, expected_revision)
+    return revision
+
+
+def _camera_audit(raw: dict, action: str, camera_id: str, actor: str) -> None:
+    registry = raw.setdefault('camera_registry', {})
+    audit = registry.setdefault('audit', [])
+    audit.append({'action': action, 'camera_id': camera_id, 'actor': actor, 'time': time.time()})
+    del audit[:-2000]
+
+
+def _retire_cameras(raw: dict, identifiers: set[str], actor: str) -> None:
+    if not identifiers:
+        return
+    registry = raw.setdefault('camera_registry', {})
+    retired = registry.setdefault('retired', {})
+    for identifier in sorted(identifiers):
+        retired[identifier] = {'deleted_at': time.time(), 'actor': actor}
+        _camera_audit(raw, 'deleted', identifier, actor)
+
+
+def delete_camera(camera_id: str, expected_revision: str, actor: str) -> tuple[dict, str]:
+    """Retire the camera atomically; stored incidents, events and evidence remain."""
+    def change(raw):
+        cameras = raw.get('cameras', [])
+        if not any(camera['id'] == camera_id for camera in cameras):
+            raise KeyError(camera_id)
+        raw['cameras'] = [camera for camera in cameras if camera['id'] != camera_id]
+        zones = raw.get('zones', [])
+        raw['zones'] = [zone for zone in zones if zone['camera_id'] != camera_id]
+        _retire_cameras(raw, {camera_id}, actor)
+        return {'ok': True, 'deleted': camera_id, 'removed_zones': len(zones) - len(raw['zones']),
+                'history_preserved': True, 'worker_restart_required': True,
+                'affected_cameras': [camera_id]}
+
+    return mutate_raw_settings(change, expected_revision)
 
 
 def frames_path() -> Path:

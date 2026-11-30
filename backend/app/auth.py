@@ -12,6 +12,8 @@ import time
 from collections import deque
 from collections.abc import Mapping
 
+from . import accounts, config
+
 DEFAULT_SECRET = "change-me-in-production"
 DEFAULT_PASSWORDS = {"operator": "ulytau2026", "admin": "admin2026", "inspector": "inspector2026"}
 ROLES = {"operator": "operator", "admin": "admin", "inspector": "inspector"}
@@ -39,6 +41,12 @@ def validate_configuration(environ: Mapping[str, str] | None = None) -> None:
             or len(set(secret)) < 8 or secret == DEFAULT_SECRET
             or any(c in secret for c in "\r\n\0")):
         raise ValueError("ULYTAU_SECRET must be an explicit strong secret (32+ characters)")
+    # A managed instance owns arbitrary named users. Preflight must inspect its
+    # explicitly supplied path instead of a previously imported module cache.
+    path = env.get("ULYTAU_CONFIG") or config._CONFIG_PATH
+    if accounts.validate_store_path(path):
+        _SECRET = secret.encode("utf-8")
+        return
     configured = {}
     for username in ROLES:
         field = f"ULYTAU_{username.upper()}_PW"
@@ -63,17 +71,38 @@ def _sign(payload: dict) -> str:
     return f"{body}.{sig}"
 
 
-def _credential_version(username: str) -> str:
+def _legacy_credential_version(username: str) -> str:
     message = (username + "\0" + USERS.get(username, "")).encode("utf-8")
     return hmac.new(_SECRET, message, hashlib.sha256).hexdigest()
 
 
-def issue_token(username: str) -> str:
-    if username not in ROLES or not USERS.get(username):
+def _credential_version(username: str) -> str:
+    user = accounts.lookup(username)
+    return user["session_version"] if user else ""
+
+
+def identity(username: str) -> dict | None:
+    """Safe identity for login and /me; never expose hashes or session claims."""
+    user = accounts.lookup(username)
+    return accounts.public_user(user) if user and user["enabled"] else None
+
+
+def issue_token(username: str, *, password: str | None = None) -> str:
+    user = accounts.lookup(username)
+    if user is None or not user["enabled"]:
         raise ValueError("Unknown or disabled user")
+    if password is not None:
+        if user.get("legacy"):
+            expected = USERS.get(user["username"], "")
+            matched = isinstance(password, str) and hmac.compare_digest(
+                hashlib.sha256(expected.encode("utf-8")).digest(), hashlib.sha256(password.encode("utf-8")).digest())
+        else:
+            matched = accounts.verify_password(password, user["password_hash"])
+        if not matched:
+            raise ValueError("Credentials changed")
     now = int(time.time())
-    return _sign({"sub": username, "role": ROLES[username], "iat": now,
-                  "exp": now + SESSION_SECONDS, "ver": _credential_version(username)})
+    return _sign({"sub": user["username"], "uid": user["id"], "role": user["role"], "iat": now,
+                  "exp": now + SESSION_SECONDS, "ver": user["session_version"]})
 
 
 def verify(username: str, password: str) -> bool:
@@ -81,13 +110,51 @@ def verify(username: str, password: str) -> bool:
         return False
     if len(username) > 64 or len(password) > 1024:
         return False
-    expected = USERS.get(username)
-    # Fixed-size comparison also for unknown names. This is comparison, not
-    # password storage: deployment secrets remain in protected configuration.
-    left = hashlib.sha256((expected or "unknown-disabled-account").encode("utf-8")).digest()
-    right = hashlib.sha256(password.encode("utf-8")).digest()
-    matched = hmac.compare_digest(left, right)
-    return bool(expected) and username in ROLES and matched
+    try:
+        raw = config.raw_settings()
+        user = accounts.lookup(username, raw=raw)
+        if "accounts" in raw:
+            if user is None or not user["enabled"]:
+                accounts.dummy_password_check(password)
+                return False
+            return accounts.verify_password(password, user["password_hash"])
+        expected = USERS.get(user["username"]) if user else None
+        # Legacy ENV credentials remain supported until the first managed write.
+        left = hashlib.sha256((expected or "unknown-disabled-account").encode("utf-8")).digest()
+        right = hashlib.sha256(password.encode("utf-8")).digest()
+        matched = hmac.compare_digest(left, right)
+        return bool(expected) and user is not None and matched
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        return False
+
+
+def claims_current(payload: dict, user: dict) -> bool:
+    """Recheck claims against one current record, also inside atomic mutations.
+
+    This checks current authorization, not the HMAC. Its callers obtain payloads
+    from decode() or trusted internal tests; no API accepts caller-supplied claims.
+    """
+    if not user["enabled"] or payload.get("sub") != user["username"] or payload.get("role") != user["role"]:
+        return False
+    issued, expires = payload.get("iat"), payload.get("exp")
+    if type(issued) is not int or type(expires) is not int:
+        return False
+    now = time.time()
+    if issued > now + 30 or expires <= now or not 0 < expires - issued <= SESSION_SECONDS:
+        return False
+    version, identifier = payload.get("ver"), payload.get("uid")
+    if not isinstance(version, str):
+        return False
+    if identifier == user["id"] and hmac.compare_digest(version, user["session_version"]):
+        return True
+    # Accept already-issued pre-upgrade sessions while the legacy store exists.
+    if user.get("legacy") and identifier is None:
+        return hmac.compare_digest(version, user["session_version"])
+    # First GUI write materializes legacy accounts without abruptly signing the
+    # administrator out. This bridge expires and is removed on any revocation.
+    bridge = user.get("legacy_session")
+    return bool(bridge and bridge["until"] > now and identifier in (None, bridge["id"])
+                and hmac.compare_digest(version, bridge["version"]))
 
 
 def decode(token: str) -> dict | None:
@@ -101,23 +168,11 @@ def decode(token: str) -> dict | None:
         payload = json.loads(base64.b64decode(body, altchars=b"-_", validate=True))
         if not isinstance(payload, dict):
             return None
-        username = payload.get("sub")
-        if not isinstance(username, str) or username not in ROLES or not USERS.get(username):
-            return None
-        if payload.get("role") != ROLES[username]:
-            return None
-        issued, expires = payload.get("iat"), payload.get("exp")
-        # bool, NaN, infinity, strings and arbitrary-length lifetimes are invalid.
-        if type(issued) is not int or type(expires) is not int:
-            return None
-        now = time.time()
-        if issued > now + 30 or expires <= now or not 0 < expires - issued <= SESSION_SECONDS:
-            return None
-        version = payload.get("ver")
-        if not isinstance(version, str) or not hmac.compare_digest(version, _credential_version(username)):
+        user = accounts.lookup(payload.get("sub"))
+        if user is None or not claims_current(payload, user):
             return None
         return payload
-    except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError):
+    except (OSError, ValueError, TypeError, UnicodeError, OverflowError, RecursionError):
         return None
 
 
@@ -153,7 +208,7 @@ class LoginLimiter:
 
     def authenticate(self, source: str, username: str, password: str) -> bool:
         source_key = self._key("source", str(source)[:256])
-        account_key = self._key("account", str(username)[:64])
+        account_key = self._key("account", str(username).strip().lower()[:64])
         with self._lock:
             now = self.clock()
             for key in list(self._buckets):

@@ -8,11 +8,12 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator, model_validator
 
-from . import auth, cases, config, db, evidence, monitoring, reports, runtime, team
+from . import accounts, auth, cases, config, db, evidence, monitoring, reports, runtime, team
 from .learning import active_learning
 from .notify import outbox
 from .notify import telegram_binding
@@ -29,6 +30,14 @@ async def lifespan(app):
 
 app = FastAPI(title="Ulytau AI Hub API", version="1.4.0-rc1", lifespan=lifespan)
 FRONTEND = config.PROJECT_ROOT / "frontend"
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_error(request: Request, exc: RequestValidationError):
+    # Pydantic's default errors include the rejected input, including passwords
+    # and camera credentials. Return field guidance without input/body/context.
+    return JSONResponse({'detail': [{'loc': item['loc'], 'msg': item['msg'], 'type': item['type']}
+                                    for item in exc.errors()]}, status_code=422)
 
 
 @app.middleware("http")
@@ -115,7 +124,16 @@ class MonitoringSettings(StrictSettings):
 
 
 class CameraSourceIn(StrictSettings):
-    source_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,119}_SOURCE$")
+    source_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,119}_SOURCE$")
+    source_url: SecretStr | None = Field(default=None, min_length=1, max_length=4096)
+
+    @model_validator(mode='after')
+    def one_source(self):
+        if (self.source_env is None) == (self.source_url is None):
+            raise ValueError('Передайте один источник: адрес потока или имя переменной')
+        if self.source_url is not None:
+            config.validate_private_source(self.source_url.get_secret_value())
+        return self
 
 
 class CaseReviewIn(StrictSettings):
@@ -256,7 +274,15 @@ def login(data: LoginIn, request: Request):
                             headers={"Retry-After": str(exc.retry_after)}) from None
     if not valid:
         raise HTTPException(401, "Неверный логин или пароль")
-    return {"token": auth.issue_token(data.username), "role": auth.ROLES.get(data.username)}
+    try:
+        token = auth.issue_token(data.username, password=data.password)
+    except ValueError:
+        raise HTTPException(401, 'Неверный логин или пароль') from None
+    identity = auth.identity(data.username)
+    claims = auth.decode(token)
+    if not identity or not claims or claims['role'] != identity['role']:
+        raise HTTPException(401, 'Учётная запись изменилась. Войдите снова')
+    return {"token": token, "role": identity['role'], "user": identity}
 
 
 @app.get("/api/violations")
@@ -467,6 +493,11 @@ def camera_inventory(limit: int = Query(default=50, ge=1, le=200),
                      offset: int = Query(default=0, ge=0, le=10_000_000),
                      state: Literal["all", "healthy", "offline", "suspect", "starting", "recovering", "maintenance", "disabled", "unmonitored", "unknown"] = "all",
                      q: str = Query(default="", max_length=100), user=Depends(require_user)):
+    return build_camera_inventory(limit=limit, offset=offset, state=state, q=q)
+
+
+def build_camera_inventory(*, limit: int | None, offset: int = 0,
+                           state: str = 'all', q: str = '') -> dict:
     _, raw = config.load_snapshot()
     now = time.time()
     policy = monitoring.settings(raw)
@@ -478,12 +509,12 @@ def camera_inventory(limit: int = Query(default=50, ge=1, le=200),
                       if not q or q.casefold() in (camera["id"] + " " + camera.get("address", "")).casefold()],
                      key=lambda camera: camera["id"])
     total = len(cameras)
-    if state == "all":
+    if state == "all" and limit is not None:
         # Ordinary polling reads only this page's runtime files/history.
         cameras = cameras[offset:offset + limit]
     workers = runtime.read_statuses(now=now, stale_after=policy["stale_after_sec"],
                                      camera_ids=[camera["id"] for camera in cameras])
-    if state == "all":
+    if state == "all" and limit is not None:
         health = db.query("SELECT * FROM camera_health WHERE camera_id IN (" +
                           ','.join('?' for _ in cameras) + ")", [cam['id'] for cam in cameras]) if cameras else []
     else:
@@ -500,19 +531,37 @@ def camera_inventory(limit: int = Query(default=50, ge=1, le=200),
                 "latitude": None, "longitude": None, **camera}
         item.update(worker=worker, health=health)
         items.append(item)
-    if state != "all":
+    if state != "all" and limit is not None:
         total, items = len(items), items[offset:offset + limit]
+    # The map deliberately requests the complete configured fleet. Aggregate
+    # without an IN placeholder per camera so a large fleet cannot exceed the
+    # SQLite bind-variable limit; the public response still contains only
+    # currently configured camera IDs.
+    count_filter = (" WHERE v.camera_id IN (" + ','.join('?' for _ in items) + ")"
+                    if limit is not None else '')
     counts = {row["camera_id"]: row for row in db.query(
         "SELECT v.camera_id,SUM(v.status='fixed') fixed,"
         "SUM(CASE WHEN r.state='confirmed' THEN 1 ELSE 0 END) confirmed_open,"
         "SUM(CASE WHEN v.status IN ('fixed','review') AND r.violation_id IS NULL THEN 1 ELSE 0 END) review_pending "
-        "FROM violations v LEFT JOIN violation_reviews r ON r.violation_id=v.id WHERE v.camera_id IN (" +
-        ','.join('?' for _ in items) + ") GROUP BY v.camera_id", [item['id'] for item in items])} if items else {}
+        "FROM violations v LEFT JOIN violation_reviews r ON r.violation_id=v.id" + count_filter +
+        " GROUP BY v.camera_id", [item['id'] for item in items] if limit is not None else [])} if items else {}
     for item in items:
-        item['event_counts'] = {key: counts.get(item['id'], {}).get(key, 0)
+        item['event_counts'] = {key: counts.get(item['id'], {}).get(key, 0) or 0
                                 for key in ("fixed", "confirmed_open", "review_pending")}
     return {"items": items, "total": total, "limit": limit, "offset": offset,
             "monitor": monitor, "services": services}
+
+
+@app.get('/api/map/cameras')
+def map_cameras(user=Depends(require_user)):
+    fleet = build_camera_inventory(limit=None)
+    fields = ('id', 'address', 'role', 'latitude', 'longitude', 'enabled',
+              'monitoring_enabled', 'maintenance', 'health', 'event_counts')
+    items = [{key: camera.get(key) for key in fields} for camera in fleet['items']]
+    return {'items': items, 'total': len(items),
+            'located_count': sum(camera['latitude'] is not None and camera['longitude'] is not None
+                                 for camera in items),
+            'monitor': fleet['monitor'], 'generated_at': time.time()}
 
 
 def public_incident(row: dict) -> dict:
@@ -588,7 +637,8 @@ def put_settings(payload: SettingsPatch, response: Response, if_match: str | Non
             if section in patch:
                 patch[section] = {key: value for key, value in patch[section].items() if value is not None}
         revision = config.save_public_settings(patch,
-                                               expected_revision=if_match.strip('"') if if_match else None)
+                                               expected_revision=if_match.strip('"') if if_match else None,
+                                               actor=user['sub'])
         after = config.raw_settings()
         identifiers = {item['id'] for item in before.get('cameras', [])} | {item['id'] for item in after.get('cameras', [])}
         affected = sorted(identifier for identifier in identifiers
@@ -611,6 +661,63 @@ def required_revision(if_match: str | None) -> str:
 @app.exception_handler(team.TeamError)
 async def team_error(request: Request, exc):
     return JSONResponse({'detail': exc.message, 'code': exc.code}, status_code=exc.status_code)
+
+
+@app.exception_handler(accounts.AccountError)
+async def account_error(request: Request, exc):
+    return JSONResponse({'detail': exc.message, 'code': exc.code}, status_code=exc.status_code)
+
+
+@app.get('/api/me')
+def my_account(response: Response, user=Depends(require_user)):
+    raw, revision = config.raw_settings_snapshot()
+    current = accounts.lookup(user['sub'], raw=raw)
+    if not current or not auth.claims_current(user, current):
+        raise HTTPException(401, 'Требуется авторизация')
+    response.headers['ETag'] = f'"{revision}"'
+    return accounts.public_user(current)
+
+
+@app.get('/api/admin/users')
+def user_directory(response: Response, user=Depends(require_admin)):
+    result, revision = accounts.snapshot()
+    response.headers['ETag'] = f'"{revision}"'
+    return result
+
+
+@app.post('/api/admin/users', status_code=201)
+def add_user(payload: accounts.CreateIn, response: Response,
+             if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: accounts.create(payload, expected_revision=revision, actor=user), response)
+
+
+@app.put('/api/admin/users/{account_id}')
+def update_user(account_id: str, payload: accounts.UpdateIn, response: Response,
+                if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: accounts.update(account_id, payload, expected_revision=revision, actor=user), response)
+
+
+@app.post('/api/admin/users/{account_id}/password')
+def reset_user_password(account_id: str, payload: accounts.PasswordResetIn, response: Response,
+                        if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: accounts.reset_password(account_id, payload, expected_revision=revision, actor=user), response)
+
+
+@app.delete('/api/admin/users/{account_id}')
+def delete_user(account_id: str, response: Response, version: int = Query(ge=1),
+                if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: accounts.delete(account_id, version=version, expected_revision=revision, actor=user), response)
+
+
+@app.post('/api/me/password')
+def change_my_password(payload: accounts.PasswordChangeIn, response: Response,
+                       if_match: str | None = Header(default=None), user=Depends(require_user)):
+    revision = required_revision(if_match)
+    return team_write_result(lambda: accounts.change_password(payload, expected_revision=revision, actor=user), response)
 
 
 @app.exception_handler(telegram_binding.BindingError)
@@ -720,7 +827,10 @@ def set_camera_source(camera_id: str, payload: CameraSourceIn, response: Respons
                       if_match: str | None = Header(default=None), user=Depends(require_admin)):
     revision = required_revision(if_match)
     try:
-        revision = config.save_source(camera_id, payload.source_env, revision)
+        if payload.source_url is not None:
+            revision = config.save_private_source(camera_id, payload.source_url.get_secret_value(), revision, user['sub'])
+        else:
+            revision = config.save_source(camera_id, payload.source_env, revision)
     except config.SettingsConflict as exc:
         raise HTTPException(412, str(exc)) from None
     except KeyError:
@@ -729,6 +839,20 @@ def set_camera_source(camera_id: str, payload: CameraSourceIn, response: Respons
         raise HTTPException(422, str(exc)) from None
     response.headers["ETag"] = f'"{revision}"'
     return {"ok": True, "worker_restart_required": True}
+
+
+@app.delete('/api/admin/cameras/{camera_id}')
+def remove_camera(camera_id: str, response: Response,
+                  if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    revision = required_revision(if_match)
+    try:
+        result, revision = config.delete_camera(camera_id, revision, user['sub'])
+    except config.SettingsConflict as exc:
+        raise HTTPException(412, str(exc)) from None
+    except KeyError:
+        raise HTTPException(404, 'Камера не найдена') from None
+    response.headers['ETag'] = f'"{revision}"'
+    return result
 
 
 @app.post("/api/corrections/{cid}")

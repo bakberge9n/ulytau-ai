@@ -3,7 +3,7 @@
   'use strict';
   const CHANNELS = {telegram: 'Telegram', whatsapp: 'WhatsApp', gmail: 'Gmail'};
   const TOPICS = {camera_offline: 'Сбой камеры', camera_recovered: 'Восстановление камеры', violations: 'Нарушения Yellow Line', parking: 'События парковки'};
-  const ROLES = {operator: 'Оператор', inspector: 'Инспектор', admin: 'Администратор', technician: 'Техник', other: 'Другая роль'};
+  const ROLES = {operator: 'Оператор', inspector: 'Сотрудник по оформлению штрафов', admin: 'Администратор', technician: 'Техник', other: 'Другая роль'};
   const DELIVERY = {disabled: 'Сотрудник отключён', not_selected: 'Не выбрано', contact_missing: 'Контакт не заполнен', binding_required: 'Нужна привязка Telegram', platform_disabled: 'Платформа выключена', credentials_missing: 'Нужна настройка платформы', ready: 'Настройка готова'};
   const T = {active: false, session: 0, readSequence: 0, readController: null, actionController: null,
     busy: false, loaded: false, revision: null, items: [], total: 0, offset: 0, limit: 12,
