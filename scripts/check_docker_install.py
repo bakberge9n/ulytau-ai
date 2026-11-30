@@ -117,6 +117,7 @@ def run(image):
                    "--env", "ULYTAU_DB=/app/data/ulytau.db",
                    "--env", "ULYTAU_FRAMES=/app/data/frames",
                    "--env", "ULYTAU_RUNTIME=/app/data/runtime",
+                   "--env", "CAM01_SOURCE=rtsp://127.0.0.1:1/synthetic-install-check",
                    "--mount", f"type=bind,src={instance / 'config'},dst=/app/config",
                    "--mount", f"type=bind,src={instance / 'data'},dst=/app/data",
                    "--publish", "127.0.0.1::8000", image)
@@ -219,15 +220,33 @@ db.insert('violations', dict(plate='689 BAK 20', plate_valid=1, conf=.9,
             api.json('/api/settings', method='PUT', payload={'cameras': current['cameras']},
                      headers={'If-Match': metadata.get('ETag')})
             docker('exec', container, 'python', '-m', 'backend.monitor', '--once')
-            # A synthetic elapsed failure period, with no camera or dispatcher.
-            # The real standalone CLI must persist one incident and preserve it.
+            # Expired worker grace alone is an unknown observation, not a
+            # stream incident. The monitor never connects to the test URL.
             docker('exec', container, 'python', '-c', """
 import time
 from backend.app import db
-now = time.time()
 c = db.conn()
-c.execute("UPDATE camera_health SET first_seen_t=?,unhealthy_since=? WHERE camera_id='CAM-01'",
-          (now-300, now-30))
+c.execute("UPDATE camera_health SET first_seen_t=? WHERE camera_id='CAM-01'", (time.time()-300,))
+c.commit()
+""")
+            docker('exec', container, 'python', '-m', 'backend.monitor', '--once')
+            no_stream_proof, _ = api.json('/api/camera-incidents?camera_id=CAM-01&status=open')
+            require(no_stream_proof['total'] == 0, 'A missing worker created a camera incident')
+            docker('exec', container, 'python', '-c', """
+from backend.app import runtime
+runtime.write_status('CAM-01', 'error', error_code='source_unavailable', source_kind='live',
+                     camera_revision=runtime.camera_config_revision('CAM-01'))
+""")
+            docker('exec', container, 'python', '-m', 'backend.monitor', '--once')
+            # Advance only the observed failure period. The real monitor must
+            # still derive the incident and deduplicate subsequent passes.
+            docker('exec', container, 'python', '-c', """
+import time
+from backend.app import db
+c = db.conn()
+row = c.execute("SELECT state FROM camera_health WHERE camera_id='CAM-01'").fetchone()
+assert row['state'] == 'suspect'
+c.execute("UPDATE camera_health SET unhealthy_since=? WHERE camera_id='CAM-01'", (time.time()-15,))
 c.commit()
 """)
             docker('exec', container, 'python', '-m', 'backend.monitor', '--once')
