@@ -191,3 +191,188 @@ def test_restore_preserves_review_and_relocates_queued_attachment(tmp_path, app_
         assert review['actor'] == 'inspector' and review['reviewed_t'] == 200
         assert review['version'] == 2
         assert restored.execute('SELECT COUNT(*) FROM violation_review_history').fetchone()[0] == 2
+
+
+@pytest.fixture(scope='module')
+def backup_accounts_store():
+    from backend.app import accounts
+    return accounts.build_initial_store([accounts.CreateIn(username='backup_admin', display_name='Администратор копии',
+        role='admin', password='backup-only-password#35')])
+
+
+def test_backup_records_checksum_of_exact_private_config_bytes(tmp_path, app_state, backup_accounts_store):
+    import hashlib
+    writer, source, frames, _ = source_database(tmp_path)
+    raw = json.loads(app_state.config_path.read_bytes())
+    raw['accounts'] = backup_accounts_store
+    raw['notifications']['telegram_bot_token'] = 'ENV:SYNTHETIC_TOKEN_FOR_BACKUP'
+    app_state.config_path.write_text(json.dumps(raw), encoding='utf-8')
+    try:
+        backup = tmp_path / 'backup'
+        manifest = create_backup(backup, database=source, frames=frames, configuration=app_state.config_path)
+        copied = (backup / 'settings.json').read_bytes()
+        assert manifest['schema'] == 2
+        assert manifest['configuration_sha256'] == hashlib.sha256(copied).hexdigest()
+        assert manifest['account_hashes_included'] is True
+        assert manifest['env_included'] is False
+        assert copied == app_state.config_path.read_bytes()
+        assert b'ENV:SYNTHETIC_TOKEN_FOR_BACKUP' in copied
+        assert b'backup-only-password#35' not in copied
+        assert 'password_hash' not in json.dumps(manifest)
+    finally:
+        writer.close()
+
+
+@pytest.mark.parametrize('tampering', ['changed_configuration', 'missing_checksum', 'wrong_account_metadata'])
+def test_restore_checks_private_configuration_before_creating_destination(tmp_path, app_state, tampering):
+    from scripts.restore_instance import restore_backup
+    writer, source, frames, _ = source_database(tmp_path)
+    try:
+        backup = tmp_path / 'backup'
+        create_backup(backup, database=source, frames=frames, configuration=app_state.config_path)
+        manifest_path = backup / 'manifest.json'
+        manifest = json.loads(manifest_path.read_bytes())
+        if tampering == 'changed_configuration':
+            raw = json.loads((backup / 'settings.json').read_bytes())
+            raw['unexpected'] = 'changed after backup'
+            (backup / 'settings.json').write_text(json.dumps(raw), encoding='utf-8')
+        elif tampering == 'missing_checksum':
+            manifest.pop('configuration_sha256')
+        else:
+            manifest['account_hashes_included'] = True
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        target = tmp_path / 'restored'
+        with pytest.raises(ValueError, match='checksum|metadata'):
+            restore_backup(backup, target)
+        assert not target.exists()
+    finally:
+        writer.close()
+
+
+def test_restored_accounts_keep_passwords_ids_and_history_but_revoke_old_sessions(tmp_path, app_state, backup_accounts_store, monkeypatch):
+    import copy
+    from backend.app import auth, config
+    from scripts.restore_instance import restore_backup
+    writer, source, frames, _ = source_database(tmp_path)
+    raw = config.raw_settings()
+    raw['accounts'] = copy.deepcopy(backup_accounts_store)
+    raw['accounts']['deleted_usernames'] = ['retired_staff']
+    config.save(raw)
+    old_identity = auth.identity('backup_admin')
+    old_token = auth.issue_token('backup_admin')
+    old_hash = raw['accounts']['users'][0]['password_hash']
+    try:
+        backup = tmp_path / 'backup'
+        create_backup(backup, database=source, frames=frames, configuration=app_state.config_path)
+        target = tmp_path / 'restored'
+        result = restore_backup(backup, target)
+        assert result['credentials_restored'] is True
+        assert result['account_hashes_restored'] is True
+        assert result['environment_credentials_restored'] is False
+        assert result['account_sessions_revoked'] == 1
+        assert result['notifications_started'] is False
+        assert not (target / '.env').exists()
+        restored_config = target / 'config' / 'settings.json'
+        restored = json.loads(restored_config.read_bytes())
+        assert restored['accounts']['users'][0]['password_hash'] == old_hash
+        assert restored['accounts']['deleted_usernames'] == ['retired_staff']
+        assert restored['accounts']['audit'] == raw['accounts']['audit']
+        # Keep the same signing key: generation rotation must be sufficient even
+        # if an administrator deliberately reuses the old protected .env file.
+        monkeypatch.setattr(config, '_CONFIG_PATH', restored_config)
+        assert auth.verify('backup_admin', 'backup-only-password#35')
+        assert auth.identity('backup_admin')['id'] == old_identity['id']
+        assert auth.identity('backup_admin')['version'] == old_identity['version'] + 1
+        assert auth.decode(old_token) is None
+        assert auth.decode(auth.issue_token('backup_admin')) is not None
+    finally:
+        writer.close()
+
+
+def test_restore_removes_legacy_session_bridges(tmp_path, app_state, monkeypatch):
+    from backend.app import accounts, auth, config
+    from scripts.restore_instance import restore_backup
+    old_token = auth.issue_token('admin')
+    claims = auth.decode(old_token)
+    identity = auth.identity('admin')
+    accounts.update(identity['id'], accounts.UpdateIn(display_name='Администратор после переноса', role='admin', enabled=True, version=1),
+                    config.raw_settings_snapshot()[1], claims)
+    assert auth.decode(old_token) is not None
+    assert any(user.get('legacy_session') for user in config.raw_settings()['accounts']['users'])
+    writer, source, frames, _ = source_database(tmp_path)
+    try:
+        backup, target = tmp_path / 'backup', tmp_path / 'restored'
+        create_backup(backup, database=source, frames=frames, configuration=app_state.config_path)
+        restore_backup(backup, target)
+        monkeypatch.setattr(config, '_CONFIG_PATH', target / 'config/settings.json')
+        assert all('legacy_session' not in user for user in config.raw_settings()['accounts']['users'])
+        assert auth.decode(old_token) is None
+        assert auth.verify('admin', 'admin-test')
+    finally:
+        writer.close()
+
+
+def test_legacy_manifest_still_restores_pre_account_configuration(tmp_path, app_state):
+    from scripts.restore_instance import restore_backup
+    writer, source, frames, _ = source_database(tmp_path)
+    try:
+        backup, target = tmp_path / 'backup', tmp_path / 'restored'
+        create_backup(backup, database=source, frames=frames, configuration=app_state.config_path)
+        manifest_path = backup / 'manifest.json'
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest.update(schema=1)
+        manifest.pop('configuration_sha256')
+        manifest.pop('account_hashes_included')
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        result = restore_backup(backup, target)
+        assert result['restored'] and not result['account_hashes_restored']
+        assert (target / 'config/settings.json').read_bytes() == app_state.config_path.read_bytes()
+    finally:
+        writer.close()
+
+
+def test_legacy_manifest_cannot_smuggle_unchecksummed_accounts(tmp_path, app_state, backup_accounts_store):
+    from scripts.restore_instance import restore_backup
+    writer, source, frames, _ = source_database(tmp_path)
+    try:
+        backup, target = tmp_path / 'backup', tmp_path / 'restored'
+        create_backup(backup, database=source, frames=frames, configuration=app_state.config_path)
+        manifest_path = backup / 'manifest.json'
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest.update(schema=1)
+        manifest.pop('configuration_sha256')
+        manifest.pop('account_hashes_included')
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        raw = json.loads((backup / 'settings.json').read_bytes())
+        raw['accounts'] = backup_accounts_store
+        (backup / 'settings.json').write_text(json.dumps(raw), encoding='utf-8')
+        with pytest.raises(ValueError, match='Legacy backup cannot restore managed accounts'):
+            restore_backup(backup, target)
+        assert not target.exists()
+    finally:
+        writer.close()
+
+
+def test_fresh_initialization_does_not_clone_managed_template_accounts(tmp_path, monkeypatch, backup_accounts_store):
+    from scripts import init_instance
+    template = tmp_path / 'template'
+    (template / 'config').mkdir(parents=True)
+    original = {'accounts': backup_accounts_store, 'zones': [], 'notifications': {}}
+    (template / 'config/settings.json').write_text(json.dumps(original), encoding='utf-8')
+    monkeypatch.setattr(init_instance, 'PROJECT_ROOT', template)
+    target = tmp_path / 'fresh'
+    init_instance.initialize(target, 'http://127.0.0.1:8000')
+    assert 'accounts' not in json.loads((target / 'config/settings.json').read_bytes())
+    assert json.loads((template / 'config/settings.json').read_bytes())['accounts'] == backup_accounts_store
+
+
+def test_initialization_preserves_existing_restored_accounts(tmp_path, backup_accounts_store):
+    from scripts import init_instance
+    target = tmp_path / 'restored'
+    (target / 'config').mkdir(parents=True)
+    raw = {'accounts': backup_accounts_store, 'zones': [], 'notifications': {}}
+    config_path = target / 'config/settings.json'
+    config_path.write_text(json.dumps(raw), encoding='utf-8')
+    original = config_path.read_bytes()
+    init_instance.initialize(target, 'http://127.0.0.1:8000')
+    assert config_path.read_bytes() == original

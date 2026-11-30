@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -20,8 +21,9 @@ def restore_backup(backup: Path, destination: Path, *, stored_frames_root: str |
     if destination.exists():
         raise FileExistsError('Destination already exists; nothing was overwritten')
     manifest = json.loads((backup / 'manifest.json').read_text(encoding='utf-8'))
-    if manifest.get('schema') != 1 or manifest.get('complete') is not True:
-        raise ValueError('Only complete version-1 backups can be restored')
+    if (not isinstance(manifest, dict) or type(manifest.get('schema')) is not int
+            or manifest['schema'] not in (1, 2) or manifest.get('complete') is not True):
+        raise ValueError('Only complete version-1 or version-2 backups can be restored')
     if file_sha256(backup / 'ulytau.db') != manifest.get('database_sha256'):
         raise ValueError('Database backup checksum mismatch')
     verified = []
@@ -35,8 +37,31 @@ def restore_backup(backup: Path, destination: Path, *, stored_frames_root: str |
         if file_sha256(source) != entry['sha256'] or not isinstance(entry.get('source_ref'), str):
             raise ValueError('Evidence backup checksum/reference mismatch')
         verified.append((entry['source_ref'], source, str(relative)))
+    configuration_bytes = None
+    accounts_restored = False
+    sessions_revoked = 0
     if manifest.get('configuration_included'):
-        json.loads((backup / 'settings.json').read_text(encoding='utf-8'))
+        from backend.app import accounts
+        # Verify and retain the same bytes which will be used for restoration;
+        # a later file replacement must not change the validated account store.
+        configuration_bytes = (backup / 'settings.json').read_bytes()
+        configuration_raw = json.loads(configuration_bytes)
+        if manifest['schema'] == 1 and isinstance(configuration_raw, dict) and 'accounts' in configuration_raw:
+            raise ValueError('Legacy backup cannot restore managed accounts; create a version-2 backup')
+        recorded = manifest.get('configuration_sha256')
+        actual = hashlib.sha256(configuration_bytes).hexdigest()
+        if manifest['schema'] == 2 or recorded is not None:
+            if not isinstance(recorded, str) or recorded != actual:
+                raise ValueError('Configuration backup checksum mismatch')
+        accounts_restored = accounts.configuration_managed(configuration_raw)
+        if manifest['schema'] == 2 and manifest.get('account_hashes_included') is not accounts_restored:
+            raise ValueError('Account backup metadata mismatch')
+        sessions_revoked = accounts.revoke_restored_sessions(configuration_raw)
+        if accounts_restored:
+            configuration_bytes = (json.dumps(configuration_raw, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    elif manifest['schema'] == 2 and (manifest.get('configuration_sha256') is not None
+                                     or manifest.get('account_hashes_included') is not False):
+        raise ValueError('Configuration backup metadata mismatch')
     destination.mkdir(parents=True, exist_ok=False, mode=0o700)
     for part in ['data/frames', 'data/runtime', 'models', 'config']:
         (destination / part).mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -70,11 +95,16 @@ def restore_backup(backup: Path, destination: Path, *, stored_frames_root: str |
         if conn.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
             raise ValueError('Restored database failed its integrity check')
         conn.commit()
-    if manifest.get('configuration_included'):
+    if configuration_bytes is not None:
         target = destination / 'config' / 'settings.json'
-        shutil.copyfile(backup / 'settings.json', target)
-        os.chmod(target, 0o600)
-    return {'restored': True, 'evidence_files': len(verified), 'credentials_restored': False,
+        fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(configuration_bytes)
+            stream.flush()
+            os.fsync(stream.fileno())
+    return {'restored': True, 'evidence_files': len(verified), 'credentials_restored': accounts_restored,
+            'environment_credentials_restored': False, 'account_hashes_restored': accounts_restored,
+            'account_sessions_revoked': sessions_revoked, 'private_configuration_restored': configuration_bytes is not None,
             'models_restored': False, 'notifications_started': False, 'reviews': reviews}
 
 

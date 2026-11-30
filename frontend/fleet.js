@@ -7,14 +7,14 @@
   const REVIEWS = {pending: 'Ожидает сотрудника', confirmed: 'Подтверждено сотрудником', rejected: 'Отклонено сотрудником', resolved: 'Устранено / закрыто'};
   const ROLE_HELP = {
     operator: 'Оператор · журнал, поиск автомобилей, аналитика, уведомления и состояние камер.',
-    inspector: 'Инспектор · проверка материалов и подтверждение неустранённых нарушений. Решения сохраняются с именем учётной записи и временем.',
+    inspector: 'Сотрудник, оформляющий штрафы · проверка материалов и подтверждение неустранённых нарушений. Решения сохраняются с именем учётной записи и временем.',
     admin: 'Администратор · камеры, зоны, пороги, сроки устранения и получатели уведомлений; проверка материалов.'
   };
   const JOURNAL_DESCRIPTION = 'События, сохранённые обработчиком видео. Пустой журнал означает отсутствие записей, а не подтверждённое отсутствие нарушений.';
   const F = {sessionVersion: 0, view: 'journal', controller: null, sequence: 0, timer: null, dialogController: null, dialogSequence: 0,
     actions: new Set(), caseCursors: [''], casePage: 0, caseNext: null, caseOffset: 0, caseNextOffset: null, caseFilters: {},
     cameraOffset: 0, incidentOffset: 0, cameraTotal: 0, incidentTotal: 0, cameras: [],
-    map: null, mapMarkers: null, tileLayer: null, tilesEnabled: false, tileFailure: false, mapSignature: '',
+    regionMap: null, previewUrl: null,
     notificationRevision: null, notificationsStale: false, teamManaged: false, settingsRevision: null, settingsBase: null, sourceRevision: null,
     sources: [], adminOffset: 0, adminQuery: '', editedCamera: null, editorVersion: 0, editorKey: null, cameraDrafts: new Map(), settingsBusy: false, adminLoaded: false,
     caseApplied: {mode: 'current', limit: 20, q: '', camera_id: ''}, cameraApplied: {limit: 20, state: 'all', q: ''}, incidentApplied: {camera_id: '', status: 'all'}};
@@ -64,14 +64,7 @@
             <div><label for="cameraPageSize">На странице</label><select id="cameraPageSize"><option value="20">20</option><option value="50">50</option><option value="100">100</option></select></div>
           </div><div class="filter-footer"><p class="fleet-help">Завершение обработки файла показывается отдельно от сбоя камеры. Отключённый мониторинг не подтверждает исправность.</p><button class="btn small" type="submit">Применить</button></div></form>
         </div></section>
-        <section class="card"><div class="card-head"><h3>Карта камер и материалов</h3><span id="mapCount" class="muted small"></span></div><div class="card-body">
-          <div class="map-tools"><label class="check"><input type="checkbox" id="mapTiles">Загрузить подложку OpenStreetMap</label><button id="mapFit" class="btn secondary small" type="button">Показать точки страницы</button></div>
-          <p class="fleet-help fleet-panel-note">Точки строятся только по сохранённым координатам. Подложка загружается после вашего выбора: OpenStreetMap получает адреса тайлов и адрес сервера приложения, без ГРНЗ, адресов камер и видеокадров. Карта охватывает текущую страницу списка.</p>
-          <div id="fleetMap" class="fleet-map" aria-label="Камеры текущей страницы по сохранённым координатам" hidden></div>
-          <div id="mapEmpty" class="fleet-empty">Координаты ещё не получены.</div>
-          <p id="mapStatus" class="notice map-status" role="status">Внешняя подложка выключена. Список камер доступен без внешней карты.</p>
-          <div class="map-legend"><span><i class="legend-point" style="background:#258367"></i>Работает</span><span><i class="legend-point" style="background:#dc5963"></i>Сбой</span><span><i class="legend-point" style="background:#c58d36"></i>Запуск / ожидание</span><span><i class="legend-point" style="background:#738394"></i>Мониторинг не активен</span></div>
-        </div></section>
+        <section class="card"><div id="regionalMapHost" class="card-body"></div></section>
         <section><div id="cameraListError" class="error-box fleet-error" role="alert" hidden></div><p id="fleetCameraSummary" class="muted small fleet-panel-note" aria-live="polite"></p><div id="fleetCameraList" class="camera-grid"></div><div id="cameraPager" class="fleet-pager"></div></section>
         <section class="card"><div class="card-head"><h2>Сбои и восстановление</h2></div><div class="card-body">
           <form id="incidentsFilter"><div class="fleet-controls">
@@ -83,7 +76,7 @@
           <div id="incidentList" class="event-list"></div><div id="incidentPager" class="fleet-pager"></div>
         </div></section>
       </div>
-      <div id="teamView" hidden></div>
+      <section id="usersView" hidden></section><div id="teamView" hidden></div>
       <div id="settingsView" class="settings-layout" hidden>
         <section class="card full"><div class="card-head"><h2>Платформы уведомлений</h2><button id="reloadNotifications" class="btn secondary small" type="button">Загрузить сохранённое</button></div><div class="card-body">
           <div class="team-platform-link fleet-panel-note"><p class="fleet-help">Сотрудники, контакты и персональный выбор событий находятся в разделе «Команда».</p><button id="notificationsOpenTeam" class="btn secondary small" type="button">Открыть команду</button></div>
@@ -107,7 +100,7 @@
             <div><label for="settingFree">Бесплатная парковка, мин</label><input id="settingFree" type="number" min="0" step="1" required></div>
             <div><label for="settingTariff">Тариф парковки за час, ₸</label><input id="settingTariff" type="number" min="0" step="1" required></div>
           </div><div id="processingError" class="error-box form-result" role="alert" hidden></div><div class="filter-footer"><button id="saveProcessing" class="btn" type="submit" disabled>Сохранить параметры</button></div><p id="processingResult" class="success-box form-result" role="status" hidden></p></form>
-          <div class="notice" style="margin-top:22px"><h3>Разделение доступа</h3><p class="fleet-help" style="margin-top:8px">Оператор ведёт журнал, ищет автомобили и смотрит аналитику. Инспектор проверяет и закрывает материалы. Администратор настраивает камеры, зоны, интервалы и получателей.</p></div>
+          <div class="notice" style="margin-top:22px"><h3>Разделение доступа</h3><p class="fleet-help" style="margin-top:8px">Оператор ведёт журнал, ищет автомобили и смотрит аналитику. Сотрудник, оформляющий штрафы, проверяет и закрывает материалы. Администратор настраивает камеры, зоны, интервалы и получателей.</p></div>
         </div></section>
       </div><p id="fleetUpdated" class="fleet-updated" role="status"></p>`;
     // All markup above is a static template. Server/user strings use textContent.
@@ -121,6 +114,7 @@
   dialog.addEventListener('cancel', e => {e.preventDefault(); closeFleetDialog();});
   function closeFleetDialog() {
     F.dialogSequence++; F.dialogController?.abort(); F.dialogController = null;
+    if (F.previewUrl) {URL.revokeObjectURL(F.previewUrl); F.previewUrl = null;}
     if (dialog.open) dialog.close(); dialogBody.replaceChildren();
   }
   function stop() {
@@ -153,28 +147,31 @@
     select.value = Array.from(select.options).some(option => option.value === choice) ? choice : '';
   }
   function activate(view) {
-    if (!state.token || (['settings', 'team'].includes(view) && state.role !== 'admin')) return;
-    window.TeamUI?.onLeave();
+    if (!state.token || (['settings', 'team', 'users'].includes(view) && state.role !== 'admin')) return;
+    window.TeamUI?.onLeave(); window.AccountsUI?.onLeave();
+    if ($('cameraSourceUrl')) $('cameraSourceUrl').value = '';
     stop(); cancelRequests(); closeCard(); closeFleetDialog(); closeZones();
     F.view = view; $('journalArea').hidden = true; panel.hidden = false;
-    for (const item of ['cases', 'cameras', 'team', 'settings']) $(item + 'View').hidden = item !== view;
-    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === view));
+    for (const item of ['cases', 'cameras', 'team', 'users', 'settings']) $(item + 'View').hidden = item !== view;
+    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === view));
     errorBox('requestError', ''); errorBox('fleetError', '');
-    const titles = {cases: 'Все камеры', cameras: 'Камеры и карта', team: 'Команда', settings: 'Настройки системы'};
-    const descriptions = {cases: 'Актуальные материалы и отдельная история проверки каждого события. Объединение по точному подтверждённому ГРНЗ.', cameras: 'Доступность камер, адреса, время сбоя и восстановление. Состояние процесса не является измерением точности распознавания.', team: 'Контакты ответственных сотрудников и персональные правила уведомлений.', settings: 'Камеры, правила обработки и выбранные получатели. Доступно администратору.'};
+    const titles = {cases: 'Все камеры', cameras: 'Камеры и карта', team: 'Команда', users: 'Пользователи системы', settings: 'Настройки системы'};
+    const descriptions = {cases: 'Актуальные материалы и отдельная история проверки каждого события. Объединение по точному подтверждённому ГРНЗ.', cameras: 'Доступность камер, адреса, время сбоя и восстановление. Состояние процесса не является измерением точности распознавания.', team: 'Контакты ответственных сотрудников и персональные правила уведомлений.', users: 'Личные учётные записи, роли и доступ сотрудников. Несколько пользователей каждой роли.', settings: 'Камеры, правила обработки и выбранные получатели. Доступно администратору.'};
     $('pageTitle').textContent = titles[view]; $('pageDescription').textContent = descriptions[view];
     for (const id of ['caseCamera', 'incidentCamera']) cameraOptions(id);
     if (view === 'cases') loadCases();
-    if (view === 'cameras') loadCameras();
+    if (view === 'cameras') {ensureRegionMap(); F.regionMap?.invalidateSize(); loadCameras();}
     if (view === 'team') window.TeamUI?.onActivate();
-    if (view === 'settings' && !F.adminLoaded) loadAdmin();
+    if (view === 'users') window.AccountsUI?.onActivate();
+    if (view === 'settings' && !F.adminLoaded) return loadAdmin();
     else if (view === 'settings' && F.notificationsStale) reloadNotificationSettings();
   }
   function onJournalSwitch(selected) {
     const resumed = F.view !== 'journal';
-    window.TeamUI?.onLeave();
+    window.TeamUI?.onLeave(); window.AccountsUI?.onLeave();
+    if ($('cameraSourceUrl')) $('cameraSourceUrl').value = '';
     stop(); closeFleetDialog(); F.view = 'journal'; panel.hidden = true; $('journalArea').hidden = false;
-    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === selected));
+    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === selected));
     $('pageTitle').textContent = selected === 'yellow' ? 'Yellow Line Guard' : 'Smart Parking';
     $('pageDescription').textContent = JOURNAL_DESCRIPTION;
     if (resumed) errorBox('requestError', '');
@@ -182,21 +179,20 @@
   }
   function onLogin() {
     F.sessionVersion++;
-    $('tab-settings').hidden = state.role !== 'admin'; $('tab-team').hidden = state.role !== 'admin'; $('roleSummary').textContent = ROLE_HELP[state.role] || '';
+    $('tab-users').hidden = state.role !== 'admin'; $('tab-settings').hidden = state.role !== 'admin'; $('tab-team').hidden = state.role !== 'admin'; $('roleSummary').textContent = ROLE_HELP[state.role] || '';
     onJournalSwitch(state.module);
     for (const id of ['caseCamera', 'incidentCamera']) cameraOptions(id);
   }
   function onLogout() {
     F.sessionVersion++;
-    window.TeamUI?.onLogout();
-    stop(); closeFleetDialog(); F.map?.remove();
-    Object.assign(F, {view: 'journal', map: null, mapMarkers: null, tileLayer: null, tilesEnabled: false, tileFailure: false,
-      mapSignature: '', settingsBase: null, settingsRevision: null, notificationRevision: null, sourceRevision: null, notificationsStale: false, teamManaged: false,
+    window.TeamUI?.onLogout(); window.AccountsUI?.onLogout();
+    stop(); closeFleetDialog(); F.regionMap?.destroy();
+    Object.assign(F, {view: 'journal', regionMap: null, previewUrl: null, settingsBase: null, settingsRevision: null, notificationRevision: null, sourceRevision: null, notificationsStale: false, teamManaged: false,
       sources: [], cameras: [], editedCamera: null, caseCursors: [''], casePage: 0, caseOffset: 0,
       cameraOffset: 0, incidentOffset: 0, adminOffset: 0, adminQuery: '', adminLoaded: false, caseFilters: {}, caseNext: null, caseNextOffset: null,
       editorVersion: F.editorVersion + 1, editorKey: null, cameraDrafts: new Map(), settingsBusy: false,
       caseApplied: {mode: 'current', limit: 20, q: '', camera_id: ''}, cameraApplied: {limit: 20, state: 'all', q: ''}, incidentApplied: {camera_id: '', status: 'all'}});
-    panel.hidden = true; $('journalArea').hidden = false; $('roleSummary').textContent = ''; $('tab-settings').hidden = true; $('tab-team').hidden = true;
+    panel.hidden = true; $('journalArea').hidden = false; $('roleSummary').textContent = ''; $('tab-users').hidden = true; $('tab-settings').hidden = true; $('tab-team').hidden = true;
     build();
   }
   function resetCasePages() {F.caseCursors = ['']; F.casePage = 0; F.caseOffset = 0; F.caseNext = null; F.caseNextOffset = null;}
@@ -427,8 +423,9 @@
     const limit = F.cameraApplied.limit;
     const params = new URLSearchParams({...F.cameraApplied, offset: F.cameraOffset});
     const incidentParams = new URLSearchParams({...F.incidentApplied, limit: 20, offset: F.incidentOffset});
-    const [cameras, incidents] = await Promise.allSettled([
-      jsonRequest('/api/cameras?' + params, {signal: ctx.signal}), jsonRequest('/api/camera-incidents?' + incidentParams, {signal: ctx.signal})
+    const [cameras, incidents, mapData] = await Promise.allSettled([
+      jsonRequest('/api/cameras?' + params, {signal: ctx.signal}), jsonRequest('/api/camera-incidents?' + incidentParams, {signal: ctx.signal}),
+      jsonRequest('/api/map/cameras', {signal: ctx.signal})
     ]);
     if (!valid(ctx)) return;
     let cameraLoaded = false, incidentsLoaded = false;
@@ -444,7 +441,6 @@
         F.cameraOffset ? () => {F.cameraOffset = Math.max(0, F.cameraOffset - limit); loadCameras();} : null,
         F.cameraOffset + data.items.length < number(data.total) ? () => {F.cameraOffset += limit; loadCameras();} : null);
       renderServices(data.services || {}, 'fleetServiceSummary');
-      renderMap(data.items);
     } else {
       renderServices({}, 'fleetServiceSummary'); $('monitorStatus').textContent = 'Состояние службы мониторинга неизвестно: API не ответил.';
       failure(ctx, 'cameraListError', cameras.status === 'rejected' ? cameras.reason : new Error('API вернул некорректный список камер.'));
@@ -458,7 +454,9 @@
         F.incidentOffset ? () => {F.incidentOffset = Math.max(0, F.incidentOffset - 20); loadCameras();} : null,
         F.incidentOffset + data.items.length < number(data.total) ? () => {F.incidentOffset += 20; loadCameras();} : null);
     } else failure(ctx, 'incidentError', incidents.status === 'rejected' ? incidents.reason : new Error('API вернул некорректный список инцидентов.'));
-    if (cameraLoaded && incidentsLoaded) updated(ctx);
+    if (mapData.status === 'fulfilled' && Array.isArray(mapData.value?.items)) F.regionMap?.update(mapData.value);
+    else F.regionMap?.setError('Карта не обновлена: ' + errorText(mapData.status === 'rejected' ? mapData.reason : new Error('Некорректные данные карты')));
+    if (cameraLoaded && incidentsLoaded && mapData.status === 'fulfilled') updated(ctx);
     $('camerasRefresh').disabled = false; later(ctx, loadCameras);
   }
   function renderCamera(camera) {
@@ -474,11 +472,11 @@
     card.append(node('p', `Материалы: ${number(counts.confirmed_open)} подтверждённых неустранённых; ${number(counts.review_pending)} ждут сотрудника; ${number(counts.fixed)} машинных фиксаций за всё время.`, 'fleet-help'));
     card.append(node('p', validCoordinate(camera) ? 'Координаты: ' + camera.latitude.toFixed(5) + ', ' + camera.longitude.toFixed(5) : 'Координаты не заданы. На карте эта камера не отображается.', 'camera-preview-state'));
     const actions = node('div', null, 'actions');
-    actions.append(button('Журнал камеры', () => cameraJournal(camera)), button('Материалы', () => cameraCases(camera.id)));
-    if (validCoordinate(camera)) actions.append(button('На карте', () => {F.map?.setView([camera.latitude, camera.longitude], 16); $('fleetMap').scrollIntoView({behavior: 'smooth', block: 'center'});}, 'btn secondary small'));
+    actions.append(button('Кадр камеры', () => openCameraFrame(camera.id)), button('Журнал камеры', () => cameraJournal(camera)), button('Материалы', () => cameraCases(camera.id)));
+    if (validCoordinate(camera)) actions.append(button('На карте', () => {F.regionMap?.showCamera(camera.id); $('fleetMap')?.scrollIntoView({behavior: 'smooth', block: 'center'});}, 'btn secondary small'));
     const incidents = button('Сбои', () => {$('incidentCamera').value = camera.id; applyIncidentFilters(); $('incidentList').scrollIntoView({behavior: 'smooth', block: 'center'});});
     actions.append(incidents);
-    if (state.role === 'admin') {const zones = button('Зоны на кадре', () => openZones(camera.id)); zones.dataset.fleetEditZones = camera.id; actions.append(zones);}
+    if (state.role === 'admin') {const zones = button('Зоны на кадре', () => openZones(camera.id)); zones.dataset.fleetEditZones = camera.id; actions.append(zones, button('Настроить камеру', () => openCameraSettings(camera.id)));}
     card.append(actions); return card;
   }
   function cameraJournal(camera) {switchModule(camera.role === 'parking' ? 'parking' : 'yellow'); $('filterForm').reset(); $('cameraFilter').value = camera.id; applyFilters();}
@@ -519,44 +517,54 @@
       }
     } catch (problem) {if (sequence === F.dialogSequence && state.token && problem.name !== 'AbortError') dialogBody.replaceChildren(node('p', errorText(problem), 'error-box'));}
   }
-  function mapColor(camera) {return {healthy: '#258367', offline: '#dc5963', suspect: '#c58d36', recovering: '#c58d36', starting: '#c58d36'}[healthState(camera)] || '#738394';}
-  function setMapStatus() {
-    const status = $('mapStatus'); status.className = 'notice map-status';
-    if (F.tileFailure) {status.className = 'error-box map-status'; status.textContent = 'Подложка OpenStreetMap недоступна. Точки по координатам и список камер сохранены. Можно выключить подложку или повторить позже.';}
-    else status.textContent = F.tilesEnabled ? 'Подложка OpenStreetMap включена. На карте показаны только камеры текущей страницы с сохранёнными координатами.' : 'Внешняя подложка выключена. Точки показаны по сохранённым координатам на схеме; адреса и материалы доступны в списке.';
+  function ensureRegionMap() {
+    if (F.regionMap) return;
+    if (!window.RegionMapUI) {$('regionalMapHost').replaceChildren(node('p', 'Модуль карты не загрузился. Список камер остаётся доступен.', 'error-box')); return;}
+    F.regionMap = RegionMapUI.create($('regionalMapHost'), {
+      canManage: () => state.role === 'admin', onCases: cameraCases,
+      onFrame: openCameraFrame, onEdit: id => openCameraSettings(id),
+      onCreateAt: point => openCameraSettings(null, point), onRefresh: loadCameras
+    });
   }
-  function fitMap() {const points = F.cameras.filter(validCoordinate).map(camera => [camera.latitude, camera.longitude]); if (points.length && F.map) F.map.fitBounds(points, {padding: [30, 30], maxZoom: 16});}
-  function toggleTiles() {
-    F.tilesEnabled = $('mapTiles').checked; F.tileFailure = false;
-    if (F.tileLayer && F.map) {F.map.removeLayer(F.tileLayer); F.tileLayer = null;}
-    if (F.tilesEnabled && F.map && window.L) {
-      const layer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, minZoom: 1,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
-        referrerPolicy: 'origin', crossOrigin: false});
-      layer.on('tileerror', () => {if (F.tileLayer === layer) {F.tileFailure = true; setMapStatus();}});
-      F.tileLayer = layer; layer.addTo(F.map);
+  async function openCameraSettings(cameraId = null, point = null) {
+    if (state.role !== 'admin') return;
+    const session = F.sessionVersion;
+    await activate('settings');
+    if (F.sessionVersion !== session || F.view !== 'settings' || state.role !== 'admin') return;
+    if (F.settingsBusy) {errorBox('cameraSettingsError', 'Дождитесь завершения сохранения и повторите выбор камеры.'); return;}
+    if (!F.settingsBase || !F.settingsRevision || (cameraId && !F.settingsBase.cameras?.some(camera => camera.id === cameraId))) {
+      const ctx = begin();
+      try {await fetchCameraSettings(ctx);} catch (problem) {failure(ctx, 'cameraSettingsError', problem); return;}
+      if (!valid(ctx)) return;
     }
-    setMapStatus();
+    if (!editCamera(cameraId)) {
+      $('cameraEditor').hidden = true;
+      errorBox('cameraSettingsError', 'Камера больше не доступна для редактирования. Обновите список камер.'); return;
+    }
+    if (point && $('cameraEditLatitude')) {
+      $('cameraEditLatitude').value = point.latitude.toFixed(7);
+      $('cameraEditLongitude').value = point.longitude.toFixed(7);
+      captureCameraDraft();
+    }
+    $('cameraEditor')?.scrollIntoView({behavior: 'smooth', block: 'start'});
   }
-  function renderMap(cameras) {
-    const points = cameras.filter(validCoordinate); $('mapCount').textContent = `${points.length} точек · ${cameras.length - points.length} без координат`;
-    $('fleetMap').hidden = !points.length; $('mapEmpty').hidden = !!points.length; $('mapFit').disabled = !points.length;
-    if (!points.length) {$('mapEmpty').textContent = 'На этой странице нет камер с координатами. Администратор задаёт широту и долготу; адреса автоматически не отправляются геокодеру.'; return;}
-    if (!window.L) {$('fleetMap').hidden = true; $('mapEmpty').hidden = false; $('mapEmpty').textContent = 'Локальный модуль карты не загрузился. Координаты, адреса и материалы доступны в списке камер.'; return;}
-    if (!F.map) {
-      F.map = L.map('fleetMap', {zoomControl: true, attributionControl: true, scrollWheelZoom: false});
-      F.mapMarkers = L.layerGroup().addTo(F.map); toggleTiles();
+  async function openCameraFrame(cameraId) {
+    closeFleetDialog(); const controller = new AbortController(); F.dialogController = controller;
+    const sequence = F.dialogSequence;
+    dialogTitle.textContent = 'Кадр камеры · ' + cameraId;
+    dialogBody.append(node('p', 'Загрузка последнего полученного кадра…', 'muted')); dialog.showModal();
+    try {
+      const response = await request('/api/cameras/' + encodeURIComponent(cameraId) + '/frame', {signal: controller.signal});
+      const blob = await response.blob();
+      if (sequence !== F.dialogSequence || !state.token || controller.signal.aborted) return;
+      F.previewUrl = URL.createObjectURL(blob);
+      const picture = node('img'); picture.src = F.previewUrl; picture.alt = 'Последний кадр камеры ' + cameraId; picture.className = 'fleet-camera-frame';
+      const stamp = Number(response.headers.get('X-Frame-Timestamp'));
+      dialogBody.replaceChildren(node('p', 'Последний полученный кадр: ' + (stamp ? formatDate(stamp) : 'время не передано') + '. Это снимок, а не видеотрансляция.', 'notice'), picture,
+        button('Обновить кадр', () => openCameraFrame(cameraId)));
+    } catch (problem) {
+      if (sequence === F.dialogSequence && state.token && problem.name !== 'AbortError') dialogBody.replaceChildren(node('p', errorText(problem), 'error-box'), node('p', 'Кадр появится после успешного подключения и обработки камеры.', 'fleet-help'));
     }
-    F.map.invalidateSize(); F.mapMarkers.clearLayers();
-    for (const camera of points) {
-      const content = node('div'); content.append(node('strong', camera.id, 'camera-id'), node('p', camera.address || 'Адрес не задан'), node('p', HEALTH[healthState(camera)] || 'Состояние неизвестно', 'small'));
-      content.append(node('p', 'Подтверждённых неустранённых: ' + number(camera.event_counts?.confirmed_open) + '. Ожидают сотрудника: ' + number(camera.event_counts?.review_pending) + '.', 'small'));
-      content.append(button('Материалы камеры', () => cameraCases(camera.id)));
-      L.circleMarker([camera.latitude, camera.longitude], {radius: 9, color: '#e8fff8', weight: 2, fillColor: mapColor(camera), fillOpacity: .95}).bindPopup(content).addTo(F.mapMarkers);
-    }
-    const signature = points.map(camera => [camera.id, camera.latitude, camera.longitude].join(':')).join('|');
-    if (F.mapSignature !== signature) {F.mapSignature = signature; fitMap();}
-    setMapStatus();
   }
   function editableNotifications(data) {
     return {telegram_enabled: !!data.telegram_enabled, gmail_enabled: !!data.gmail_enabled, whatsapp_enabled: !!data.whatsapp_enabled,
@@ -688,7 +696,7 @@
     const cameras = affected.length ? ' Камеры: ' + affected.slice(0, 5).join(', ') + (affected.length > 5 ? ` и ещё ${affected.length - 5}` : '') + '.' : '';
     return 'Нужно обновить обработчики.' + cameras + ' Работающий супервизор применит изменения автоматически. При ручном запуске перезапустите указанные камеры. Проверьте новое состояние процессов.';
   }
-  const CAMERA_DRAFT_FIELDS = ['cameraEditId', 'cameraEditAddress', 'cameraEditRole', 'cameraEditFps', 'cameraEditLatitude', 'cameraEditLongitude', 'cameraEditEnabled', 'cameraEditMonitoring', 'cameraEditMaintenance', 'cameraSourceEnv'];
+  const CAMERA_DRAFT_FIELDS = ['cameraEditId', 'cameraEditAddress', 'cameraEditRole', 'cameraEditFps', 'cameraEditLatitude', 'cameraEditLongitude', 'cameraEditEnabled', 'cameraEditMonitoring', 'cameraEditMaintenance', 'cameraSourceEnv', 'cameraSourceMode'];
   function captureCameraDraft() {
     if (!F.editorKey || !$('cameraMetadataForm')) return;
     const draft = {};
@@ -700,6 +708,7 @@
     for (const [id, value] of Object.entries(draft)) if ($(id)) {
       if ($(id).type === 'checkbox') $(id).checked = value; else if (!$(id).readOnly) $(id).value = value;
     }
+    $('cameraSourceMode')?.dispatchEvent(new Event('change'));
   }
   async function reloadNotificationSettings() {
     if (F.settingsBusy || F.view !== 'settings') return;
@@ -756,10 +765,10 @@
     select.value = selected; wrap.append(label, select); parent.append(wrap); return select;
   }
   function editCamera(cameraId = null) {
-    if (!F.settingsBase || !F.settingsRevision || state.role !== 'admin' || F.settingsBusy) return;
+    if (!F.settingsBase || !F.settingsRevision || state.role !== 'admin' || F.settingsBusy) return false;
     captureCameraDraft();
     const existing = F.settingsBase.cameras?.find(camera => camera.id === cameraId);
-    if (cameraId && !existing) return;
+    if (cameraId && !existing) return false;
     const camera = existing || {id: '', address: '', role: 'yellow_line', fps_process: 5, enabled: true, monitoring_enabled: false, maintenance: false, latitude: null, longitude: null};
     F.editedCamera = cameraId; F.editorKey = cameraId || '__new__'; F.editorVersion++; const draft = F.cameraDrafts.get(F.editorKey); const box = $('cameraEditor'); box.hidden = false; box.replaceChildren(node('h3', existing ? 'Камера · ' + cameraId : 'Новая камера'));
     const form = node('form'); form.id = 'cameraMetadataForm'; const grid = node('div', null, 'fleet-controls cols-2');
@@ -777,22 +786,63 @@
     const error = node('p', null, 'error-box form-result'); error.id = 'cameraEditError'; error.hidden = true; error.setAttribute('role', 'alert');
     const result = node('p', null, 'success-box form-result'); result.id = 'cameraEditResult'; result.hidden = true; result.setAttribute('role', 'status');
     const actions = node('div', null, 'actions'); const save = button('Сохранить камеру', null, 'btn'); save.type = 'submit'; save.id = 'saveCameraMetadata'; actions.append(save);
-    if (existing) actions.append(button('Зоны на реальном кадре', () => openZones(cameraId)));
+    if (existing) {actions.append(button('Зоны на реальном кадре', () => openZones(cameraId))); const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);}
     form.append(help, error, actions, result); box.append(form); form.addEventListener('submit', saveCamera);
     if (existing) renderSourceForm(box, cameraId);
-    else {const hint = node('p', 'Сначала сохраните камеру. Затем привяжите переменную окружения с источником и настройте зоны на её кадре.', 'notice form-result'); hint.id = 'newCameraHint'; box.append(hint);}
+    else {const hint = node('p', 'Сначала сохраните камеру. Затем укажите адрес видеопотока, включите мониторинг и настройте зоны на её кадре.', 'notice form-result'); hint.id = 'newCameraHint'; box.append(hint);}
     restoreCameraDraft(draft);
+    return true;
   }
   function renderSourceForm(box, cameraId) {
     const source = F.sources.find(item => item.id === cameraId) || {};
-    const form = node('form'); form.id = 'cameraSourceForm'; form.append(node('h3', 'Источник видеопотока'));
-    const status = node('p', source.configured ? (source.kind === 'environment' ? 'Источник настроен через окружение сервера.' : 'Источник хранится в закрытой конфигурации сервера и сохранится без изменений, если не менять привязку.') : 'Источник не настроен. Имя переменной не заменяет её значение в окружении сервера.', 'notice source-status'); status.id = 'cameraSourceStatus'; form.append(status);
-    field(form, 'Имя переменной окружения, заканчивается на _SOURCE', 'cameraSourceEnv', {value: source.source_env || '', placeholder: 'CAM01_SOURCE', required: true, maxLength: 127, pattern: '[A-Z][A-Z0-9_]{0,119}_SOURCE', autocomplete: 'off', spellcheck: false, className: 'fleet-source-name'});
-    form.append(node('p', 'В этом поле только имя, например CAM01_SOURCE. Статус выше относится к сохранённой привязке. URL, RTSP-логин и пароль задаются в окружении сервера; браузер их не читает и не отправляет.', 'field-help'));
+    const form = node('form'); form.id = 'cameraSourceForm'; form.append(node('h3', 'Подключение камеры'));
+    const status = node('p', source.configured ? (source.kind === 'environment' ? 'Источник настроен через окружение сервера.' : 'Адрес сохранён в закрытых настройках. Чтобы заменить его, введите новый.') : 'Адрес видеопотока ещё не настроен.', 'notice source-status'); status.id = 'cameraSourceStatus'; form.append(status);
+    const mode = selectField(form, 'Способ подключения', 'cameraSourceMode', [['direct', 'Ввести адрес камеры'], ['environment', 'Переменная сервера (для специалиста)']], source.source_env ? 'environment' : 'direct');
+    const direct = node('div'); direct.id = 'cameraSourceDirectFields';
+    field(direct, 'Адрес видеопотока RTSP', 'cameraSourceUrl', {type: 'password', placeholder: 'rtsp://имя:пароль@IP-камеры/поток', maxLength: 4096, autocomplete: 'new-password', spellcheck: false});
+    direct.append(node('p', 'Адрес выдаёт установщик камеры. Он сохраняется на сервере и не возвращается в браузер. Вводить код не нужно; подключение проверьте по состоянию камеры и её кадру.', 'field-help'));
+    const environment = node('div'); environment.id = 'cameraSourceEnvironmentFields';
+    field(environment, 'Имя переменной окружения, заканчивается на _SOURCE', 'cameraSourceEnv', {value: source.source_env || '', placeholder: 'CAM01_SOURCE', maxLength: 127, pattern: '[A-Z][A-Z0-9_]{0,119}_SOURCE', autocomplete: 'off', spellcheck: false, className: 'fleet-source-name'});
+    environment.append(node('p', 'Дополнительный способ: значение переменной заранее задаёт установщик на сервере.', 'field-help'));
+    form.append(direct, environment);
+    const applyMode = () => {const isDirect = mode.value === 'direct'; direct.hidden = !isDirect; environment.hidden = isDirect; $('cameraSourceUrl').required = isDirect; $('cameraSourceUrl').disabled = !isDirect; $('cameraSourceEnv').required = !isDirect; $('cameraSourceEnv').disabled = isDirect; $('cameraSourceUrl').value = '';};
+    mode.addEventListener('change', applyMode);
     const error = node('p', null, 'error-box form-result'); error.id = 'cameraSourceError'; error.hidden = true; error.setAttribute('role', 'alert');
     const result = node('p', null, 'success-box form-result'); result.id = 'cameraSourceResult'; result.hidden = true; result.setAttribute('role', 'status');
-    const actions = node('div', null, 'actions'); const save = button('Сохранить привязку', null, 'btn secondary'); save.id = 'saveCameraSource'; save.type = 'submit'; save.disabled = !F.sourceRevision; actions.append(save); form.append(error, actions, result); box.append(form);
+    const actions = node('div', null, 'actions'); const save = button('Сохранить подключение', null, 'btn secondary'); save.id = 'saveCameraSource'; save.type = 'submit'; save.disabled = !F.sourceRevision; actions.append(save); form.append(error, actions, result); box.append(form);
+    // DOM-dependent field access becomes available only after the form mounts.
+    applyMode();
     form.addEventListener('submit', event => saveCameraSource(event, cameraId));
+  }
+  function confirmDeleteCamera(cameraId) {
+    if (state.role !== 'admin' || F.settingsBusy || !F.settingsRevision) return;
+    closeFleetDialog(); dialogTitle.textContent = 'Удалить камеру ' + cameraId + '?';
+    const camera = F.settingsBase?.cameras?.find(item => item.id === cameraId);
+    dialogBody.append(node('p', camera?.address || 'Адрес не задан'), node('p', 'Камера исчезнет из активного списка и карты, её зоны будут удалены. История нарушений, решений и сбоев сохранится. Для новой камеры потребуется новый ID.', 'notice'));
+    const error = node('p', null, 'error-box'); error.hidden = true; error.id = 'deleteCameraError'; dialogBody.append(error);
+    const actions = node('div', null, 'actions'); const remove = button('Удалить камеру', () => deleteCamera(cameraId), 'btn danger'); remove.id = 'confirmDeleteCamera';
+    actions.append(button('Отмена', closeFleetDialog), remove); dialogBody.append(actions); dialog.showModal();
+  }
+  async function deleteCamera(cameraId) {
+    if (state.role !== 'admin' || F.settingsBusy || !F.settingsRevision) return;
+    const action = startAction(), unlock = lockSettings(action); $('confirmDeleteCamera').disabled = true; let removed = false;
+    try {
+      await jsonRequest('/api/admin/cameras/' + encodeURIComponent(cameraId), {method: 'DELETE', headers: {'If-Match': F.settingsRevision}, signal: action.controller.signal});
+      if (!actionValid(action)) return;
+      removed = true;
+      F.cameraDrafts.delete(cameraId); F.editedCamera = null; F.editorKey = null; F.editorVersion++;
+      $('cameraEditor').hidden = true; $('cameraEditor').replaceChildren(); closeFleetDialog();
+      await refreshSharedSettings(action);
+      if (!actionValid(action)) return;
+      const sourcesResponse = await request('/api/admin/camera-sources', {signal: action.controller.signal});
+      const sources = await sourcesResponse.json();
+      if (!actionValid(action)) return;
+      F.sourceRevision = sourcesResponse.headers.get('ETag'); F.sources = sources.items || [];
+      $('cameraSettingsError').hidden = true;
+      $('fleetUpdated').textContent = 'Камера ' + cameraId + ' удалена из активной сети. История сохранена; супервизор остановит обработчик.';
+    } catch (problem) {
+      if (actionValid(action) && problem.name !== 'AbortError') {errorBox($('deleteCameraError') ? 'deleteCameraError' : 'cameraSettingsError', (removed ? 'Камера удалена, но список не обновился. ' : '') + errorText(problem) + ' Загрузите сохранённый список перед следующими действиями.'); F.settingsRevision = null;}
+    } finally {F.actions.delete(action.controller); unlock('cameraSettingsError');}
   }
   async function refreshSharedSettings(action) {
     const response = await request('/api/settings', {signal: action.controller.signal}); const data = await response.json();
@@ -822,6 +872,11 @@
       // Keep the existing form: a separate unsaved source binding must survive metadata saves.
       F.cameraDrafts.delete(F.editorKey); F.editedCamera = cameraId; F.editorKey = cameraId; $('cameraEditId').readOnly = true;
       $('cameraEditor').querySelector('h3').textContent = 'Камера · ' + cameraId;
+      if (!$('deleteCamera')) {
+        const actions = $('cameraMetadataForm').querySelector('.actions');
+        actions.append(button('Зоны на реальном кадре', () => openZones(cameraId)));
+        const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);
+      }
       if (!$('cameraSourceForm')) {$('newCameraHint')?.remove(); renderSourceForm($('cameraEditor'), cameraId);}
       captureCameraDraft();
       $('cameraEditResult').textContent = 'Камера ' + cameraId + ' сохранена. ' + restartAdvice(result); $('cameraEditResult').hidden = false;
@@ -831,19 +886,21 @@
   async function saveCameraSource(event, cameraId) {
     event.preventDefault(); if (state.role !== 'admin' || !F.sourceRevision || F.settingsBusy) return;
     const editorVersion = F.editorVersion;
+    const direct = $('cameraSourceMode').value === 'direct';
+    const payload = direct ? {source_url: $('cameraSourceUrl').value} : {source_env: $('cameraSourceEnv').value.trim()};
+    $('cameraSourceUrl').value = '';
     const action = startAction(), unlock = lockSettings(action), save = $('saveCameraSource'); save.disabled = true; errorBox('cameraSourceError', ''); $('cameraSourceResult').hidden = true;
     try {
-      const sourceEnv = $('cameraSourceEnv').value.trim(); if (!/^[A-Z][A-Z0-9_]{0,119}_SOURCE$/.test(sourceEnv)) throw new Error('Введите только имя переменной, заканчивающееся на _SOURCE.');
-      const result = await jsonRequest('/api/admin/camera-sources/' + encodeURIComponent(cameraId), {method: 'PUT', headers: {'Content-Type': 'application/json', 'If-Match': F.sourceRevision}, body: JSON.stringify({source_env: sourceEnv}), signal: action.controller.signal});
+      if (!direct && !/^[A-Z][A-Z0-9_]{0,119}_SOURCE$/.test(payload.source_env)) throw new Error('Введите имя переменной, заканчивающееся на _SOURCE.');
+      const result = await jsonRequest('/api/admin/camera-sources/' + encodeURIComponent(cameraId), {method: 'PUT', headers: {'Content-Type': 'application/json', 'If-Match': F.sourceRevision}, body: JSON.stringify(payload), signal: action.controller.signal});
       const response = await request('/api/admin/camera-sources', {signal: action.controller.signal}); const data = await response.json(); if (!actionValid(action) || editorVersion !== F.editorVersion) return;
       F.sources = data.items || []; F.sourceRevision = response.headers.get('ETag');
       const source = F.sources.find(item => item.id === cameraId);
-      $('cameraSourceStatus').textContent = source?.configured ? 'Переменная окружения содержит источник. Подключение камеры ещё требует проверки обработчиком.' : 'Привязка сохранена, но значение источника ещё не задано в окружении сервера.';
-      $('cameraSourceResult').textContent = 'Камера ' + cameraId + ': сохранено имя переменной ' + sourceEnv + '. ' + restartAdvice({...result, affected_cameras: result.affected_cameras || [cameraId]}); $('cameraSourceResult').hidden = false;
-      // Source edits advance the shared config ETag; obtain new public metadata without replacing form drafts.
+      $('cameraSourceStatus').textContent = source?.configured ? 'Источник сохранён. Успешное подключение проверьте по состоянию камеры и её кадру.' : 'Привязка сохранена, но значение источника ещё не задано в окружении сервера.';
+      $('cameraSourceResult').textContent = 'Камера ' + cameraId + ': подключение сохранено. ' + restartAdvice({...result, affected_cameras: result.affected_cameras || [cameraId]}); $('cameraSourceResult').hidden = false;
       await refreshSharedSettings(action); captureCameraDraft();
-    } catch (problem) {if (actionValid(action) && editorVersion === F.editorVersion && problem.name !== 'AbortError') errorBox('cameraSourceError', errorText(problem) + ' Введённое имя осталось на экране. При конфликте загрузите сохранённую версию.');}
-    finally {F.actions.delete(action.controller); unlock(editorVersion === F.editorVersion ? 'cameraSourceError' : 'cameraSettingsError');}
+    } catch (problem) {if (actionValid(action) && editorVersion === F.editorVersion && problem.name !== 'AbortError') errorBox('cameraSourceError', errorText(problem) + (direct ? ' Поле адреса очищено. Обновите сохранённое состояние перед повторным вводом.' : ' Введённое имя осталось на экране. При конфликте загрузите сохранённую версию.'));}
+    finally {payload.source_url = undefined; F.actions.delete(action.controller); unlock(editorVersion === F.editorVersion ? 'cameraSourceError' : 'cameraSettingsError');}
   }
   async function saveProcessing(event) {
     event.preventDefault(); if (state.role !== 'admin' || !F.settingsRevision || F.settingsBusy) return;
@@ -866,7 +923,6 @@
     $('camerasFilter').addEventListener('submit', event => {event.preventDefault(); applyCameraFilters();});
     $('incidentsFilter').addEventListener('submit', event => {event.preventDefault(); applyIncidentFilters();});
     $('camerasRefresh').addEventListener('click', loadCameras);
-    $('mapTiles').addEventListener('change', toggleTiles); $('mapFit').addEventListener('click', fitMap);
     $('adminCameraFilter').addEventListener('submit', event => {event.preventDefault(); F.adminQuery = $('adminCameraQuery').value.trim().toLocaleLowerCase('ru-RU'); F.adminOffset = 0; renderAdminCameras();});
     $('newCamera').addEventListener('click', () => editCamera());
     $('notificationForm').addEventListener('submit', saveNotificationSettings);
@@ -891,8 +947,8 @@
     monitor.append(fields, node('p', 'Эти интервалы подавляют кратковременные сбои и определяют момент уведомления. Сохранение флага не запускает службу на сервере.', 'fleet-help'));
     form.insertBefore(monitor, $('processingError'));
   }
-  for (const view of ['cases', 'cameras', 'team', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
-  window.addEventListener('beforeunload', () => {stop(); closeFleetDialog(); F.map?.remove();});
+  for (const view of ['cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
+  window.addEventListener('beforeunload', () => {stop(); closeFleetDialog(); F.regionMap?.destroy();});
   window.FleetUI = {active: () => F.view !== 'journal', open: activate, invalidateNotifications: () => {F.notificationsStale = true;}, onLogin, onLogout, onJournalSwitch, renderReviewActions, renderServices};
   build();
 })();
