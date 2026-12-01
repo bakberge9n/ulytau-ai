@@ -1,0 +1,28 @@
+{
+  "input": "two Edge contexts, fake browser camera with distinguishable synthetic overlay",
+  "broker_version": "v1.21.4",
+  "video": "H264, WHIP to RTSP/TCP, loopback",
+  "rtsp_test_patch_bgr": [
+    [
+      0,
+      0,
+      254
+    ],
+    [
+      254,
+      0,
+      0
+    ],
+    [
+      254,
+      0,
+      0
+    ]
+  ],
+  "isolated_stop": true,
+  "audio_tracks": 0,
+  "tested_wire_transport": true,
+  "browser_loopback_flags": ["allow-loopback-in-peer-connection", "disable-features=WebRtcHideLocalIpsWithMdns"],
+  "untested": ["physical phones", "external ICE and TURN", "WHEP", "Yellow Line Guard CV worker"],
+  "finished": "2026-12-01T19:36:19Z"
+}
