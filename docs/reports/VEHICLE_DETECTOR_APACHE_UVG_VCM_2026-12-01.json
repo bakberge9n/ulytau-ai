@@ -1,0 +1,479 @@
+{
+  "purpose": "Evaluate Apache-2.0 vehicle detector candidates for the existing vehicle stage on Windows CPU",
+  "runtime": {
+    "cpu": "Intel Core i5-1235U",
+    "python": "3.12.3",
+    "onnxruntime": "1.32.0",
+    "opencv_python_headless": "5.1.0.95",
+    "torch": "2.14.1+cpu"
+  },
+  "annotations_source": "https://tie-ultravideo.rd.tuni.fi/UVG-VCM/index.html",
+  "evaluation_script_sha256": "09a342c66138923e9dbe11c979a74eeb11f66fad551a9ef99ee5c26846333d26",
+  "limitations": [
+    "Three short correlated foreign video clips, 20 sampled frames per clip. No proof of training-set independence.",
+    "Eligible vehicle localization only. No Kazakhstan plate accuracy, stopped-vehicle events, camera timing or end-to-end throughput measured.",
+    "CPU timings reflect this computer and software build. The measured slowdown is not a claim about quantized inference on other runtimes."
+  ],
+  "decision": "Neither candidate met the current TrafficLights precision for any predeclared threshold. Both were assessed on the two held-out clips at .35. No application detector change.",
+  "runs": {
+    "current": {
+      "commit": "58dcb34c5d299992f134bfa37147f51a0575101e",
+      "mode": "current",
+      "finished_at": "2026-12-01T15:36:43.313891+00:00",
+      "model_sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "candidate_publisher": "https://huggingface.co/opencv/object_detection_yolox/tree/78c368f74ce73ee28fc7a1be418a598c71b58b52",
+      "dataset": "UVG-VCM, Tampere University, CC BY 4.0",
+      "source_files": {
+        "TrafficLights/TrafficLights_annotations.json": "5468514acde169ac8d4da4ad57476422674c455ca0ac061b17cca9152c972c4b",
+        "TrafficLights/TrafficLights.mp4": "d392d246a36680cf6a3f9f646c7b6b1ae390c81affe506112edeb27c32c67c41",
+        "WinterDrive/WinterDrive.mp4": "17d2ba606e72e8552cdffc8613fc46858387e772d4c33266d400fa0a67a5d83a",
+        "WinterDrive/WinterDrive_annotations.json": "25d721a928ff385f0f23159fd7eb0e042e6dd569cc0ed367ddac5f2695cd9e5f",
+        "HighwayDrive/HighwayDrive.mp4": "6306019ccd4d55ce4fb32abb162e9ff09d9bdda02607f1df92d0dac566c269d5",
+        "HighwayDrive/HighwayDrive_annotations.json": "a12127770ac3f1ce9dacd7aad991efd66f6e5fa43621f37f226098704488985c"
+      },
+      "frame_stride": 30,
+      "model_cpu_threads": 2,
+      "rule": "Choose max eligible vehicle recall at TrafficLights precision >= current; ties higher confidence. If none, .35. Holdout settings fixed before evaluation.",
+      "matching": "Confidence-ordered one-to-one IoU>=.5. Primary class-agnostic among car/truck/bus/motorcycle; class-aware diagnostic also included.",
+      "latency_scope": "In-process detector preprocessing, CPU inference and postprocessing. Excludes decode, OCR and tracking.",
+      "selected_threshold": 0.35,
+      "clips": {
+        "TrafficLights": {
+          "frames": 20,
+          "median_ms": 48.55,
+          "p95_ms": 54.35,
+          "scores": {
+            "0.35": {
+              "ground_truth": 147,
+              "predictions": 109,
+              "matched": 99,
+              "missed": 48,
+              "unmatched_predictions": 10,
+              "recall_at_iou_0_5": 0.673469387755102,
+              "precision_at_iou_0_5": 0.908256880733945
+            }
+          },
+          "class_scores": {
+            "0.35": {
+              "ground_truth": 147,
+              "predictions": 109,
+              "matched": 92,
+              "missed": 55,
+              "unmatched_predictions": 17,
+              "recall_at_iou_0_5": 0.6258503401360545,
+              "precision_at_iou_0_5": 0.8440366972477065
+            }
+          }
+        },
+        "WinterDrive": {
+          "frames": 20,
+          "median_ms": 48.71,
+          "p95_ms": 55.34,
+          "scores": {
+            "0.35": {
+              "ground_truth": 156,
+              "predictions": 84,
+              "matched": 76,
+              "missed": 80,
+              "unmatched_predictions": 8,
+              "recall_at_iou_0_5": 0.48717948717948717,
+              "precision_at_iou_0_5": 0.9047619047619048
+            }
+          },
+          "class_scores": {
+            "0.35": {
+              "ground_truth": 156,
+              "predictions": 84,
+              "matched": 62,
+              "missed": 94,
+              "unmatched_predictions": 22,
+              "recall_at_iou_0_5": 0.3974358974358974,
+              "precision_at_iou_0_5": 0.7380952380952381
+            }
+          }
+        },
+        "HighwayDrive": {
+          "frames": 20,
+          "median_ms": 45.38,
+          "p95_ms": 55.11,
+          "scores": {
+            "0.35": {
+              "ground_truth": 180,
+              "predictions": 98,
+              "matched": 91,
+              "missed": 89,
+              "unmatched_predictions": 7,
+              "recall_at_iou_0_5": 0.5055555555555555,
+              "precision_at_iou_0_5": 0.9285714285714286
+            }
+          },
+          "class_scores": {
+            "0.35": {
+              "ground_truth": 180,
+              "predictions": 98,
+              "matched": 90,
+              "missed": 90,
+              "unmatched_predictions": 8,
+              "recall_at_iou_0_5": 0.5,
+              "precision_at_iou_0_5": 0.9183673469387755
+            }
+          }
+        }
+      }
+    },
+    "fp32": {
+      "commit": "58dcb34c5d299992f134bfa37147f51a0575101e",
+      "mode": "fp32",
+      "finished_at": "2026-12-01T15:37:25.121653+00:00",
+      "model_sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+      "candidate_publisher": "https://huggingface.co/opencv/object_detection_yolox/tree/78c368f74ce73ee28fc7a1be418a598c71b58b52",
+      "dataset": "UVG-VCM, Tampere University, CC BY 4.0",
+      "source_files": {
+        "TrafficLights/TrafficLights_annotations.json": "5468514acde169ac8d4da4ad57476422674c455ca0ac061b17cca9152c972c4b",
+        "TrafficLights/TrafficLights.mp4": "d392d246a36680cf6a3f9f646c7b6b1ae390c81affe506112edeb27c32c67c41",
+        "WinterDrive/WinterDrive.mp4": "17d2ba606e72e8552cdffc8613fc46858387e772d4c33266d400fa0a67a5d83a",
+        "WinterDrive/WinterDrive_annotations.json": "25d721a928ff385f0f23159fd7eb0e042e6dd569cc0ed367ddac5f2695cd9e5f",
+        "HighwayDrive/HighwayDrive.mp4": "6306019ccd4d55ce4fb32abb162e9ff09d9bdda02607f1df92d0dac566c269d5",
+        "HighwayDrive/HighwayDrive_annotations.json": "a12127770ac3f1ce9dacd7aad991efd66f6e5fa43621f37f226098704488985c"
+      },
+      "frame_stride": 30,
+      "model_cpu_threads": 2,
+      "rule": "Choose max eligible vehicle recall at TrafficLights precision >= current; ties higher confidence. If none, .35. Holdout settings fixed before evaluation.",
+      "matching": "Confidence-ordered one-to-one IoU>=.5. Primary class-agnostic among car/truck/bus/motorcycle; class-aware diagnostic also included.",
+      "latency_scope": "In-process detector preprocessing, CPU inference and postprocessing. Excludes decode, OCR and tracking.",
+      "selected_threshold": 0.35,
+      "clips": {
+        "TrafficLights": {
+          "frames": 20,
+          "median_ms": 177.97,
+          "p95_ms": 192.9,
+          "scores": {
+            "0.2": {
+              "ground_truth": 147,
+              "predictions": 147,
+              "matched": 108,
+              "missed": 39,
+              "unmatched_predictions": 39,
+              "recall_at_iou_0_5": 0.7346938775510204,
+              "precision_at_iou_0_5": 0.7346938775510204
+            },
+            "0.25": {
+              "ground_truth": 147,
+              "predictions": 139,
+              "matched": 105,
+              "missed": 42,
+              "unmatched_predictions": 34,
+              "recall_at_iou_0_5": 0.7142857142857143,
+              "precision_at_iou_0_5": 0.7553956834532374
+            },
+            "0.3": {
+              "ground_truth": 147,
+              "predictions": 128,
+              "matched": 104,
+              "missed": 43,
+              "unmatched_predictions": 24,
+              "recall_at_iou_0_5": 0.7074829931972789,
+              "precision_at_iou_0_5": 0.8125
+            },
+            "0.35": {
+              "ground_truth": 147,
+              "predictions": 120,
+              "matched": 100,
+              "missed": 47,
+              "unmatched_predictions": 20,
+              "recall_at_iou_0_5": 0.6802721088435374,
+              "precision_at_iou_0_5": 0.8333333333333334
+            },
+            "0.4": {
+              "ground_truth": 147,
+              "predictions": 114,
+              "matched": 98,
+              "missed": 49,
+              "unmatched_predictions": 16,
+              "recall_at_iou_0_5": 0.6666666666666666,
+              "precision_at_iou_0_5": 0.8596491228070176
+            }
+          },
+          "class_scores": {
+            "0.2": {
+              "ground_truth": 147,
+              "predictions": 147,
+              "matched": 103,
+              "missed": 44,
+              "unmatched_predictions": 44,
+              "recall_at_iou_0_5": 0.7006802721088435,
+              "precision_at_iou_0_5": 0.7006802721088435
+            },
+            "0.25": {
+              "ground_truth": 147,
+              "predictions": 139,
+              "matched": 101,
+              "missed": 46,
+              "unmatched_predictions": 38,
+              "recall_at_iou_0_5": 0.6870748299319728,
+              "precision_at_iou_0_5": 0.7266187050359713
+            },
+            "0.3": {
+              "ground_truth": 147,
+              "predictions": 128,
+              "matched": 99,
+              "missed": 48,
+              "unmatched_predictions": 29,
+              "recall_at_iou_0_5": 0.673469387755102,
+              "precision_at_iou_0_5": 0.7734375
+            },
+            "0.35": {
+              "ground_truth": 147,
+              "predictions": 120,
+              "matched": 93,
+              "missed": 54,
+              "unmatched_predictions": 27,
+              "recall_at_iou_0_5": 0.6326530612244898,
+              "precision_at_iou_0_5": 0.775
+            },
+            "0.4": {
+              "ground_truth": 147,
+              "predictions": 114,
+              "matched": 90,
+              "missed": 57,
+              "unmatched_predictions": 24,
+              "recall_at_iou_0_5": 0.6122448979591837,
+              "precision_at_iou_0_5": 0.7894736842105263
+            }
+          }
+        },
+        "WinterDrive": {
+          "frames": 20,
+          "median_ms": 181.03,
+          "p95_ms": 187.24,
+          "scores": {
+            "0.35": {
+              "ground_truth": 156,
+              "predictions": 81,
+              "matched": 74,
+              "missed": 82,
+              "unmatched_predictions": 7,
+              "recall_at_iou_0_5": 0.47435897435897434,
+              "precision_at_iou_0_5": 0.9135802469135802
+            }
+          },
+          "class_scores": {
+            "0.35": {
+              "ground_truth": 156,
+              "predictions": 81,
+              "matched": 60,
+              "missed": 96,
+              "unmatched_predictions": 21,
+              "recall_at_iou_0_5": 0.38461538461538464,
+              "precision_at_iou_0_5": 0.7407407407407407
+            }
+          }
+        },
+        "HighwayDrive": {
+          "frames": 20,
+          "median_ms": 175.14,
+          "p95_ms": 182.42,
+          "scores": {
+            "0.35": {
+              "ground_truth": 180,
+              "predictions": 98,
+              "matched": 97,
+              "missed": 83,
+              "unmatched_predictions": 1,
+              "recall_at_iou_0_5": 0.5388888888888889,
+              "precision_at_iou_0_5": 0.9897959183673469
+            }
+          },
+          "class_scores": {
+            "0.35": {
+              "ground_truth": 180,
+              "predictions": 98,
+              "matched": 94,
+              "missed": 86,
+              "unmatched_predictions": 4,
+              "recall_at_iou_0_5": 0.5222222222222223,
+              "precision_at_iou_0_5": 0.9591836734693877
+            }
+          }
+        }
+      }
+    },
+    "int8": {
+      "commit": "58dcb34c5d299992f134bfa37147f51a0575101e",
+      "mode": "int8",
+      "finished_at": "2026-12-01T15:40:35.835074+00:00",
+      "model_sha256": "01a3b0f400b30bc1e45230e991b2e499ab42622485a330021947333fbaf03935",
+      "candidate_publisher": "https://huggingface.co/opencv/object_detection_yolox/tree/78c368f74ce73ee28fc7a1be418a598c71b58b52",
+      "dataset": "UVG-VCM, Tampere University, CC BY 4.0",
+      "source_files": {
+        "TrafficLights/TrafficLights_annotations.json": "5468514acde169ac8d4da4ad57476422674c455ca0ac061b17cca9152c972c4b",
+        "TrafficLights/TrafficLights.mp4": "d392d246a36680cf6a3f9f646c7b6b1ae390c81affe506112edeb27c32c67c41",
+        "WinterDrive/WinterDrive.mp4": "17d2ba606e72e8552cdffc8613fc46858387e772d4c33266d400fa0a67a5d83a",
+        "WinterDrive/WinterDrive_annotations.json": "25d721a928ff385f0f23159fd7eb0e042e6dd569cc0ed367ddac5f2695cd9e5f",
+        "HighwayDrive/HighwayDrive.mp4": "6306019ccd4d55ce4fb32abb162e9ff09d9bdda02607f1df92d0dac566c269d5",
+        "HighwayDrive/HighwayDrive_annotations.json": "a12127770ac3f1ce9dacd7aad991efd66f6e5fa43621f37f226098704488985c"
+      },
+      "frame_stride": 30,
+      "model_cpu_threads": 2,
+      "rule": "Choose max eligible vehicle recall at TrafficLights precision >= current; ties higher confidence. If none, .35. Holdout settings fixed before evaluation.",
+      "matching": "Confidence-ordered one-to-one IoU>=.5. Primary class-agnostic among car/truck/bus/motorcycle; class-aware diagnostic also included.",
+      "latency_scope": "In-process detector preprocessing, CPU inference and postprocessing. Excludes decode, OCR and tracking.",
+      "selected_threshold": 0.35,
+      "clips": {
+        "TrafficLights": {
+          "frames": 20,
+          "median_ms": 2301.32,
+          "p95_ms": 2865.19,
+          "scores": {
+            "0.2": {
+              "ground_truth": 147,
+              "predictions": 148,
+              "matched": 107,
+              "missed": 40,
+              "unmatched_predictions": 41,
+              "recall_at_iou_0_5": 0.7278911564625851,
+              "precision_at_iou_0_5": 0.722972972972973
+            },
+            "0.25": {
+              "ground_truth": 147,
+              "predictions": 140,
+              "matched": 106,
+              "missed": 41,
+              "unmatched_predictions": 34,
+              "recall_at_iou_0_5": 0.7210884353741497,
+              "precision_at_iou_0_5": 0.7571428571428571
+            },
+            "0.3": {
+              "ground_truth": 147,
+              "predictions": 132,
+              "matched": 104,
+              "missed": 43,
+              "unmatched_predictions": 28,
+              "recall_at_iou_0_5": 0.7074829931972789,
+              "precision_at_iou_0_5": 0.7878787878787878
+            },
+            "0.35": {
+              "ground_truth": 147,
+              "predictions": 126,
+              "matched": 102,
+              "missed": 45,
+              "unmatched_predictions": 24,
+              "recall_at_iou_0_5": 0.6938775510204082,
+              "precision_at_iou_0_5": 0.8095238095238095
+            },
+            "0.4": {
+              "ground_truth": 147,
+              "predictions": 116,
+              "matched": 98,
+              "missed": 49,
+              "unmatched_predictions": 18,
+              "recall_at_iou_0_5": 0.6666666666666666,
+              "precision_at_iou_0_5": 0.8448275862068966
+            }
+          },
+          "class_scores": {
+            "0.2": {
+              "ground_truth": 147,
+              "predictions": 148,
+              "matched": 102,
+              "missed": 45,
+              "unmatched_predictions": 46,
+              "recall_at_iou_0_5": 0.6938775510204082,
+              "precision_at_iou_0_5": 0.6891891891891891
+            },
+            "0.25": {
+              "ground_truth": 147,
+              "predictions": 140,
+              "matched": 101,
+              "missed": 46,
+              "unmatched_predictions": 39,
+              "recall_at_iou_0_5": 0.6870748299319728,
+              "precision_at_iou_0_5": 0.7214285714285714
+            },
+            "0.3": {
+              "ground_truth": 147,
+              "predictions": 132,
+              "matched": 100,
+              "missed": 47,
+              "unmatched_predictions": 32,
+              "recall_at_iou_0_5": 0.6802721088435374,
+              "precision_at_iou_0_5": 0.7575757575757576
+            },
+            "0.35": {
+              "ground_truth": 147,
+              "predictions": 126,
+              "matched": 97,
+              "missed": 50,
+              "unmatched_predictions": 29,
+              "recall_at_iou_0_5": 0.6598639455782312,
+              "precision_at_iou_0_5": 0.7698412698412699
+            },
+            "0.4": {
+              "ground_truth": 147,
+              "predictions": 116,
+              "matched": 92,
+              "missed": 55,
+              "unmatched_predictions": 24,
+              "recall_at_iou_0_5": 0.6258503401360545,
+              "precision_at_iou_0_5": 0.7931034482758621
+            }
+          }
+        },
+        "WinterDrive": {
+          "frames": 20,
+          "median_ms": 2342.28,
+          "p95_ms": 2932.35,
+          "scores": {
+            "0.35": {
+              "ground_truth": 156,
+              "predictions": 80,
+              "matched": 74,
+              "missed": 82,
+              "unmatched_predictions": 6,
+              "recall_at_iou_0_5": 0.47435897435897434,
+              "precision_at_iou_0_5": 0.925
+            }
+          },
+          "class_scores": {
+            "0.35": {
+              "ground_truth": 156,
+              "predictions": 80,
+              "matched": 58,
+              "missed": 98,
+              "unmatched_predictions": 22,
+              "recall_at_iou_0_5": 0.3717948717948718,
+              "precision_at_iou_0_5": 0.725
+            }
+          }
+        },
+        "HighwayDrive": {
+          "frames": 20,
+          "median_ms": 2749.98,
+          "p95_ms": 3019.35,
+          "scores": {
+            "0.35": {
+              "ground_truth": 180,
+              "predictions": 100,
+              "matched": 96,
+              "missed": 84,
+              "unmatched_predictions": 4,
+              "recall_at_iou_0_5": 0.5333333333333333,
+              "precision_at_iou_0_5": 0.96
+            }
+          },
+          "class_scores": {
+            "0.35": {
+              "ground_truth": 180,
+              "predictions": 100,
+              "matched": 95,
+              "missed": 85,
+              "unmatched_predictions": 5,
+              "recall_at_iou_0_5": 0.5277777777777778,
+              "precision_at_iou_0_5": 0.95
+            }
+          }
+        }
+      }
+    }
+  }
+}
