@@ -463,6 +463,48 @@ def test_defense_preflight_requires_operator_origin(app_state, tmp_path, monkeyp
     assert next(item for item in result['checks'] if item['check'] == 'operator_url')['ok'] is expected
 
 
+@pytest.mark.parametrize('enabled, origin, web_port, expected', [
+    ('0', 'https://guard.example', '8889', False),
+    ('1', 'http://guard.example', '8889', False),
+    ('1', 'https://guard.example', '8554', False),
+    ('1', 'https://guard.example', '8889', True),
+])
+def test_preflight_requires_enabled_phone_settings(tmp_path, monkeypatch, enabled, origin, web_port, expected):
+    from scripts.preflight import inspect
+
+    monkeypatch.setenv('ULYTAU_RUNTIME', str(tmp_path / 'runtime'))
+    monkeypatch.setenv('ULYTAU_PHONE_ENABLED', enabled)
+    monkeypatch.setenv('ULYTAU_PUBLIC_URL', origin)
+    monkeypatch.setenv('ULYTAU_PHONE_WEBRTC_PORT', web_port)
+    monkeypatch.setenv('ULYTAU_PHONE_RTSP_PORT', '8554')
+
+    result = inspect(require_phone_cameras=True)
+    checks = {item['check']: item['ok'] for item in result['checks']}
+    assert checks['phone_configuration'] is expected
+    assert ('phone_camera_sources' in checks) is expected
+    assert result['ok'] is expected and not result['camera_connection_tested']
+
+
+def test_preflight_detects_stale_registered_phone_rtsp_port(app_state, tmp_path, monkeypatch):
+    from backend.app import phone_media
+    from scripts.preflight import inspect
+
+    monkeypatch.setenv('ULYTAU_RUNTIME', str(tmp_path / 'runtime'))
+    monkeypatch.setenv('ULYTAU_PHONE_ENABLED', '1')
+    monkeypatch.setenv('ULYTAU_PUBLIC_URL', 'https://guard.example')
+    monkeypatch.setenv('ULYTAU_PHONE_WEBRTC_PORT', '8889')
+    monkeypatch.setenv('ULYTAU_PHONE_RTSP_PORT', '8554')
+    phone_media.create_invite('operator', 'Phone acceptance camera')
+    assert inspect(require_phone_cameras=True)['ok']
+
+    monkeypatch.setenv('ULYTAU_PHONE_RTSP_PORT', '8555')
+    result = inspect(require_phone_cameras=True)
+    assert not result['ok']
+    assert {item['check'] for item in result['checks'] if not item['ok']} == {'phone_camera_sources'}
+    assert 'rtsp://' not in json.dumps(result)
+    assert not result['camera_connection_tested']
+
+
 @pytest.mark.parametrize('evidence_free_mib, expected', [(1024, True), (1023, False), (None, False)])
 def test_preflight_checks_evidence_disk_separately_from_database(app_state, tmp_path, monkeypatch,
                                                                evidence_free_mib, expected):

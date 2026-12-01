@@ -33,6 +33,9 @@ class PhoneSettings:
     web_port: int
     rtsp_port: int
 
+    def rtsp_source(self, camera_id: str) -> str:
+        return f"rtsp://127.0.0.1:{self.rtsp_port}/{camera_id}"
+
 
 def settings() -> PhoneSettings | None:
     if os.environ.get("ULYTAU_PHONE_ENABLED") != "1":
@@ -74,7 +77,7 @@ def create_invite(actor: str, name: str) -> phone_pairing.Invitation:
         raw.setdefault("cameras", []).append({
             "id": camera_id, "address": name, "role": "yellow_line", "fps_process": 2,
             "enabled": True, "monitoring_enabled": False, "phone": True,
-            "stream_url": f"rtsp://127.0.0.1:{cfg.rtsp_port}/{camera_id}",
+            "stream_url": cfg.rtsp_source(camera_id),
         })
 
     try:

@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def inspect(*, camera_id: str | None = None, cv: bool = False, require_live: bool = False,
             preview_only: bool = False, require_public_url: bool = False,
-            require_violation_notifications: bool = False) -> dict:
+            require_violation_notifications: bool = False, require_phone_cameras: bool = False) -> dict:
     from backend.app import auth, config, monitoring, runtime
     checks = []
 
@@ -77,6 +77,27 @@ def inspect(*, camera_id: str | None = None, cv: bool = False, require_live: boo
         origin = urlsplit(public_base_url(remote=True))
         check('operator_url', origin.scheme == 'https' and not origin.path,
               'Set ULYTAU_PUBLIC_URL to the operator-facing HTTPS origin. Verify reachability on the phone separately.')
+    if require_phone_cameras:
+        from backend.app import phone_media
+
+        try:
+            phone = phone_media.settings()
+        except phone_media.MediaError:
+            check('phone_configuration', False, 'Invalid phone HTTPS origin or loopback media ports')
+        else:
+            check('phone_configuration', phone is not None, 'Phone publishing is enabled with a valid HTTPS origin and media ports'
+                  if phone is not None else 'Set ULYTAU_PHONE_ENABLED=1 to enable phone publishing')
+            if phone is not None:
+                try:
+                    cameras = phone_media.phone_cameras()
+                    mismatches = sum(
+                        camera.get('stream_url') != phone.rtsp_source(cid)
+                        for cid, camera in cameras.items()
+                    )
+                    check('phone_camera_sources', mismatches == 0,
+                          f'{len(cameras)} phone sources checked, {mismatches} differ from the configured RTSP endpoint')
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                    check('phone_camera_sources', False, 'Cannot verify the registered phone sources')
     if camera_id:
         try:
             from backend.worker import resolve_camera, _is_live_source
@@ -153,12 +174,15 @@ def main():
     ap.add_argument('--preview-only', action='store_true')
     ap.add_argument('--require-public-url', action='store_true')
     ap.add_argument('--require-violation-notifications', action='store_true')
+    ap.add_argument('--require-phone-cameras', action='store_true',
+                    help='Check phone configuration and registered loopback RTSP sources without opening streams')
     args = ap.parse_args()
     if (args.require_live_source or args.preview_only) and not args.camera:
         ap.error('--require-live-source and --preview-only require --camera')
     result = inspect(camera_id=args.camera, cv=args.cv, require_live=args.require_live_source,
                      preview_only=args.preview_only, require_public_url=args.require_public_url,
-                     require_violation_notifications=args.require_violation_notifications)
+                     require_violation_notifications=args.require_violation_notifications,
+                     require_phone_cameras=args.require_phone_cameras)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     raise SystemExit(0 if result['ok'] else 2)
 
