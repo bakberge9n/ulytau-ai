@@ -61,6 +61,7 @@
         <div><div id="caseSummary" class="fleet-toolbar muted small" aria-live="polite"></div><div id="caseList" class="case-grid"></div><section id="caseAttention" hidden><h3 style="margin:20px 0 12px">Материалы требуют внимания</h3><p class="fleet-help fleet-panel-note">Подтверждённые ранее материалы сейчас не удалось проверить целиком. Они не представлены как готовые карточки.</p><div id="caseAttentionList" class="case-grid"></div></section><div id="casePager" class="fleet-pager"></div></div>
       </div>
       <div id="camerasView" class="fleet-stack" hidden>
+        <div class="actions"><button id="openPhoneCameras" class="btn" type="button">+ Добавить камеру</button></div>
         <section class="card"><div class="card-body">
           <div class="fleet-toolbar"><div><h2>Состояние сети камер</h2><p id="monitorStatus" class="fleet-help">Состояние службы мониторинга ещё не получено.</p></div><button id="camerasRefresh" class="btn secondary small" type="button">Обновить</button></div>
           <div id="fleetServiceSummary" class="fleet-service-grid fleet-panel-note"></div><form id="camerasFilter"><div class="fleet-controls">
@@ -485,6 +486,7 @@
     card.append(node('p', `Материалы: ${number(counts.confirmed_open)} подтверждённых неустранённых; ${number(counts.review_pending)} ждут сотрудника; ${number(counts.fixed)} машинных фиксаций за всё время.`, 'fleet-help'));
     card.append(node('p', validCoordinate(camera) ? 'Координаты: ' + camera.latitude.toFixed(5) + ', ' + camera.longitude.toFixed(5) : 'Координаты не заданы. На карте эта камера не отображается.', 'camera-preview-state'));
     const actions = node('div', null, 'actions');
+    if (camera.phone) actions.append(button('Смотреть трансляцию', () => openPhoneCameras(camera.id)));
     actions.append(button('Кадр камеры', () => openCameraFrame(camera.id)), button('Журнал камеры', () => cameraJournal(camera)), button('Материалы', () => cameraCases(camera.id)));
     if (validCoordinate(camera)) actions.append(button('На карте', () => {F.regionMap?.showCamera(camera.id); $('fleetMap')?.scrollIntoView({behavior: 'smooth', block: 'center'});}, 'btn secondary small'));
     const incidents = button('История сбоев', () => showCameraIncidents(camera.id));
@@ -492,7 +494,22 @@
     if (state.role === 'admin') {const zones = button('Зоны на кадре', () => openZones(camera.id)); zones.dataset.fleetEditZones = camera.id; actions.append(zones, button('Настроить камеру', () => openCameraSettings(camera.id)));}
     card.append(actions); return card;
   }
-  function cameraJournal(camera) {switchModule(camera.role === 'parking' ? 'parking' : 'yellow'); $('filterForm').reset(); $('cameraFilter').value = camera.id; applyFilters();}
+  function cameraJournal(camera) {
+    switchModule(camera.role === 'parking' ? 'parking' : 'yellow');
+    $('filterForm').reset();
+    const filter = $('cameraFilter');
+    if (!Array.from(filter.options).some(option => option.value === camera.id)) {
+      const option = document.createElement('option');
+      option.value = camera.id;
+      option.textContent = camera.address || camera.id;
+      filter.append(option);
+    }
+    filter.value = camera.id;
+    applyFilters();
+  }
+  function openPhoneCameras(cameraId = null) {
+    window.PhoneConsole?.open(cameraId, id => cameraJournal({id, role: 'yellow_line'}));
+  }
   function cameraCases(cameraId) {activate('cases'); $('caseMode').value = 'current'; $('caseQuery').value = ''; $('caseFrom').value = ''; $('caseTo').value = ''; $('caseCamera').value = cameraId; caseModeChanged();}
   function showCameraIncidents(cameraId) {
     if (dialog.open) closeFleetDialog();
@@ -583,7 +600,8 @@
     if (!window.RegionMapUI) {$('regionalMapHost').replaceChildren(node('p', 'Модуль карты не загрузился. Список камер остаётся доступен.', 'error-box')); return;}
     F.regionMap = RegionMapUI.create($('regionalMapHost'), {
       canManage: () => state.role === 'admin', onCases: cameraCases,
-      onFrame: openCameraFrame, onEdit: (id, point) => openCameraSettings(id, point),
+      onFrame: id => F.regionMap?.camera(id)?.phone ? openPhoneCameras(id) : openCameraFrame(id),
+      onEdit: (id, point) => openCameraSettings(id, point),
       onIncident: openIncident,
       onCreateAt: point => openCameraSettings(null, point), onRefresh: loadCameras
     });
@@ -1082,6 +1100,7 @@
     });
     $('incidentsFilter').addEventListener('submit', event => {event.preventDefault(); applyIncidentFilters();});
     $('camerasRefresh').addEventListener('click', loadCameras);
+    $('openPhoneCameras').addEventListener('click', () => openPhoneCameras());
     $('adminCameraFilter').addEventListener('submit', event => {event.preventDefault(); F.adminQuery = $('adminCameraQuery').value.trim().toLocaleLowerCase('ru-RU'); F.adminOffset = 0; renderAdminCameras();});
     $('newCamera').addEventListener('click', () => editCamera());
     $('notificationForm').addEventListener('submit', saveNotificationSettings);

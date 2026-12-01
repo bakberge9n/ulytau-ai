@@ -123,6 +123,7 @@ function cancelRequests(){clearTimeout(state.timer);state.timer=null;state.reque
 function revokeImages(){for(const url of state.objectUrls)URL.revokeObjectURL(url);state.objectUrls=[];}
 function closeCard(clearRoute=true){if(clearRoute&&/^#\/(violations|parkings)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
 function logout(message=''){
+  window.PhoneConsole?.close();
   state.sessionId++;state.loginController?.abort();state.loginController=null;$('loginButton').disabled=false;$('loginButton').textContent='Войти';
   $('visitArchive').open=false;clearVisitArchive();
   window.FleetUI?.onLogout();
@@ -437,6 +438,9 @@ window.addEventListener('beforeunload',()=>{cancelRequests();revokeImages();clos
 </script>
 <script src="/app/vendor/leaflet-1.9.4/leaflet.js"></script>
 <script src="/app/region-map.js"></script>
+<link rel="stylesheet" href="/app/phone.css">
+<script src="/app/phone-rtc.js"></script>
+<script src="/app/phone-console.js"></script>
 <script src="/app/fleet.js"></script>
 <script src="/app/team.js"></script>
 <script src="/app/accounts.js"></script>

@@ -1,0 +1,119 @@
+(() => {
+  'use strict';
+  const get = id => document.getElementById('phone-' + id);
+  const key = 'ylg-phone-device-v1';
+  const status = text => {get('status').textContent = text;};
+  let device, stream, session, abort, wake, requested = false, reconnect, failures = 0;
+  function controls() {
+    get('permission').disabled = !device || requested;
+    get('lens').disabled = !device || requested;
+    get('start').disabled = !stream || requested;
+    get('stop').disabled = !requested && !stream;
+  }
+  function save() {
+    try {localStorage.setItem(key, JSON.stringify(device));} catch {}
+  }
+  function retry() {
+    clearTimeout(reconnect);
+    if (!requested) return;
+    status('Связь потеряна. Восстанавливаем соединение…');
+    reconnect = setTimeout(start, Math.min(10000, 1200 * (2 ** Math.min(4, failures++))));
+  }
+  async function camera() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      status('Для камеры нужен защищённый HTTPS-адрес и современный браузер.');
+      return;
+    }
+    get('permission').disabled = true;
+    stream?.getTracks().forEach(track => track.stop());
+    stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {
+        facingMode: {ideal: get('lens').value}, width: {ideal: 1280, max: 1280},
+        height: {ideal: 720, max: 720}, frameRate: {ideal: 15, max: 15},
+      }});
+      get('preview').srcObject = stream;
+      status('Камера готова. Начните трансляцию.');
+    } catch (error) {
+      status(error.name === 'NotAllowedError' ? 'Разрешите камеру в настройках браузера и повторите.' :
+        'Камера недоступна. Проверьте объектив и разрешения.');
+    } finally {controls();}
+  }
+  async function start() {
+    if (!stream || !navigator.onLine) {retry(); return;}
+    requested = true;
+    controls();
+    status('Подключаем видеопоток…');
+    try {
+      await session?.close();
+      if (device.session) {
+        await PhoneRTC.remove(device.session, device.token);
+        delete device.session;
+        save();
+      }
+      if (!requested) return;
+      abort = new AbortController();
+      session = await PhoneRTC.connect({id: device.camera_id, token: device.token,
+        track: stream.getVideoTracks()[0], signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20000)]),
+        onState: state => {
+          if (!requested) return;
+          if (state === 'connected') {
+            clearTimeout(reconnect); failures = 0; status('LIVE · Трансляция идёт');
+          } else if (['failed', 'disconnected'].includes(state)) retry();
+        }});
+      device.session = session.location;
+      save();
+      if ('wakeLock' in navigator && document.visibilityState === 'visible' && !wake?.released && !wake) {
+        wake = await navigator.wakeLock.request('screen').catch(() => null);
+      }
+    } catch (error) {
+      if (error.status === 401 || error.status === 404) {
+        await stop(false);
+        status('Подключение отозвано. Отсканируйте новый QR-код.');
+      } else if (requested) retry();
+    }
+  }
+  async function stop(show = true) {
+    requested = false;
+    clearTimeout(reconnect);
+    abort?.abort();
+    stream?.getTracks().forEach(track => track.stop());
+    stream = null;
+    get('preview').srcObject = null;
+    const closing = session?.close().then(() => true, () => false);
+    await wake?.release().catch(() => {});
+    wake = null;
+    const closed = await closing;
+    session = null;
+    if (closed && device) {delete device.session; save();}
+    if (show) status('Трансляция остановлена.');
+    controls();
+  }
+  async function init() {
+    const invitation = location.hash.slice(1);
+    if (invitation) history.replaceState(null, '', location.pathname);
+    try {
+      if (invitation) {
+        const response = await PhoneRTC.checked(await fetch('/api/phone-cameras/claim', {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token: invitation}),
+        }));
+        device = await response.json();
+        save();
+      } else {
+        device = JSON.parse(localStorage.getItem(key) || 'null');
+      }
+      if (!device) {status('Откройте ссылку из QR-кода в разделе «Камеры и карта».'); return;}
+      get('camera').textContent = 'Камера ' + device.camera_id;
+      status('Разрешите доступ к камере.');
+      controls();
+    } catch (error) {status(error.message);}
+  }
+  get('permission').onclick = camera;
+  get('lens').onchange = () => {if (stream) camera();};
+  get('start').onclick = () => {requested = true; start();};
+  get('stop').onclick = () => stop();
+  addEventListener('offline', () => {if (requested) status('Нет сети. Ожидаем восстановления…');});
+  addEventListener('online', () => {if (requested) retry();});
+  addEventListener('pagehide', () => {stop(false);});
+  init();
+})();

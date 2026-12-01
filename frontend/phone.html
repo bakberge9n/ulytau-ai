@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Камера · Yellow Line Guard</title>
+  <link rel="stylesheet" href="/app/phone.css">
+  <script defer src="/app/phone-rtc.js"></script>
+  <script defer src="/app/phone.js"></script>
+</head>
+<body class="phone-publisher">
+  <main>
+    <h1>Yellow Line Guard</h1>
+    <p id="phone-camera">Подключение камеры</p>
+    <video id="phone-preview" autoplay muted playsinline aria-label="Предпросмотр камеры"></video>
+    <label for="phone-lens">Объектив</label>
+    <select id="phone-lens"><option value="environment">Основная камера</option><option value="user">Фронтальная камера</option></select>
+    <button id="phone-permission" type="button" disabled>Разрешить доступ к камере</button>
+    <button id="phone-start" type="button" disabled>Начать трансляцию</button>
+    <button id="phone-stop" type="button" disabled>Остановить трансляцию</button>
+    <p id="phone-status" role="status" aria-live="polite">Проверяем приглашение…</p>
+    <p class="phone-help">Держите страницу открытой и экран активным. Микрофон выключен.</p>
+  </main>
+</body>
+</html>

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import logging
+import sqlite3
 import time
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -12,6 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator, model_validator
+from starlette.concurrency import run_in_threadpool
 
 from . import accounts, auth, cases, config, db, evidence, monitoring, reports, runtime, team
 from .learning import active_learning
@@ -20,13 +24,30 @@ from .notify import telegram_binding
 from .notify import settings as notification_routes
 from .notify.settings import NotificationSettings, WhatsAppSettings, export_admin_settings
 from .geometry import validate_polygon
+from . import phone_media
+from .phone_routes import build_router as build_phone_router
 
 
 @asynccontextmanager
 async def lifespan(app):
     auth.validate_configuration()
     db.conn()
-    yield
+    async def media_cleanup():
+        while True:
+            await asyncio.sleep(10)
+            try:
+                await run_in_threadpool(phone_media.reap)
+            except (phone_media.MediaError, OSError, sqlite3.Error):
+                logging.warning("Phone media cleanup is temporarily unavailable")
+
+    cleanup = asyncio.create_task(media_cleanup()) if os.environ.get("ULYTAU_PHONE_ENABLED") == "1" else None
+    try:
+        yield
+    finally:
+        if cleanup:
+            cleanup.cancel()
+            with suppress(asyncio.CancelledError):
+                await cleanup
 
 
 app = FastAPI(title="Ulytau AI Hub API", version="1.4.0-rc1", lifespan=lifespan)
@@ -77,6 +98,9 @@ def require_inspector(user=Depends(require_user)):
     if user.get("role") not in ("inspector", "admin"):
         raise HTTPException(403, "Требуется роль проверяющего сотрудника или администратора")
     return user
+
+
+app.include_router(build_phone_router(require_user, require_operator))
 
 
 class LoginIn(BaseModel):
@@ -560,7 +584,9 @@ def build_camera_inventory(*, limit: int | None, offset: int = 0,
     kinds = monitoring.configured_source_kinds(raw)
     services = monitoring.service_statuses(now=now)
     monitor = services["monitor"]
-    cameras = sorted([dict(camera, configured_source_kind=kinds[camera["id"]])
+    phone_ids = {camera["id"] for camera in raw.get("cameras", []) if camera.get("phone") is True}
+    cameras = sorted([dict(camera, configured_source_kind=kinds[camera["id"]],
+                           **({"phone": True} if camera["id"] in phone_ids else {}))
                       for camera in config.public_settings(raw=raw).get("cameras", [])
                       if not q or q.casefold() in (camera["id"] + " " + camera.get("address", "")).casefold()],
                      key=lambda camera: camera["id"])
@@ -612,7 +638,7 @@ def build_camera_inventory(*, limit: int | None, offset: int = 0,
 def map_cameras(user=Depends(require_user)):
     fleet = build_camera_inventory(limit=None)
     fields = ('id', 'address', 'role', 'latitude', 'longitude', 'enabled',
-              'monitoring_enabled', 'maintenance', 'health', 'event_counts')
+              'monitoring_enabled', 'maintenance', 'health', 'event_counts', 'phone')
     items = [{key: camera.get(key) for key in fields} for camera in fleet['items']]
     return {'items': items, 'total': len(items),
             'located_count': sum(camera['latitude'] is not None and camera['longitude'] is not None
@@ -716,6 +742,10 @@ def put_settings(payload: SettingsPatch, response: Response, if_match: str | Non
     try:
         before = config.raw_settings()
         patch = {key: value for key, value in payload.model_dump(exclude_unset=True).items() if value is not None}
+        if "cameras" in patch:
+            submitted = {camera["id"] for camera in patch["cameras"]}
+            if any(camera.get("phone") is True and camera["id"] not in submitted for camera in before.get("cameras", [])):
+                raise HTTPException(422, "Удалите телефон отдельной командой удаления камеры")
         for section in ("yellow_line", "parking"):
             if section in patch:
                 patch[section] = {key: value for key, value in patch[section].items() if value is not None}
@@ -952,6 +982,8 @@ def camera_sources(response: Response, user=Depends(require_admin)):
 def set_camera_source(camera_id: str, payload: CameraSourceIn, response: Response,
                       if_match: str | None = Header(default=None), user=Depends(require_admin)):
     revision = required_revision(if_match)
+    if camera_id in phone_media.phone_cameras():
+        raise HTTPException(422, "Источник смартфона привязан к его QR-подключению")
     try:
         if payload.source_url is not None:
             revision = config.save_private_source(camera_id, payload.source_url.get_secret_value(), revision, user['sub'])
@@ -972,7 +1004,14 @@ def remove_camera(camera_id: str, response: Response,
                   if_match: str | None = Header(default=None), user=Depends(require_admin)):
     revision = required_revision(if_match)
     try:
+        if camera_id in phone_media.phone_cameras():
+            _, current = config.raw_settings_snapshot()
+            if revision != current:
+                raise HTTPException(412, "Сначала обновите настройки")
+            phone_media.disconnect(camera_id)
         result, revision = config.delete_camera(camera_id, revision, user['sub'])
+    except phone_media.MediaError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
     except config.SettingsConflict as exc:
         raise HTTPException(412, str(exc)) from None
     except KeyError:

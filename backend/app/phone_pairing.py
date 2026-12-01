@@ -84,6 +84,11 @@ def authorized(camera_id: str, device: str) -> bool:
         """, (camera_id, _digest("device", device))).fetchone() is not None
 
 
+def paired_camera_ids() -> set[str]:
+    return {row["camera_id"] for row in db.query(
+        "SELECT camera_id FROM phone_pairings WHERE claimed_t IS NOT NULL AND revoked_t IS NULL")}
+
+
 def revoke(camera_id: str) -> bool:
     with db.conn() as connection:
         return connection.execute("""

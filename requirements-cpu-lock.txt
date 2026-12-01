@@ -3,6 +3,7 @@
 # This file is a version lock, not a hash-locked wheel supply-chain manifest.
 # Other OS/architectures require their own compatibility run.
 --extra-index-url https://download.pytorch.org/whl/cpu
+qrcode==8.2
 
 annotated-doc==0.0.7
 annotated-types==0.8.0

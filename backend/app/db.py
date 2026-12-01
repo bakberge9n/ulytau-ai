@@ -110,6 +110,15 @@ CREATE TABLE IF NOT EXISTS phone_pairings(
   revoked_t REAL
 );
 CREATE INDEX IF NOT EXISTS idx_phone_pairings_issued ON phone_pairings(issued_by, created_t);
+CREATE TABLE IF NOT EXISTS phone_media_sessions(
+  id TEXT PRIMARY KEY,
+  camera_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('whip','whep')),
+  owner TEXT NOT NULL,
+  started_t REAL NOT NULL,
+  upstream TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_phone_media_camera ON phone_media_sessions(camera_id, kind);
 """ + NOTIFICATION_TABLE
 
 _TABLES = {"violations", "parkings", "zone_visits", "corrections", "episode_guards", "notification_jobs", "audit_log",

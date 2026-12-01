@@ -1,0 +1,34 @@
+# MediaMTX 1.21.4. Run on the same host as the API and fleet.
+logLevel: info
+api: false
+metrics: false
+pprof: false
+playback: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+rtsp: true
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+webrtc: true
+webrtcAddress: 127.0.0.1:8889
+webrtcLocalUDPAddress: :8189
+webrtcIPsFromInterfaces: false
+webrtcAdditionalHosts: [guard.example.org]
+authMethod: internal
+authInternalUsers:
+  - user: any
+    ips: [127.0.0.1]
+    permissions:
+      - action: publish
+        path: '~^PHONE-[A-Za-z0-9_-]{16}$'
+      - action: read
+        path: '~^PHONE-[A-Za-z0-9_-]{16}$'
+pathDefaults:
+  record: false
+  overridePublisher: false
+  maxReaders: 6
+paths:
+  '~^PHONE-[A-Za-z0-9_-]{16}$':
+    source: publisher

@@ -1,0 +1,17 @@
+.phone-publisher {color:#172132;background:#edf1f5;margin:0;font:16px system-ui,sans-serif}
+.phone-publisher main{max-width:34rem;margin:auto;padding:24px 16px;display:grid;gap:12px}
+.phone-publisher h1,.phone-publisher p{margin:0}
+.phone-publisher .phone-help{color:#46566c;font-size:.9rem}
+.phone-publisher video,.phone-stream video{width:100%;aspect-ratio:16/9;object-fit:contain;background:#172132;border-radius:8px}
+.phone-publisher button,.phone-publisher select{padding:10px 12px;min-height:44px;font:inherit;border-radius:7px;border:1px solid #64748b;background:white;color:#172132}
+.phone-publisher button:not([disabled]){background:#162f4a;color:white;cursor:pointer}
+.phone-publisher button[disabled]{opacity:.55}
+.phone-console{width:min(980px,calc(100% - 32px));max-height:calc(100vh - 32px);overflow:auto;border:0;border-radius:12px;padding:20px}
+.phone-console::backdrop{background:#0e192bc9}
+.phone-console img{display:block;max-width:min(208px,100%);height:auto}
+.phone-console .phone-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:16px}
+.phone-console .phone-stream{min-width:0;border:1px solid #aeb9c6;padding:10px;border-radius:8px}
+.phone-console .phone-stream h3{overflow-wrap:anywhere}
+.phone-console .phone-invite{display:grid;gap:8px;margin:12px 0}
+.phone-console [hidden]{display:none}
+.phone-console input{min-width:0;max-width:100%}

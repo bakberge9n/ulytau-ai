@@ -1,0 +1,92 @@
+from base64 import b64decode
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+import pytest
+
+from backend.app import config, db, phone_media
+from backend.app.main import app
+
+
+@pytest.fixture
+def phone_api(monkeypatch):
+    monkeypatch.setenv("ULYTAU_PHONE_ENABLED", "1")
+    monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://guard.invalid")
+    calls = []
+
+    def exchange(cfg, method, path, body=None):
+        calls.append((method, path))
+        if method == "OPTIONS":
+            return 204, None, '<stun:relay.invalid>; rel="ice-server"', b""
+        if method == "POST":
+            return 201, f"{path}/{uuid4()}", None, b"v=0\r\n"
+        return 200, None, None, b""
+
+    monkeypatch.setattr(phone_media, "_exchange", exchange)
+    client = TestClient(app)
+
+    def login(username):
+        response = client.post("/api/login", json={"username": username, "password": username + "-test"})
+        return {"Authorization": "Bearer " + response.json()["token"]}
+
+    return client, login("operator"), login("admin"), calls
+
+
+def enroll(client, operator, name):
+    response = client.post("/api/phone-cameras/invitations", headers=operator, json={"name": name})
+    assert response.status_code == 201, response.text
+    body = response.json()
+    url, invite = body["url"].split("#")
+    assert url == "https://guard.invalid/app/phone.html"
+    assert b64decode(body["qr"].split(",")[1]).startswith(b"\x89PNG")
+    claimed = client.post("/api/phone-cameras/claim", json={"token": invite})
+    assert claimed.status_code == 200
+    assert client.post("/api/phone-cameras/claim", json={"token": invite}).status_code == 404
+    return body["camera_id"], {"Authorization": "Bearer " + claimed.json()["token"]}
+
+
+def test_phone_offers_are_scoped_and_removal_revokes_and_closes(phone_api):
+    client, operator, admin, calls = phone_api
+    first, one = enroll(client, operator, "Первая")
+    second, two = enroll(client, operator, "Вторая")
+    assert first != second
+    public = client.get("/api/map/cameras", headers=operator).json()
+    assert {(cam["id"], cam["phone"]) for cam in public["items"] if cam.get("phone")} == {(first, True), (second, True)}
+    assert "127.0.0.1" not in str(public)
+    assert client.get("/api/phone-cameras").status_code == 401
+    sdp = {"Content-Type": "application/sdp"}
+    assert client.post(f"/api/phone-cameras/{first}/whep", headers=sdp, content=b"v=0").status_code == 401
+    assert client.post(f"/api/phone-cameras/{first}/whip", headers=sdp | two, content=b"v=0").status_code == 401
+    assert client.post(f"/api/phone-cameras/{first}/whip", headers=sdp | one, content=b"v=0\r\nm=audio 9").status_code == 422
+    session_first = client.post(f"/api/phone-cameras/{first}/whip", headers=sdp | one, content=b"v=0")
+    session_second = client.post(f"/api/phone-cameras/{second}/whip", headers=sdp | two, content=b"v=0")
+    watch = client.post(f"/api/phone-cameras/{first}/whep", headers=sdp | operator, content=b"v=0")
+    assert [session_first.status_code, session_second.status_code, watch.status_code] == [201, 201, 201]
+    assert client.post(f"/api/phone-cameras/{first}/whip", headers=sdp | one, content=b"v=0").status_code == 409
+    assert watch.headers["location"].startswith(f"/api/phone-cameras/{first}/whep/")
+    assert client.delete(watch.headers["location"], headers=admin).status_code == 404
+    assert client.put(watch.headers["location"], headers=operator).status_code == 204
+    etag = client.get("/api/settings", headers=admin).headers["etag"]
+    source = client.put(f"/api/admin/camera-sources/{first}", headers=admin | {"If-Match": etag},
+                        json={"source_env": "CAM01_SOURCE"})
+    assert source.status_code == 422
+    assert "/api/" not in source.json()["detail"]
+    removed = client.delete(f"/api/admin/cameras/{first}", headers=admin | {"If-Match": etag})
+    assert removed.status_code == 200, removed.text
+    assert client.options(f"/api/phone-cameras/{first}/whip", headers=one).status_code == 401
+    assert client.put(session_second.headers["location"], headers=two).status_code == 204
+    assert [path.split("/")[1] for method, path in calls if method == "DELETE"] == [first, first]
+
+
+def test_expired_media_session_is_closed(phone_api):
+    client, operator, _, calls = phone_api
+    camera, device = enroll(client, operator, "Телефон")
+    response = client.post(f"/api/phone-cameras/{camera}/whip",
+                           headers=device | {"Content-Type": "application/sdp"}, content=b"v=0")
+    assert response.status_code == 201
+    with db.conn() as connection:
+        connection.execute("UPDATE phone_media_sessions SET started_t=0")
+    assert client.put(response.headers["location"], headers=device).status_code == 404
+    phone_media.reap()
+    assert calls[-1][0] == "DELETE"
+    assert not db.query("SELECT id FROM phone_media_sessions")

@@ -11,6 +11,7 @@ CV-моделей, обучение OCR и измерения на открыт�
 заменяют приёмку на камере заказчика.
 
 - [Установка на Windows/Linux и Docker](docs/INSTALL.md)
+- [Подключение смартфонов по QR](docs/PHONE_CAMERAS.md)
 - [Проверенное состояние и передача работы](docs/HANDOFF.md)
 - [Все камеры и человеческая проверка материалов](docs/MULTICAMERA.md)
 - [Telegram, WhatsApp и Gmail: настройка и очередь](docs/NOTIFICATIONS.md)

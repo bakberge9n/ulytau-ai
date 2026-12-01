@@ -95,6 +95,25 @@ def test_cold_start_capacity_error_spawns_no_arbitrary_subset():
     assert beats[-1][2] == {"state": "error", "detail": "capacity_exceeded"}
 
 
+def test_phone_pairing_and_zone_change_control_worker_without_extra_config_reads(app_state):
+    from backend.app import phone_pairing
+
+    invitation = phone_pairing.issue("operator")
+    identifier = invitation.camera_id
+    raw = {"cameras": [camera(identifier, phone=True)]}
+    value, _, spawn, _ = supervisor(raw, max_workers=1)
+    assert value.step()["started"] == []
+    assert phone_pairing.claim(invitation.token)
+    assert value.step()["started"] == [identifier]
+    assert "--preview-only" in spawn.calls[0][0]
+    raw["zones"] = [{"id": "area", "camera_id": identifier, "kind": "forbidden",
+                     "polygon": [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9]]}]
+    assert value.step()["started"] == [identifier]
+    assert spawn.processes[0].waited and "--preview-only" not in spawn.calls[1][0]
+    assert phone_pairing.revoke(identifier)
+    assert value.step()["stopped"] == [identifier]
+
+
 def test_enabled_workers_use_live_source_and_private_configuration_from_any_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PYTHONPATH", "/existing/path")

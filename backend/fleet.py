@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 
-from backend.app import auth, config, monitoring, runtime
+from backend.app import auth, config, monitoring, phone_pairing, runtime
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +38,7 @@ class FleetConfigurationError(ValueError):
 @dataclass
 class ManagedCamera:
     revision: str
+    preview_only: bool = False
     process: object | None = None
     started_at: float = 0
     failures: int = 0
@@ -102,6 +103,7 @@ class FleetSupervisor:
             if not isinstance(cameras, list):
                 raise FleetConfigurationError()
             seen, desired = set(), {}
+            paired_phones = None
             for camera in cameras:
                 if not isinstance(camera, dict) or not self._valid_id(camera.get("id")):
                     raise FleetConfigurationError()
@@ -115,7 +117,16 @@ class FleetSupervisor:
                 if self.selected is not None and identifier not in self.selected:
                     continue
                 if camera.get("enabled", True) and not camera.get("maintenance", False):
-                    desired[identifier] = runtime.camera_config_revision(identifier, raw=raw)
+                    preview_only = False
+                    if camera.get("phone") is True:
+                        if paired_phones is None:
+                            paired_phones = phone_pairing.paired_camera_ids()
+                        if identifier not in paired_phones:
+                            continue
+                        kind = "forbidden" if camera.get("role") == "yellow_line" else "paid"
+                        preview_only = not any(zone.get("camera_id") == identifier and zone.get("kind") == kind
+                                               for zone in raw.get("zones", []))
+                    desired[identifier] = runtime.camera_config_revision(identifier, raw=raw), preview_only
             if self.selected is not None and not set(self.selected).issubset(seen):
                 raise FleetConfigurationError()
             return desired
@@ -140,6 +151,8 @@ class FleetSupervisor:
         # never command arguments or log messages. '=' also supports a valid
         # configured camera ID beginning with '-'. No shell is used.
         command = [sys.executable, "-m", "backend.worker", "--camera=" + identifier, "--require-live-source"]
+        if entry.preview_only:
+            command.append("--preview-only")
         options = {"env": environment, "stdin": subprocess.DEVNULL}
         if os.name == "nt":
             options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -225,20 +238,20 @@ class FleetSupervisor:
 
         removed = [identifier for identifier in self.children if identifier not in desired]
         changed = [identifier for identifier, entry in self.children.items()
-                   if identifier in desired and entry.revision != desired[identifier]]
+                   if identifier in desired and (entry.revision, entry.preview_only) != desired[identifier]]
         self._stop_ids([*removed, *changed])
         for identifier in removed:
             del self.children[identifier]
         for identifier in changed:
             entry = self.children[identifier]
-            entry.revision = desired[identifier]
+            entry.revision, entry.preview_only = desired[identifier]
             entry.failures, entry.next_start = 0, 0
 
         # During a running capacity error, preserve/restart only the already
         # assigned slots. No arbitrary subset of newly configured cameras starts.
         if not over_capacity:
-            for identifier, revision in desired.items():
-                self.children.setdefault(identifier, ManagedCamera(revision))
+            for identifier, (revision, preview_only) in desired.items():
+                self.children.setdefault(identifier, ManagedCamera(revision, preview_only))
 
         started = []
         for identifier, entry in self.children.items():

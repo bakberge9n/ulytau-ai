@@ -119,6 +119,9 @@ PEM через `--ca-file`. С `--require-ready` проверка обращае
 
 ## 3. Подключить камеру и зоны
 
+Для смартфонов с браузерным подключением по QR используйте
+[инструкцию MediaMTX и HTTPS](PHONE_CAMERAS.md).
+
 В локальном `config/settings.json` задайте правильные `id`, `role`, `fps_process`
 и адрес камеры. Для Yellow Line используется `role: "yellow_line"` и зона
 `kind: "forbidden"`; для парковки — `role: "parking"` и `kind: "paid"`.
