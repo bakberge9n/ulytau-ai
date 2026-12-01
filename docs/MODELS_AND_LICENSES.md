@@ -64,6 +64,16 @@ INT8 — 2342–2750 мс, штатная YOLO11n — 45–49 мс на том �
 [Веса OpenCV Zoo](https://huggingface.co/opencv/object_detection_yolox/tree/78c368f74ce73ee28fc7a1be418a598c71b58b52) ·
 [Протокол](reports/VEHICLE_DETECTOR_APACHE_UVG_VCM_2026-12-01.json)
 
+Альтернативный детектор **номеров** RT-DETRv2 R18 опубликован под Apache 2.0.
+На Intel UHD режим OpenVINO FP16 вместе с CCT OCR дал медиану 83 мс и P95 97 мс
+на 32 кропах. У штатной CPU-связки на тех же кропах медиана 32 мс, P95 42 мс.
+В изолированном worker GPU-кандидат прошёл фиксацию по постановочной записи
+и естественный выезд на открытом видео. Он остаётся кандидатом для узлов с
+совместимым GPU. Перед внедрением нужны замеры на реальной камере днём и ночью,
+проверка нескольких потоков и согласование условий всех моделей комплекта.
+[Модель](https://huggingface.co/Topurrra/rtdetr-license-plate-detection-onnx/tree/aecb24a78e31cea03f59b83156d55dde84f20d94) ·
+[Протокол](reports/RT_DETR_PLATE_OPENVINO_WINDOWS_2026-12-01.json)
+
 ## Источники условий OCR и детектора номера
 
 - [fast-alpr](https://github.com/ankandrew/fast-alpr) — код и его LICENSE.

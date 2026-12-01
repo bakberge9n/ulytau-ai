@@ -1,0 +1,259 @@
+{
+  "purpose": "RT-DETRv2 R18 Apache-2.0 candidate, controlled runtime comparison and isolated worker evaluation",
+  "publisher": "https://huggingface.co/Topurrra/rtdetr-license-plate-detection-onnx/tree/aecb24a78e31cea03f59b83156d55dde84f20d94",
+  "platform": {
+    "os": "Windows",
+    "python": "3.12.3",
+    "cpu": "Intel Core i5-1235U",
+    "gpu": "Intel UHD Graphics",
+    "gpu_driver": "32.0.101.6129",
+    "ocr_runtime": "1.32.0"
+  },
+  "protocol": {
+    "photos": "16 previously labeled public Commons photos. At each longest-side setting, identical stock YOLO11n car crops are used by every recognizer. Dataset is small and correlated between resolutions.",
+    "plate_selection": "On RT-DETR use the highest-scoring proposal at score >= .05. Existing detector uses its default .4 and ranks per its confidence/valid-format policy after OCR. Every mode uses unchanged CCT XS v2 Global.",
+    "timings": "32 sequential single-crop measurements per mode after 3 warmups, with pre/post processing and nearest-rank P95. All OCR runs on CPU; detector GPU mode uses OpenVINO FP16. No 24/7 or multi-camera capacity measurement.",
+    "worker": "Only the plate detector is injected in an isolated replay. The shipped vehicle detector, OCR, tracking, event thresholds, evidence writer and API remain in use. No external sender or live source."
+  },
+  "runs": {
+    "current": {
+      "commit": "fd38a43b03b0b92fed328637d6404dd58a4dcf29",
+      "mode": "current",
+      "version": "1.32.0",
+      "model_sha256": "888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8",
+      "ocr_sha256": "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44",
+      "ocr_config_sha256": "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6",
+      "crop_index_sha256": "155522b033d327dec82f1edbcc3cedd0011f4d83c664104e6284f847433d66a3",
+      "threads": 2,
+      "warmup_crops": 3,
+      "samples": 32,
+      "finished_at": "2026-12-01T15:56:40.187133+00:00",
+      "detector_ms": {
+        "median": 28.23,
+        "p95": 36.09
+      },
+      "detector_and_ocr_ms": {
+        "median": 32.13,
+        "p95": 42.29
+      },
+      "standard_by_max_dimension": {
+        "1920": {
+          "n": 13,
+          "proposal_covers_target": 13,
+          "exact": 9,
+          "wrong_valid_format": 2
+        },
+        "1280": {
+          "n": 13,
+          "proposal_covers_target": 13,
+          "exact": 10,
+          "wrong_valid_format": 1
+        }
+      }
+    },
+    "ort": {
+      "commit": "fd38a43b03b0b92fed328637d6404dd58a4dcf29",
+      "mode": "ort",
+      "version": "1.32.0",
+      "model_sha256": "50f9bf9d7eaa97ade59063ba608107203d0575a84c0fb27e0ebf3bab6f594366",
+      "ocr_sha256": "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44",
+      "ocr_config_sha256": "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6",
+      "crop_index_sha256": "155522b033d327dec82f1edbcc3cedd0011f4d83c664104e6284f847433d66a3",
+      "threads": 2,
+      "warmup_crops": 3,
+      "samples": 32,
+      "finished_at": "2026-12-01T15:56:57.177609+00:00",
+      "detector_ms": {
+        "median": 418.69,
+        "p95": 463.63
+      },
+      "detector_and_ocr_ms": {
+        "median": 422.5,
+        "p95": 467.74
+      },
+      "standard_by_max_dimension": {
+        "1920": {
+          "n": 13,
+          "proposal_covers_target": 13,
+          "exact": 9,
+          "wrong_valid_format": 1
+        },
+        "1280": {
+          "n": 13,
+          "proposal_covers_target": 13,
+          "exact": 9,
+          "wrong_valid_format": 1
+        }
+      }
+    },
+    "ov-fp32": {
+      "commit": "fd38a43b03b0b92fed328637d6404dd58a4dcf29",
+      "mode": "ov-fp32",
+      "version": "2026.5.0-23836-f36b4c17f38-releases/2026/5/<Type: 'float32'>",
+      "model_sha256": "50f9bf9d7eaa97ade59063ba608107203d0575a84c0fb27e0ebf3bab6f594366",
+      "ocr_sha256": "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44",
+      "ocr_config_sha256": "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6",
+      "crop_index_sha256": "155522b033d327dec82f1edbcc3cedd0011f4d83c664104e6284f847433d66a3",
+      "threads": 2,
+      "warmup_crops": 3,
+      "samples": 32,
+      "finished_at": "2026-12-01T15:57:14.223991+00:00",
+      "detector_ms": {
+        "median": 395.44,
+        "p95": 409.25
+      },
+      "detector_and_ocr_ms": {
+        "median": 399.28,
+        "p95": 413.29
+      },
+      "standard_by_max_dimension": {
+        "1920": {
+          "n": 13,
+          "proposal_covers_target": 13,
+          "exact": 9,
+          "wrong_valid_format": 1
+        },
+        "1280": {
+          "n": 13,
+          "proposal_covers_target": 13,
+          "exact": 9,
+          "wrong_valid_format": 1
+        }
+      }
+    },
+    "ov-gpu": {
+      "commit": "fd38a43b03b0b92fed328637d6404dd58a4dcf29",
+      "mode": "ov-gpu",
+      "version": "2026.5.0-23836-f36b4c17f38-releases/2026/5/<Type: 'float16'>",
+      "model_sha256": "50f9bf9d7eaa97ade59063ba608107203d0575a84c0fb27e0ebf3bab6f594366",
+      "ocr_sha256": "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44",
+      "ocr_config_sha256": "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6",
+      "detector_device": "GPU",
+      "crop_index_sha256": "155522b033d327dec82f1edbcc3cedd0011f4d83c664104e6284f847433d66a3",
+      "threads": 2,
+      "warmup_crops": 3,
+      "samples": 32,
+      "finished_at": "2026-12-01T15:58:05.042510+00:00",
+      "detector_ms": {
+        "median": 79.06,
+        "p95": 92.82
+      },
+      "detector_and_ocr_ms": {
+        "median": 83.27,
+        "p95": 97.37
+      },
+      "standard_by_max_dimension": {
+        "1920": {
+          "n": 13,
+          "proposal_covers_target": 13,
+          "exact": 8,
+          "wrong_valid_format": 2
+        },
+        "1280": {
+          "n": 13,
+          "proposal_covers_target": 13,
+          "exact": 11,
+          "wrong_valid_format": 0
+        }
+      }
+    }
+  },
+  "video_replay": {
+    "staged": {
+      "commit": "fd38a43b03b0b92fed328637d6404dd58a4dcf29",
+      "scenario": "synthetic-readable-plate-120-60",
+      "video_sha256": "ed25f36eaee3c88899db23f30ad2ce34deef81e94739fb491d8f84418ecef44d",
+      "threshold_seconds": 120,
+      "cure_seconds": 60,
+      "candidate": {
+        "source": "test-local",
+        "plate_detector": "RT-DETRv2-R18",
+        "ocr_model": "cct-xs-v2-global-model",
+        "detector_runtime": "2026.5.0-23836-f36b4c17f38-releases/2026/5/<Type: 'float16'>",
+        "engine": "fast-alpr"
+      },
+      "wall_clock_seconds": 91.13,
+      "detector_calls": 626,
+      "detector_median_ms": 89.97,
+      "detector_p95_ms": 102.26,
+      "statuses": {
+        "fixed": 1
+      },
+      "visit_states": {
+        "interrupted": 1
+      },
+      "notification_jobs": 0,
+      "evidence": [
+        {
+          "field": "shot_detect",
+          "sha256": "8b1700d7cf5496377f3656e815472c4ab5ee876051798dbe11b38f7e4041ba08",
+          "exact_synthetic_label": true
+        },
+        {
+          "field": "shot_fix",
+          "sha256": "c1c88530858e22384b4f1d5e92583919e0b4406204654c82a1549995bb4ded59",
+          "exact_synthetic_label": true
+        }
+      ],
+      "candidates": [
+        {
+          "status": "fixed",
+          "plate_valid": true,
+          "detected_after_start_s": 120.0,
+          "fixed_after_detected_s": 60.0,
+          "departed_after_detected_s": null
+        }
+      ],
+      "passed": true,
+      "finished_at": "2026-12-01T16:02:08.621648+00:00"
+    },
+    "natural": {
+      "commit": "fd38a43b03b0b92fed328637d6404dd58a4dcf29",
+      "scenario": "real-departure-120-60",
+      "video_sha256": "72de54c28779ea84165d4eefef026653837d47719ee526c43dff1895d2db7167",
+      "threshold_seconds": 120,
+      "cure_seconds": 60,
+      "candidate": {
+        "source": "test-local",
+        "plate_detector": "RT-DETRv2-R18",
+        "ocr_model": "cct-xs-v2-global-model",
+        "detector_runtime": "2026.5.0-23836-f36b4c17f38-releases/2026/5/<Type: 'float16'>",
+        "engine": "fast-alpr"
+      },
+      "wall_clock_seconds": 135.03,
+      "detector_calls": 826,
+      "detector_median_ms": 93.34,
+      "detector_p95_ms": 112.67,
+      "statuses": {
+        "cured": 1
+      },
+      "visit_states": {
+        "departed": 1,
+        "interrupted": 1
+      },
+      "notification_jobs": 0,
+      "evidence": [],
+      "candidates": [
+        {
+          "status": "cured",
+          "plate_valid": false,
+          "detected_after_start_s": 120.0,
+          "fixed_after_detected_s": null,
+          "departed_after_detected_s": 25.5
+        }
+      ],
+      "passed": true,
+      "finished_at": "2026-12-01T16:04:28.509062+00:00"
+    }
+  },
+  "api_check": {
+    "anonymous_401_routes": 4,
+    "authenticated_existing_evidence_sha256_matches": 2,
+    "pdf_images": 2
+  },
+  "local_validation_script_sha256": {
+    "compare_plate_runtimes.py": "e9df54d61e666a8145580616cc33dc30436e1a98b6a71a9ef2e52054935454cf",
+    "run_plate_gpu_replay.py": "97d926c87dffb5b3c7a9ee78cd72e5e7855a59bb829931bef4e7fd6cf4bb5946"
+  },
+  "decision": "Promising GPU candidate. No shipped default or dependency change. Verify target-gpu availability, matched daytime and night sample, and capacity with simultaneous sources before deployment."
+}
