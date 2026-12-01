@@ -15,6 +15,7 @@ from backend.app.geometry import validate_polygon
 from backend.app.live_capture import LatestFrameCapture, LiveCaptureError
 
 logger = logging.getLogger(__name__)
+LIVE_CAPTURE_IO_TIMEOUT_SEC = 10
 
 
 def _positive_float(value) -> float | None:
@@ -243,8 +244,8 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
         if live and all(hasattr(cv2, attr) for attr in (
                 "CAP_FFMPEG", "CAP_PROP_OPEN_TIMEOUT_MSEC", "CAP_PROP_READ_TIMEOUT_MSEC")):
             cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG, [
-                cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 10000,
-                cv2.CAP_PROP_READ_TIMEOUT_MSEC, 10000,
+                cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, LIVE_CAPTURE_IO_TIMEOUT_SEC * 1000,
+                cv2.CAP_PROP_READ_TIMEOUT_MSEC, LIVE_CAPTURE_IO_TIMEOUT_SEC * 1000,
             ])
         else:
             cap = cv2.VideoCapture(source)
@@ -287,9 +288,12 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
                 logger.warning("[%s] Настройки изменены; требуется новый запуск worker.", camera_id)
                 raise SystemExit(6)
             if live:
+                # RTSP may need an initial keyframe before it can decode. The
+                # observation clock starts at the first fresh decoded frame.
+                wait_timeout = max(max_frame_age, LIVE_CAPTURE_IO_TIMEOUT_SEC) if last_sequence == 0 else max_frame_age
                 current_packet = live_capture.next_frame(
                     after_sequence=last_sequence, not_before=next_sample,
-                    max_age=max_frame_age, timeout=max_frame_age)
+                    max_age=max_frame_age, timeout=wait_timeout)
                 last_sequence = current_packet.sequence
                 next_sample = current_packet.received_monotonic + 1.0 / fps_process
                 frame = current_packet.frame
@@ -340,7 +344,7 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
             processed_frames += 1
             now = time.monotonic()
             if now >= next_preview:
-                if preview_once and runtime.camera_config_revision(camera_id) != started_revision:
+                if preview_only and runtime.camera_config_revision(camera_id) != started_revision:
                     state, reason = 'config_changed', 'config_changed'
                     raise SystemExit(6)
                 saved = runtime.write_preview(camera_id, frame)

@@ -96,6 +96,48 @@ def test_live_worker_warms_detector_before_opening_video_and_without_processing_
     assert called == ['warmed'] and len(fake_run.opened) == 1
 
 
+def test_live_worker_waits_for_first_frame_without_extending_steady_freshness(fake_run, monkeypatch):
+    requests = []
+
+    def next_frame(**options):
+        requests.append(options)
+        if len(requests) == 1:
+            return SimpleNamespace(sequence=1, received_monotonic=worker.time.monotonic(), frame=object())
+        raise worker.LiveCaptureError('stale_frame')
+
+    reader = SimpleNamespace(next_frame=next_frame, metrics=lambda: {'capture_state': 'running'},
+                             assert_fresh=lambda *args, **kwargs: None, close=lambda: True)
+    monkeypatch.setattr(worker, 'LatestFrameCapture', lambda capture: SimpleNamespace(start=lambda: reader))
+    monkeypatch.setattr(worker.runtime, 'write_preview', lambda *args: True)
+
+    with pytest.raises(SystemExit) as exc:
+        worker.run('CAM-01')
+    assert exc.value.code == 5
+    assert [(item['after_sequence'], item['max_age'], item['timeout']) for item in requests] == [
+        (0, 2, 10), (1, 2, 2),
+    ]
+    assert fake_run.engine.stats.frames == 1
+
+
+def test_continuous_preview_does_not_save_a_frame_after_the_source_changes(fake_run, monkeypatch):
+    saved = []
+
+    def next_frame(**options):
+        changed = config.raw_settings()
+        changed['cameras'][0]['stream_url'] = 'rtsp://replacement.invalid/stream'
+        config.save(changed)
+        return SimpleNamespace(sequence=1, received_monotonic=worker.time.monotonic(), frame=object())
+
+    reader = SimpleNamespace(next_frame=next_frame, metrics=lambda: {'capture_state': 'running'}, close=lambda: True)
+    monkeypatch.setattr(worker, 'LatestFrameCapture', lambda capture: SimpleNamespace(start=lambda: reader))
+    monkeypatch.setattr(worker.runtime, 'write_preview', lambda *args: saved.append(args) or True)
+
+    with pytest.raises(SystemExit) as exc:
+        worker.run('CAM-01', preview_only=True)
+    assert exc.value.code == 6
+    assert saved == []
+
+
 def test_change_between_source_resolution_and_start_cannot_certify_old_source(fake_run, monkeypatch):
     from backend.app import runtime
     original = worker.resolve_camera
