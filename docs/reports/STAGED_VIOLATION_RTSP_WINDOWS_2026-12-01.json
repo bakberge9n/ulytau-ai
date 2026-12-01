@@ -1,0 +1,43 @@
+{
+  "commit": "aeb754334877e205c85666977a74a4f5ec87cade",
+  "mode": "marked synthetic recording transmitted at real speed over localhost RTSP/TCP",
+  "original_source_sha256": "ed25f36eaee3c88899db23f30ad2ce34deef81e94739fb491d8f84418ecef44d",
+  "rtsp_source_sha256": "7c11521c462456b71aca9c4d23434892a9b0ba7b15b6125dab6b9f338b409534",
+  "source_cycle_seconds": 184,
+  "camera_stream_fps": 5,
+  "keyframe_interval_seconds": 1,
+  "thresholds_seconds": [
+    120,
+    60
+  ],
+  "detection_seconds": 120.313,
+  "fixation_after_detection_seconds": 60.203,
+  "synthetic_plate": "743 BMT 15",
+  "violations": 1,
+  "deduplication_observation_seconds_after_fixation": 12,
+  "evidence": [
+    {
+      "kind": "detected",
+      "sha256": "ac4413ac28c6468fc105423d8ebd7151ee71e32ed071e029b9c1f62b7dedc88b",
+      "size": [
+        1280,
+        854
+      ]
+    },
+    {
+      "kind": "fixed",
+      "sha256": "a8bc7f09f8dff9ebd2896c64c5a0a5d3f5567a287e269e6af565caaa18995bf0",
+      "size": [
+        1280,
+        854
+      ]
+    }
+  ],
+  "anonymous_evidence_and_card_status": 401,
+  "pdf_images": 2,
+  "pending_jobs": 1,
+  "send_attempts": 0,
+  "job_link_matches": true,
+  "job_jpeg_matches": true,
+  "model_cache_verified": 4
+}
