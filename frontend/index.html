@@ -155,8 +155,10 @@ function renderCameras(){
   if(state.settings===null){select.replaceChildren(node('option','Конфигурация недоступна'));select.firstChild.value='';select.disabled=true;$('cameraCount').textContent='—';$('cameraList').replaceChildren(node('p','Конфигурация недоступна. Выйдите и повторите вход после восстановления API.','error-box small'));return;}
   select.disabled=false;
   const all=Array.isArray(state.settings?.cameras)?state.settings.cameras:[];const cameras=all.filter(cam=>state.module==='yellow'?cam.role==='yellow_line':cam.role==='parking');
-  const old=select.value;select.replaceChildren(node('option','Все камеры'));select.firstChild.value='';
-  for(const cam of cameras){const option=node('option',`${cam.id} · ${cam.address||'Адрес не задан'}`);option.value=cam.id;select.append(option);}select.value=cameras.some(cam=>cam.id===old)?old:'';
+  const old=select.value,oldLabel=select.selectedOptions[0]?.textContent;select.replaceChildren(node('option','Все камеры'));select.firstChild.value='';
+  for(const cam of cameras){const option=node('option',`${cam.id} · ${cam.address||'Адрес не задан'}`);option.value=cam.id;select.append(option);}
+  if(old&&!cameras.some(cam=>cam.id===old)){const option=node('option',oldLabel||old);option.value=old;select.append(option);}
+  select.value=old;
   $('cameraCount').textContent=String(cameras.length);const list=$('cameraList');list.replaceChildren();
   if(!cameras.length){list.append(node('p','Для этого модуля камеры не настроены.','muted small'));return;}
   state.cameraPage=Math.min(state.cameraPage,Math.max(0,Math.ceil(cameras.length/10)-1));
@@ -282,6 +284,10 @@ async function openCard(id){
     if(selectedModule==='yellow'){detail(dl,'Статус',statusNames[record.status]||record.status);detail(dl,'Первое наблюдение в зоне',formatDate(record.first_in_zone_t));detail(dl,'Обнаружено',formatDate(record.detected_t));detail(dl,'Зафиксировано',formatDate(record.fixed_t));detail(dl,'Устранено',formatDate(record.cleared_t));detail(dl,'Замечен вне зоны',formatDate(record.departed_t));const duration=record.first_in_zone_t!=null&&record.departed_t!=null?record.departed_t-record.first_in_zone_t:null;detail(dl,'Наблюдаемая длительность в зоне',formatDuration(duration));}
     else{detail(dl,'Статус',statusNames[record.status]||'Не указан');detail(dl,record.review_reason==='entry_not_observed'?'Впервые замечен':'Въезд',formatDate(record.enter_t));detail(dl,'Выезд',formatDate(record.exit_t));detail(dl,'Длительность',formatDuration(record.duration_sec));detail(dl,'Начислено',record.amount===null||record.amount===undefined?'Не начислено':formatNumber(record.amount)+' ₸');}
     detail(dl,'Оценка OCR',record.conf===null||record.conf===undefined?'Не указана':Math.round(number(record.conf)*100)+'%');if(record.review_reason)detail(dl,'Причина проверки',reviewReason(record.review_reason));body.append(dl);if(selectedModule==='yellow')renderCardExport(body,record.id,controller.signal);renderRecordActions(body,record,selectedModule,cardVersion);renderNotifications(body,record,selectedModule,cardVersion);
+    if(record.phone_camera_available&&window.FleetUI?.openPhoneCameras){
+      const actions=node('div',null,'actions'),watch=node('button','Смотреть камеру события','btn secondary small');
+      watch.type='button';watch.addEventListener('click',()=>{closeCard();window.FleetUI.openPhoneCameras(record.camera_id);});actions.append(watch);body.append(actions);
+    }
     const evidence=node('div',null,'evidence-grid');body.append(evidence);const kinds=selectedModule==='yellow'?[['detected','Кадр при обнаружении'],['fixed','Кадр при фиксации']]:[['enter','Кадр въезда'],['exit','Кадр выезда']];
     for(const [kind,label]of kinds){const figure=node('figure',null,'evidence');figure.dataset.evidence=kind;const placeholder=node('div','Загрузка кадра…','placeholder');figure.append(placeholder,node('figcaption',label));evidence.append(figure);loadEvidence(base+'/'+encodeURIComponent(id)+'/evidence/'+kind,figure,placeholder,label,kind,cardVersion,controller.signal);}
     body.append(node('p',selectedModule==='yellow'?'Материалы предназначены для проверки уполномоченным сотрудником. Отсутствующие кадры не заменяются другими изображениями.':'Начисленная сумма взята из базы. Статус доставки и факт оплаты этим экраном не подтверждаются.','notice dialog-note'));

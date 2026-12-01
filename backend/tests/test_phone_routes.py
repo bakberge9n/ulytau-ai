@@ -6,6 +6,7 @@ import pytest
 
 from backend.app import config, db, phone_media
 from backend.app.main import app
+from backend.tests.test_api import violation_row
 
 
 @pytest.fixture
@@ -90,3 +91,20 @@ def test_expired_media_session_is_closed(phone_api):
     phone_media.reap()
     assert calls[-1][0] == "DELETE"
     assert not db.query("SELECT id FROM phone_media_sessions")
+
+
+def test_violation_detail_only_offers_current_phone_camera(phone_api):
+    client, operator, _, _ = phone_api
+    camera, _device = enroll(client, operator, "Телефон")
+    phone_event = violation_row(camera_id=camera)
+    standard_event = violation_row()
+    phone_url = f"/api/violations/{phone_event}"
+
+    assert client.get(phone_url).status_code == 401
+    assert client.get(phone_url, headers=operator).json()["phone_camera_available"] is True
+    assert "phone_camera_available" not in client.get(f"/api/violations/{standard_event}", headers=operator).json()
+
+    assert client.delete(f"/api/phone-cameras/{camera}/connection", headers=operator).status_code == 204
+    historical = client.get(phone_url, headers=operator)
+    assert historical.status_code == 200 and historical.json()["camera_id"] == camera
+    assert "phone_camera_available" not in historical.json()

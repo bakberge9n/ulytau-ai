@@ -1,0 +1,59 @@
+{
+  "base_commit": "c09fbef8a2425a723f414e8952df39e9e1b8a585",
+  "source_lf_sha256": {
+    "backend/app/main.py": "abb03400ce8dd135c3dc6d78a50a817b2c3620d69b413e65b29d1b95bcff5683",
+    "backend/tests/test_phone_routes.py": "db7f999418b6abb02371f4ba916c45888516d6c06b2150a532849174b67ee79e",
+    "frontend/index.html": "a6f141fb667ca26581862040d986d079d0b7da237d9410a49d766593a9455015",
+    "frontend/fleet.js": "520ed27c73ace29c5032c83bbc251f970c0cc33de90bb201dc2f69c77d0e81bc",
+    "scripts/check_phone_camera_e2e.py": "b94284cdc874c327df9ad668a79399e5274058501ff0f702f5deea070bdb8fdc"
+  },
+  "backend_tests": {
+    "passed": 968,
+    "warnings": 1
+  },
+  "detail_api_regression": {
+    "status_without_auth": 401,
+    "active_phone_has_source_link": true,
+    "non_phone_has_no_source_link": true,
+    "revoked_phone_history_remains": true
+  },
+  "direct": {
+    "browser": "Edge, two browser-injected virtual cameras from marked synthetic recording",
+    "broker_configuration": "scripts/mediamtx.phone.example.yml",
+    "https": "localhost through Caddy",
+    "local_ca_certificate_bypassed_in_client": true,
+    "rtsp": "loopback TCP",
+    "configured_test_seconds": [
+      3,
+      3
+    ],
+    "camera_count": 2,
+    "journal_counts": [
+      1,
+      1
+    ],
+    "frames_per_camera": [
+      2,
+      2
+    ],
+    "camera_marks_identify_their_own_jpeg": true,
+    "both_qr_codes_decoded": true,
+    "both_protected_views": true,
+    "anonymous_view_status": 401,
+    "both_cameras_selected_individually_and_grid_restored": true,
+    "event_card_opened_its_camera_stream": true,
+    "new_camera_journal_filter_survived_render": true,
+    "publisher_stop_removed_source_and_live_status": true,
+    "journal_ui_selected_second_camera": true,
+    "first_recovered_publication_and_view": true,
+    "first_worker_observed_fresh_frames_after_reconnect": true,
+    "second_view_session_survived": true,
+    "first_revoked_while_live": true,
+    "external_notifications": false
+  },
+  "not_measured": [
+    "Trusted field HTTPS",
+    "Physical phone camera and cross-network WebRTC",
+    "Customer hardware"
+  ]
+}

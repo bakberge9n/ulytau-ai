@@ -561,12 +561,13 @@ def run(args):
                         shots.append(sha256(jpeg).hexdigest())
                     evidence.setdefault(cid, shots)
                 assert set(evidence) == set(ids)
-                displayed = []
+                journal_tables = {}
                 for cid in ids:
                     table = page.evaluate("""async id => (await request('/api/violations?camera_id=' +
                       encodeURIComponent(id) + '&limit=100')).json()""", cid)
                     assert table and all(row["camera_id"] == cid for row in table)
-                    displayed.append(len(table))
+                    journal_tables[cid] = table
+                displayed = [len(journal_tables[cid]) for cid in ids]
                 if turn_port:
                     sustained_frames = []
                     if processing_fps == 1:
@@ -597,6 +598,14 @@ def run(args):
                     args.report.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
                     print(json.dumps(proof), flush=True)
                     return
+                for index, cid in enumerate(ids):
+                    streams = dialog.locator(".phone-stream")
+                    streams.nth(index).get_by_role("button", name="Увеличить").click()
+                    expect(streams).to_have_count(1)
+                    expect(streams.locator("p")).to_contain_text("LIVE · " + cid, timeout=30000)
+                    dialog.get_by_role("button", name="Все потоки").click()
+                    expect(streams.locator("p").filter(has_text="LIVE")).to_have_count(2, timeout=30000)
+
                 initial_publish = media_session(ids[0], "whip")
                 initial_view = media_session(ids[0], "whep")
                 continuing_view = media_session(ids[1], "whep")
@@ -645,6 +654,24 @@ def run(args):
                                        > time + 0.4""", arg=video_time, timeout=10000)
                 second.get_by_role("button", name="Журнал камеры").click()
                 expect(page.locator("#cameraFilter")).to_have_value(ids[1])
+                page.evaluate("renderCameras()")
+                expect(page.locator("#cameraFilter")).to_have_value(ids[1])
+                event_id = journal_tables[ids[1]][0]["id"]
+                page.locator(f'[data-open-record="{event_id}"]').click()
+                record = page.locator("#recordDialog")
+                expect(record.locator("#recordTitle")).to_have_text(f"Карточка №{event_id}")
+                expect(record.locator("#recordBody")).to_contain_text(ids[1])
+                record.get_by_role("button", name="Смотреть камеру события").click()
+                expect(record).not_to_be_visible()
+                expect(dialog.locator(".phone-stream")).to_have_count(1)
+                expect(dialog.locator(".phone-stream p")).to_contain_text("LIVE · " + ids[1], timeout=30000)
+                expect(phones[1].locator("#phone-stop")).to_be_enabled()
+                phones[1].locator("#phone-stop").click()
+                expect(phones[1].locator("#phone-status")).to_have_text("Трансляция остановлена.")
+                expect(phones[1].locator("#phone-start")).to_be_disabled()
+                assert phones[1].locator("#phone-preview").evaluate("video => video.srcObject === null")
+                assert media_session(ids[1], "whip") is None
+                expect(dialog.locator(".phone-stream p")).not_to_contain_text("LIVE", timeout=18000)
                 proof = {"browser": "Edge, two browser-injected virtual cameras from marked synthetic recording",
                          "broker_configuration": broker_config.relative_to(ROOT).as_posix(),
                          "https": "localhost through Caddy",
@@ -653,6 +680,10 @@ def run(args):
                          "frames_per_camera": [len(value) for value in evidence.values()],
                          "camera_marks_identify_their_own_jpeg": True,
                          "both_qr_codes_decoded": True, "both_protected_views": True, "anonymous_view_status": denied.status,
+                         "both_cameras_selected_individually_and_grid_restored": True,
+                         "event_card_opened_its_camera_stream": True,
+                         "new_camera_journal_filter_survived_render": True,
+                         "publisher_stop_removed_source_and_live_status": True,
                          "journal_ui_selected_second_camera": True,
                          "first_recovered_publication_and_view": True,
                          "first_worker_observed_fresh_frames_after_reconnect": True,

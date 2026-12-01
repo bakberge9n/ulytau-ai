@@ -1127,7 +1127,7 @@
   }
   for (const view of ['cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
   window.addEventListener('beforeunload', () => {stop(); closeFleetDialog(false); F.regionMap?.destroy();});
-  window.FleetUI = {active: () => F.view !== 'journal', open: activate, openIncidentRoute,
+  window.FleetUI = {active: () => F.view !== 'journal', open: activate, openIncidentRoute, openPhoneCameras,
     closeIncident: () => {if (F.incidentId) closeFleetDialog();},
     invalidateNotifications: () => {F.notificationsStale = true;}, onLogin, onLogout, onJournalSwitch, renderReviewActions, renderServices};
   build();

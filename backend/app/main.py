@@ -389,7 +389,15 @@ def release_guard(vid: int, data: ReviewIn, user=Depends(require_admin)):
 
 @app.get("/api/violations/{vid}")
 def violation(vid: int, user=Depends(require_user)):
-    return public_record(get_record("violations", vid), "violations")
+    record = public_record(get_record("violations", vid), "violations")
+    if os.environ.get("ULYTAU_PHONE_ENABLED") == "1" and phone_media.CAMERA_ID.fullmatch(record["camera_id"] or ""):
+        try:
+            if phone_media.settings() is not None and phone_media.camera_available(record["camera_id"]):
+                record["phone_camera_available"] = True
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, phone_media.MediaError):
+            # A camera configuration problem must not hide historical evidence.
+            pass
+    return record
 
 
 @app.get("/api/violations/{vid}/evidence/{kind}")
