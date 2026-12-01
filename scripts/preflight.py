@@ -92,8 +92,9 @@ def inspect(*, camera_id: str | None = None, cv: bool = False, require_live: boo
         check('cv_dependency:' + module, importlib.util.find_spec(module) is not None,
               'Package presence only; camera, weights and inference remain separate checks')
     if cv and not preview_only:
-        from backend.app.pipeline.alpr import PlateRecognizer
+        from backend.app.pipeline.alpr import PlateRecognizer, explicit_ocr_paths, local_plate_files
         from backend.app.pipeline.detector import vehicle_weights_path
+        from backend.app.pipeline.model_cache import DEFAULT_OCR_MODEL, STOCK_PLATE_MODEL, production_mode
         from backend.app.pipeline.openvino_plate import OPENVINO_PLATE_BACKEND, configured_plate_backend
 
         try:
@@ -101,6 +102,10 @@ def inspect(*, camera_id: str | None = None, cv: bool = False, require_live: boo
                 PlateRecognizer()
                 vehicle_weights_path(require_local=True)
                 check('plate_detector_configuration', True, 'Pinned model initialized on GPU with local OCR')
+            elif production_mode():
+                vehicle_weights_path(require_local=True)
+                local_plate_files(STOCK_PLATE_MODEL, DEFAULT_OCR_MODEL, explicit_ocr_paths())
+                check('plate_detector_configuration', True, 'Local vehicle, plate detector and OCR files verified')
         except OSError:
             check('plate_detector_configuration', False, 'Cannot read local detector or OCR files')
         except (RuntimeError, ValueError) as exc:

@@ -1,0 +1,50 @@
+{
+  "system": "Windows, Python 3.12, stock CPU models",
+  "baseline": "e37de11148db75b4ffd7eacece6564eac9b14012",
+  "onnx_provider": "CPUExecutionProvider",
+  "offline_flags_inherited": false,
+  "baseline_empty_cache": {
+    "preflight_exit": 0,
+    "reported_ready": true,
+    "model_files": 0
+  },
+  "candidate_empty_cache": {
+    "preflight_exit": 2,
+    "worker_processed_frames": 0
+  },
+  "candidate_same_size_damaged_yolov9": {
+    "preflight_exit": 2,
+    "worker_processed_frames": 0
+  },
+  "candidate_verified_cache": {
+    "preflight_exit": 0,
+    "installed_files": 4,
+    "worker_exit": 0
+  },
+  "python_network_audit": {
+    "processes": 8,
+    "dns_or_socket_attempts": 0
+  },
+  "case": {
+    "mode": "marked synthetic file, source timestamps, no time acceleration",
+    "video_sha256": "ed25f36eaee3c88899db23f30ad2ce34deef81e94739fb491d8f84418ecef44d",
+    "exact_synthetic_plate": true,
+    "status": "fixed",
+    "detected_after_start_seconds": 120.0,
+    "fixed_after_detection_seconds": 60.0,
+    "notification_jobs": 0,
+    "jpeg_sha256": {
+      "shot_detect": "8b1700d7cf5496377f3656e815472c4ab5ee876051798dbe11b38f7e4041ba08",
+      "shot_fix": "c1c88530858e22384b4f1d5e92583919e0b4406204654c82a1549995bb4ded59"
+    },
+    "elapsed_wall_seconds": 136.91
+  },
+  "checked_source_lf_sha256": {
+    "backend/app/pipeline/model_cache.py": "115cd040facca580ff905aa93ecb4dcdd9cf1e66c5404b0ac482a84578980798",
+    "backend/app/pipeline/alpr.py": "368c661bb3210d3430ebe6a99f796a5b30217dd9db11f8e5334bdd0ecb3b4413",
+    "backend/app/pipeline/detector.py": "e885cd5912659132c88669a5a8cac44c7e6af85de1db4ea78df8871cbb9b8951",
+    "scripts/preflight.py": "938ab3c4c27e28ffba46c3338b3cf9921d280641d50fbc8bcdc126241ab9f57a",
+    "scripts/prepare_cv_models.py": "741b32fdda867e50b1bfd7c628568cdc21eb034bdf7f51d51f7ec13455baf7fe"
+  },
+  "finished_at": "2026-12-01T16:55:56.518945+00:00"
+}

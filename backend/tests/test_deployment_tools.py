@@ -520,6 +520,22 @@ def test_preflight_does_not_accept_unavailable_explicit_gpu_detector(tmp_path, m
     assert "OpenVINO GPU" in check["detail"]
 
 
+def test_production_cv_preflight_rejects_unprepared_stock_cache_but_allows_preview(tmp_path, monkeypatch):
+    from scripts import preflight
+
+    monkeypatch.setenv("ULYTAU_ENV", "production")
+    monkeypatch.setenv("ULYTAU_PLATE_DETECTOR", "yolov9")
+    monkeypatch.setenv("ULYTAU_MODELS", str(tmp_path / "no-models"))
+    monkeypatch.setenv("ULYTAU_RUNTIME", str(tmp_path / "runtime"))
+    monkeypatch.delenv("ULYTAU_VEHICLE_WEIGHTS", raising=False)
+    result = preflight.inspect(cv=True)
+    check = next(item for item in result["checks"] if item["check"] == "plate_detector_configuration")
+    assert not result["ok"] and not check["ok"]
+    assert "yolo11n.pt" in check["detail"] and str(tmp_path) not in check["detail"]
+    preview = preflight.inspect(preview_only=True)
+    assert all(item["check"] != "plate_detector_configuration" for item in preview["checks"])
+
+
 def test_initialization_preserves_existing_restored_accounts(tmp_path, backup_accounts_store):
     from scripts import init_instance
     target = tmp_path / 'restored'

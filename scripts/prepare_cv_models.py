@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
-from hashlib import file_digest, sha256
+from hashlib import sha256
 from http.client import IncompleteRead
 import os
 from pathlib import Path
@@ -16,53 +15,21 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from backend.app.pipeline.model_cache import Asset, CCT_CONFIG, CCT_MODEL, VEHICLE, YOLOV9, verify
 from backend.app.pipeline.openvino_plate import (
     OPENVINO_PLATE_BACKEND, PLATE_BACKENDS, RTDETR_FILE, RTDETR_SHA256, RTDETR_SIZE, STOCK_PLATE_BACKEND,
 )
 
 
-@dataclass(frozen=True)
-class Asset:
-    relative: str
-    url: str
-    api_url: str | None
-    size: int
-    digest: str
-
-
-YOLOV9_FILE = "open-image-models/yolo-v9-t-384-license-plate-end2end/yolo-v9-t-384-license-plates-end2end.onnx"
+YOLOV9_FILE = YOLOV9.relative
 RTDETR = Asset(
     RTDETR_FILE,
     "https://huggingface.co/Topurrra/rtdetr-license-plate-detection-onnx/resolve/"
     "aecb24a78e31cea03f59b83156d55dde84f20d94/plate_rtdetr.onnx",
     None, RTDETR_SIZE, RTDETR_SHA256,
 )
-ASSETS = (
-    Asset("yolo11n.pt", "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11n.pt",
-          "https://api.github.com/repos/ultralytics/assets/releases/assets/340060970",
-          5613764, "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1"),
-    Asset(YOLOV9_FILE,
-          "https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-384-license-plates-end2end.onnx",
-          "https://api.github.com/repos/ankandrew/open-image-models/releases/assets/195700452",
-          7771218, "888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8"),
-    Asset("fast-plate-ocr/cct-xs-v2-global-model/cct_xs_v2_global.onnx",
-          "https://github.com/ankandrew/fast-plate-ocr/releases/download/arg-plates/cct_xs_v2_global.onnx",
-          "https://api.github.com/repos/ankandrew/fast-plate-ocr/releases/assets/373528935",
-          3344292, "8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44"),
-    Asset("fast-plate-ocr/cct-xs-v2-global-model/cct_xs_v2_global_plate_config.yaml",
-          "https://github.com/ankandrew/fast-plate-ocr/releases/download/arg-plates/cct_xs_v2_global_plate_config.yaml",
-          "https://api.github.com/repos/ankandrew/fast-plate-ocr/releases/assets/373528911",
-          1725, "0335c74a305173bb6f393efed0fde03cadeaa0b649ed8e19f431016d8232d0a6"),
-)
+ASSETS = (VEHICLE, YOLOV9, CCT_MODEL, CCT_CONFIG)
 TEMPORARY_HTTP = {408, 500, 502, 503, 504}
-
-
-def verify(path: Path, asset: Asset) -> None:
-    if path.is_file() and not path.is_symlink() and path.stat().st_size == asset.size:
-        with path.open("rb") as stream:
-            if file_digest(stream, "sha256").hexdigest() == asset.digest:
-                return
-    raise ValueError(f"{asset.relative}: expected SHA-256 {asset.digest}; choose a clean model directory")
 
 
 def download_from_api(asset: Asset) -> bytes:
