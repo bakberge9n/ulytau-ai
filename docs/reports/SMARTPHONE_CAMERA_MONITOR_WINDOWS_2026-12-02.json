@@ -1,0 +1,41 @@
+{
+  "source": "two virtual Edge phones via QR, local HTTPS, WHIP, MediaMTX and RTSP/TCP",
+  "outage": "one browser loses HTTP; its own broker publication is closed",
+  "scan_seconds": 5,
+  "startup_grace_seconds": 180,
+  "failure_after_seconds": 15,
+  "stale_after_seconds": 30,
+  "recover_after_seconds": 10,
+  "notification_jobs": 0,
+  "trace": [
+    {
+      "step": "both_sources_healthy"
+    },
+    {
+      "step": "one_confirmed_outage",
+      "incident_id": 1,
+      "reason": "source_unavailable",
+      "failure_confirmation_seconds": 15.019
+    },
+    {
+      "step": "restart_preserved_same_open_incident",
+      "incident_id": 1
+    },
+    {
+      "step": "decodable_frames_recovering",
+      "incident_id": 1
+    },
+    {
+      "step": "stable_recovery_confirmed",
+      "incident_id": 1,
+      "confirmation_seconds": 14.565
+    },
+    {
+      "step": "repeat_outage_is_distinct",
+      "incident_id": 2,
+      "second_view_preserved": true
+    }
+  ],
+  "product_commit": "90d533c31186fff2666413f21d3a868286c0cda8",
+  "harness_lf_sha256": "d120677ea64ad510c4cdf35f0778719d5c3d18e446076b004451c25a569dc5fb"
+}

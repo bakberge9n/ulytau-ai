@@ -110,6 +110,100 @@ def write_production_report(args, rows, ids, work, natural, anonymous_status, na
     print(json.dumps(proof), flush=True)
 
 
+def check_phone_monitor(args, work, ids, phones, page, dialog, launch, entry, signal_port, media_session):
+    """Confirm default debounce against two live WebRTC-to-RTSP sources."""
+    first, second = ids
+    trace = []
+
+    def api(path):
+        return page.evaluate("async path => (await request(path)).json()", path)
+
+    def health(camera, state):
+        data = api("/api/map/cameras")
+        item = next(item["health"] for item in data["items"] if item["id"] == camera)
+        return item if item["state"] == state else None
+
+    def incidents():
+        return api("/api/camera-incidents")["items"]
+
+    def mark(step, **details):
+        trace.append({"step": step, **details})
+        print(json.dumps(trace[-1]), flush=True)
+
+    def drop():
+        published = media_session(first, "whip")
+        assert published
+        phones[0].context.set_offline(True)
+        expect(phones[0].locator("#phone-status")).to_contain_text("Нет сети")
+        with urlopen(Request(f"http://127.0.0.1:{signal_port}{published[1]}", method="DELETE"),
+                     timeout=5) as removed:
+            assert removed.status in (200, 204)
+
+    monitor = launch("monitor", [sys.executable, *entry, "monitor"])
+    wait_until(lambda: health(first, "healthy") and health(second, "healthy"),
+               85, "Both workers did not qualify their decoded frames")
+    assert not incidents()
+    watch = media_session(second, "whep")
+    assert watch
+    second_video = dialog.locator(".phone-stream").nth(1).locator("video")
+    playback = second_video.evaluate("video => video.currentTime")
+    mark("both_sources_healthy")
+
+    drop()
+    lost = wait_until(lambda: health(first, "offline"), 155, "Phone loss did not reach the default outage threshold")
+    first_id = lost["incident_id"]
+    row, = incidents()
+    assert row["id"] == first_id and row["closed_t"] is None
+    assert row["reason"] in {"stream_interrupted", "stale_frame", "source_unavailable"}
+    assert row["detected_t"] - row["started_t"] >= 15
+    assert health(second, "healthy") and media_session(second, "whep") == watch
+    mark("one_confirmed_outage", incident_id=first_id, reason=row["reason"],
+         failure_confirmation_seconds=round(row["detected_t"] - row["started_t"], 3))
+
+    old_heartbeat = api("/api/map/cameras")["monitor"]["updated_at"]
+    stop(monitor)
+    launch("monitor-restarted", [sys.executable, *entry, "monitor"])
+    wait_until(lambda: (api("/api/map/cameras")["monitor"]["updated_at"] or 0) > old_heartbeat,
+               20, "Fresh monitor heartbeat missing after restart")
+    persisted, = incidents()
+    assert persisted["id"] == first_id and persisted["closed_t"] is None
+    mark("restart_preserved_same_open_incident", incident_id=first_id)
+
+    with phones[0].expect_response(lambda reply: reply.url.endswith("/whip") and
+                                   reply.request.method == "POST" and reply.status == 201, timeout=32000):
+        phones[0].context.set_offline(False)
+    wait_until(lambda: health(first, "recovering"), 65, "First stable phone frames did not start recovery")
+    recovering, = incidents()
+    assert recovering["closed_t"] is None
+    mark("decodable_frames_recovering", incident_id=first_id)
+    wait_until(lambda: health(first, "healthy"), 35, "Phone did not sustain fresh decoded frames")
+    recovered, = incidents()
+    seconds = recovered["closed_t"] - recovered["recovered_t"]
+    assert recovered["id"] == first_id and recovered["close_reason"] == "recovered" and seconds >= 10
+    mark("stable_recovery_confirmed", incident_id=first_id, confirmation_seconds=round(seconds, 3))
+
+    drop()
+    repeated = wait_until(lambda: health(first, "offline"), 155, "Second phone loss did not create an incident")
+    second_id = repeated["incident_id"]
+    after = {row["id"]: row for row in incidents()}
+    assert first_id != second_id and set(after) == {first_id, second_id}
+    assert after[first_id]["close_reason"] == "recovered" and after[second_id]["closed_t"] is None
+    assert all(row["camera_id"] == first for row in after.values())
+    assert health(second, "healthy") and media_session(second, "whep") == watch
+    assert second_video.evaluate("video => video.currentTime") > playback + 2
+    mark("repeat_outage_is_distinct", incident_id=second_id, second_view_preserved=True)
+    with closing(sqlite3.connect((work / "data/ulytau.db").as_uri() + "?mode=ro", uri=True)) as db:
+        jobs, = db.execute("SELECT COUNT(*) FROM notification_jobs").fetchone()
+    assert jobs == 0
+    proof = {"source": "two virtual Edge phones via QR, local HTTPS, WHIP, MediaMTX and RTSP/TCP",
+             "outage": "one browser loses HTTP; its own broker publication is closed",
+             "scan_seconds": 5, "startup_grace_seconds": 180, "failure_after_seconds": 15,
+             "stale_after_seconds": 30, "recover_after_seconds": 10, "notification_jobs": jobs,
+             "trace": trace}
+    args.report.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(proof), flush=True)
+
+
 def run(args):
     work = Path(tempfile.mkdtemp(prefix="ylg-phones-", dir=args.work_directory)).resolve()
     print("Isolated test folder:", work, flush=True)
@@ -306,6 +400,12 @@ def run(args):
                 raw["yellow_line"].update(threshold_n_sec=thresholds[0], cure_sec=thresholds[1])
                 for camera in raw["cameras"]:
                     camera["fps_process"] = 2 if natural else 1
+                    if args.monitor_outage:
+                        camera["monitoring_enabled"] = True
+                if args.monitor_outage:
+                    from backend.app.monitoring import DEFAULTS
+
+                    raw["monitoring"] = dict(DEFAULTS)
                 assert not any(raw["notifications"].values())
                 settings.write_text(json.dumps(raw), encoding="utf-8")
                 fleet = launch("workers", [args.cv_python, *entry, "fleet", "--max-workers", "2"])
@@ -319,6 +419,10 @@ def run(args):
                                              data="v=0", headers={"Content-Type": "application/sdp"})
                 assert denied.status == 401
                 print("Both protected previews play; anonymous viewer denied", flush=True)
+                if args.monitor_outage:
+                    check_phone_monitor(args, work, ids, phones, page, dialog, launch, entry,
+                                        signal_port, media_session)
+                    return
                 if natural:
                     wait_until(lambda: all(worker(cam).get("state") == "running" for cam in ids),
                                80, "Both workers did not begin observing the clips")
@@ -432,8 +536,11 @@ def main():
     for name in ("work-directory", "models", "video", "scenarios", "ffmpeg", "mediamtx",
                  "caddy", "chromium", "cv-python", "report"):
         parser.add_argument("--" + name, type=lambda value: Path(value).resolve(), required=True)
-    parser.add_argument("--natural-video", type=lambda value: Path(value).resolve(),
-                        help="Run the 120+60 policy using this continuous MEVA clip for camera 2")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--natural-video", type=lambda value: Path(value).resolve(),
+                      help="Run the 120+60 policy using this continuous MEVA clip for camera 2")
+    mode.add_argument("--monitor-outage", action="store_true",
+                      help="Verify default outage and recovery intervals with two decoded phone streams")
     run(parser.parse_args())
 
 
