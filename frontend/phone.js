@@ -4,6 +4,7 @@
   const key = 'ylg-phone-device-v1';
   const status = text => {get('status').textContent = text;};
   let device, stream, session, abort, wake, requested = false, reconnect, failures = 0;
+  let starting = false, generation = 0;
   function controls() {
     get('permission').disabled = !device || requested;
     get('lens').disabled = !device || requested;
@@ -16,6 +17,10 @@
   function retry() {
     clearTimeout(reconnect);
     if (!requested) return;
+    if (!navigator.onLine) {
+      status('Нет сети. Ожидаем восстановления…');
+      return;
+    }
     status('Связь потеряна. Восстанавливаем соединение…');
     reconnect = setTimeout(start, Math.min(10000, 1200 * (2 ** Math.min(4, failures++))));
   }
@@ -40,7 +45,11 @@
     } finally {controls();}
   }
   async function start() {
-    if (!stream || !navigator.onLine) {retry(); return;}
+    if (starting) {retry(); return;}
+    if (!stream) return;
+    if (!navigator.onLine) {retry(); return;}
+    starting = true;
+    const attempt = generation;
     requested = true;
     controls();
     status('Подключаем видеопоток…');
@@ -51,29 +60,33 @@
         delete device.session;
         save();
       }
-      if (!requested) return;
+      if (!requested || attempt !== generation) return;
       abort = new AbortController();
-      session = await PhoneRTC.connect({id: device.camera_id, token: device.token,
+      const result = await PhoneRTC.connect({id: device.camera_id, token: device.token,
         track: stream.getVideoTracks()[0], signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20000)]),
         onState: state => {
-          if (!requested) return;
+          if (!requested || attempt !== generation) return;
           if (state === 'connected') {
             clearTimeout(reconnect); failures = 0; status('LIVE · Трансляция идёт');
           } else if (['failed', 'disconnected'].includes(state)) retry();
         }});
-      device.session = session.location;
+      if (!requested || attempt !== generation) {await result.close(); return;}
+      session = result;
+      device.session = result.location;
       save();
       if ('wakeLock' in navigator && document.visibilityState === 'visible' && !wake?.released && !wake) {
         wake = await navigator.wakeLock.request('screen').catch(() => null);
       }
     } catch (error) {
+      if (attempt !== generation) return;
       if (error.status === 401 || error.status === 404) {
         await stop(false);
         status('Подключение отозвано. Отсканируйте новый QR-код.');
       } else if (requested) retry();
-    }
+    } finally {starting = false;}
   }
   async function stop(show = true) {
+    generation++;
     requested = false;
     clearTimeout(reconnect);
     abort?.abort();
@@ -112,7 +125,7 @@
   get('lens').onchange = () => {if (stream) camera();};
   get('start').onclick = () => {requested = true; start();};
   get('stop').onclick = () => stop();
-  addEventListener('offline', () => {if (requested) status('Нет сети. Ожидаем восстановления…');});
+  addEventListener('offline', retry);
   addEventListener('online', () => {if (requested) retry();});
   addEventListener('pagehide', () => {stop(false);});
   init();

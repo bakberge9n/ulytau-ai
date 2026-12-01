@@ -1,0 +1,34 @@
+{
+  "browser": "Edge, two browser-injected virtual cameras from marked synthetic recording",
+  "https": "localhost through Caddy",
+  "local_ca_certificate_bypassed_in_client": true,
+  "rtsp": "loopback TCP",
+  "configured_test_seconds": [
+    3,
+    3
+  ],
+  "camera_count": 2,
+  "journal_counts": [
+    1,
+    1
+  ],
+  "frames_per_camera": [
+    2,
+    2
+  ],
+  "camera_marks_identify_their_own_jpeg": true,
+  "both_qr_codes_decoded": true,
+  "both_protected_views": true,
+  "anonymous_view_status": 401,
+  "journal_ui_selected_second_camera": true,
+  "first_recovered_publication_and_view": true,
+  "first_worker_observed_fresh_frames_after_reconnect": true,
+  "second_view_session_survived": true,
+  "first_revoked_while_live": true,
+  "external_notifications": false,
+  "post_recovery_and_revocation_fixed_counts": [
+    1,
+    1
+  ],
+  "notification_jobs": 0
+}

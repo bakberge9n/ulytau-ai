@@ -27,6 +27,8 @@
   }
   function stopViews() {
     for (const view of views.values()) {
+      clearTimeout(view.retry);
+      clearInterval(view.monitor);
       view.abort.abort();
       view.session?.close().catch(() => {});
     }
@@ -51,39 +53,57 @@
       video.onplaying = () => {status.textContent = 'LIVE · ' + item.id;};
       const actions = document.createElement('div');
       actions.className = 'actions';
-      const watch = button('Смотреть', async () => {
+      const watch = button('Смотреть', () => {
         if (views.has(item.id)) return;
         const handle = {abort: new AbortController()};
         views.set(item.id, handle);
         watch.disabled = true;
-        status.textContent = 'Подключаем поток…';
-        try {
-          for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-              handle.session = await PhoneRTC.connect({id: item.id, token: state.token, video,
-                signal: AbortSignal.any([handle.abort.signal, AbortSignal.timeout(20000)]),
-                onState: value => {
-                  if (['failed', 'disconnected'].includes(value) && views.get(item.id) === handle) {
-                    status.textContent = 'Поток прерван. Попробуйте снова.';
-                    watch.disabled = false;
-                    views.delete(item.id);
-                    handle.session?.close().catch(() => {});
-                  }
-                }});
-              break;
-            } catch (error) {
-              if (attempt === 2 || error.status !== 409 || handle.abort.signal.aborted) throw error;
-              await new Promise(resolve => setTimeout(resolve, 900));
+        const live = () => views.get(item.id) === handle && sequence === generation && dialog.open;
+        let failures = 0;
+        function retry() {
+          if (!live()) return;
+          clearInterval(handle.monitor);
+          status.textContent = 'Кадры не поступают. Переподключаем просмотр…';
+          handle.retry = setTimeout(attach, Math.min(10000, 900 * 2 ** Math.min(failures++, 4)));
+        }
+        async function attach() {
+          if (!live()) return;
+          let interrupted = false;
+          try {
+            await handle.session?.close();
+            if (!live()) return;
+            handle.session = await PhoneRTC.connect({id: item.id, token: state.token, video,
+              signal: AbortSignal.any([handle.abort.signal, AbortSignal.timeout(20000)]),
+              onState: value => {interrupted = ['failed', 'disconnected'].includes(value);}});
+            if (!live()) {
+              await handle.session.close();
+              return;
             }
-          }
-          if (sequence !== generation || !dialog.open) await handle.session.close();
-        } catch (error) {
-          if (views.get(item.id) === handle) {
+            const receivedFrames = () => video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime;
+            let current = receivedFrames();
+            let lastFrame = performance.now();
+            handle.monitor = setInterval(() => {
+              const frames = receivedFrames();
+              if (frames > current) {
+                current = frames;
+                lastFrame = performance.now();
+                failures = 0;
+              }
+              if (interrupted || performance.now() - lastFrame >= 6000) retry();
+            }, 1000);
+          } catch (error) {
+            if (!live()) return;
+            if (!error.status || [409, 502, 503, 504].includes(error.status)) {
+              retry();
+              return;
+            }
             views.delete(item.id);
             watch.disabled = false;
             status.textContent = error.message;
           }
         }
+        status.textContent = 'Подключаем поток…';
+        attach();
       });
       watch.disabled = !item.paired;
       actions.append(watch);

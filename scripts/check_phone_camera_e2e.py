@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import cv2
 import numpy as np
@@ -107,6 +107,21 @@ def run(args):
         except sqlite3.Error:
             return None
         return entries if set(camera_ids) <= {entry[0] for entry in entries} else None
+
+    def media_session(camera_id, kind):
+        db_path = work / "data/ulytau.db"
+        with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            return db.execute(
+                "SELECT id,upstream FROM phone_media_sessions WHERE camera_id=? AND kind=? AND upstream IS NOT NULL",
+                (camera_id, kind)).fetchone()
+
+    def worker(camera_id):
+        path = work / "data/runtime" / (sha256(camera_id.encode()).hexdigest() + ".json")
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return result if result.get("camera_id") == camera_id else {}
 
     with ExitStack() as resources:
         def launch(label, cmd):
@@ -236,9 +251,14 @@ def run(args):
                         jpeg = path.read_bytes()
                         image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), 1)
                         assert jpeg.startswith(b"\xff\xd8") and image is not None
-                        color = image[8:22, 70:84].mean(axis=(0, 1))
+                        height, width = image.shape[:2]
+                        # WebRTC may negotiate a smaller frame under load.
+                        top, bottom = round(8 * height / 426), round(22 * height / 426)
+                        left, right = round(70 * width / 640), round(84 * width / 640)
+                        color = image[top:bottom, left:right].mean(axis=(0, 1))
                         channel = 2 if cid == ids[0] else 0
-                        assert color[channel] > 130 and color[channel] > min(color) + 80, color
+                        assert color[channel] > 130 and color[channel] > max(color[index] for index in range(3)
+                                                                             if index != channel) + 80, color
                         shots.append(sha256(jpeg).hexdigest())
                     evidence.setdefault(cid, shots)
                 assert set(evidence) == set(ids)
@@ -248,8 +268,46 @@ def run(args):
                       encodeURIComponent(id) + '&limit=100')).json()""", cid)
                     assert table and all(row["camera_id"] == cid for row in table)
                     displayed.append(len(table))
-                phones[0].locator("#phone-stop").click()
-                expect(phones[0].locator("#phone-status")).to_contain_text("остановлена")
+                initial_publish = media_session(ids[0], "whip")
+                initial_view = media_session(ids[0], "whep")
+                continuing_view = media_session(ids[1], "whep")
+                assert initial_publish and initial_view and continuing_view
+                before_loss = worker(ids[0]).get("stream_observed_since")
+                assert before_loss
+                first_video = dialog.locator(".phone-stream").nth(0).locator("video")
+                second_video = dialog.locator(".phone-stream").nth(1).locator("video")
+                continuing_time = second_video.evaluate("video => video.currentTime")
+                phones[0].context.set_offline(True)
+                expect(phones[0].locator("#phone-status")).to_contain_text("Нет сети")
+                # Model a media-path loss as well as the phone's HTTP outage. Only
+                # this isolated test's own upstream session is deliberately closed.
+                with urlopen(Request(f"http://127.0.0.1:{signal_port}{initial_publish[1]}",
+                                     method="DELETE"), timeout=5) as removed:
+                    assert removed.status in (200, 204)
+                expect(dialog.locator(".phone-stream").nth(0).locator("p")).to_contain_text(
+                    "Переподключаем", timeout=18000)
+                with phones[0].expect_response(lambda result: result.url.endswith("/whip")
+                                               and result.request.method == "POST" and result.status == 201,
+                                               timeout=30000):
+                    phones[0].context.set_offline(False)
+                expect(phones[0].locator("#phone-status")).to_contain_text("LIVE", timeout=25000)
+                expect(dialog.locator(".phone-stream").nth(0).locator("p")).to_contain_text("LIVE", timeout=30000)
+                assert media_session(ids[0], "whip") != initial_publish
+                assert media_session(ids[0], "whep") != initial_view
+                assert media_session(ids[1], "whep") == continuing_view
+                assert second_video.evaluate("video => video.currentTime") > continuing_time + 1
+                assert first_video.evaluate("video => video.readyState") >= 2
+                def resumed_worker():
+                    info = worker(ids[0])
+                    return (info.get("state") == "running" and info.get("frames", 0) >= 2
+                            and (info.get("stream_observed_since") or 0) > before_loss)
+
+                wait_until(resumed_worker, 65, "First worker did not observe fresh frames after reconnection")
+                revoke = page.evaluate("""async id => (await request('/api/phone-cameras/' +
+                    encodeURIComponent(id) + '/connection', {method: 'DELETE'})).status""", ids[0])
+                assert revoke == 204
+                expect(phones[0].locator("#phone-status")).to_contain_text("отозвано", timeout=25000)
+                assert media_session(ids[0], "whip") is None and media_session(ids[0], "whep") is None
                 expect(phones[1].locator("#phone-status")).to_contain_text("LIVE")
                 second = dialog.locator(".phone-stream").nth(1)
                 expect(second.locator("p")).to_contain_text("LIVE")
@@ -266,7 +324,10 @@ def run(args):
                          "camera_marks_identify_their_own_jpeg": True,
                          "both_qr_codes_decoded": True, "both_protected_views": True, "anonymous_view_status": denied.status,
                          "journal_ui_selected_second_camera": True,
-                         "stopping_first_leaves_second_live": True, "external_notifications": False}
+                         "first_recovered_publication_and_view": True,
+                         "first_worker_observed_fresh_frames_after_reconnect": True,
+                         "second_view_session_survived": True,
+                         "first_revoked_while_live": True, "external_notifications": False}
                 args.report.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
                 print(json.dumps(proof), flush=True)
             finally:
