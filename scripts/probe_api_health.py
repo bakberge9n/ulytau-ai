@@ -26,10 +26,11 @@ def parse_origin(value: str) -> tuple[str, int]:
     return url.hostname, port or 443
 
 
-def check(host: str, port: int, timeout: float, context: ssl.SSLContext) -> tuple[str, int | None]:
+def check(host: str, port: int, timeout: float, context: ssl.SSLContext, *,
+          require_ready: bool = False) -> tuple[str, int | None]:
     connection = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)
     try:
-        connection.request("GET", "/api/health", headers={
+        connection.request("GET", "/api/ready" if require_ready else "/api/health", headers={
             "Accept": "application/json",
             "Cache-Control": "no-cache",
         })
@@ -59,6 +60,7 @@ def main(argv=None) -> int:
     parser.add_argument("origin", help="operator-facing HTTPS origin, e.g. https://guard.example.org")
     parser.add_argument("--timeout", type=float, default=5, help="network operation timeout in seconds (default: 5)")
     parser.add_argument("--ca-file", help="PEM trust bundle for a private certification authority")
+    parser.add_argument("--require-ready", action="store_true", help="also require readable SQLite journals")
     args = parser.parse_args(argv)
     if not math.isfinite(args.timeout) or not 0 < args.timeout <= 60:
         parser.error("--timeout must be greater than 0 and at most 60 seconds")
@@ -70,7 +72,7 @@ def main(argv=None) -> int:
         context = ssl.create_default_context(cafile=args.ca_file)
     except OSError:
         parser.error("could not load the requested TLS trust bundle")
-    status, http_status = check(host, port, args.timeout, context)
+    status, http_status = check(host, port, args.timeout, context, require_ready=args.require_ready)
     print(json.dumps({"ok": status == "ok", "result": status, "http_status": http_status}))
     return 0 if status == "ok" else 1
 

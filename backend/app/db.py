@@ -1,5 +1,6 @@
 from __future__ import annotations
 import sqlite3, os, json, threading
+from contextlib import closing
 from pathlib import Path
 
 _DB_PATH = Path(os.environ.get("ULYTAU_DB",
@@ -163,6 +164,22 @@ def conn() -> sqlite3.Connection:
             raise
         _local.c = c
     return c
+
+def journal_readable() -> bool:
+    """Check the current journal without creating or migrating a database."""
+    try:
+        source = _DB_PATH.resolve().as_uri() + '?mode=ro'
+        with closing(sqlite3.connect(source, uri=True, timeout=0.25)) as connection:
+            version, = connection.execute("PRAGMA user_version").fetchone()
+            if version != SCHEMA_VERSION:
+                return False
+            connection.execute(
+                "SELECT (SELECT id FROM violations LIMIT 1), (SELECT id FROM zone_visits LIMIT 1)"
+            ).fetchone()
+    except (OSError, sqlite3.Error):
+        return False
+    return True
+
 
 def insert(table: str, data: dict) -> int:
     _validate_write(table, data)

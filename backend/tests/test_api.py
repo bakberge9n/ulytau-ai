@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 
 import cv2
 import numpy as np
@@ -57,6 +59,39 @@ def test_login_and_empty_database_do_not_generate_events(client):
     assert totals["violations_fixed"] == 0
     assert totals["parking_revenue"] == 0
     assert client.get("/api/health").json()["vision_status"] == "not_reported"
+
+
+@pytest.mark.parametrize("failure", ["missing", "corrupt", "old_schema", "missing_archive"])
+def test_readiness_reports_unavailable_journal_and_recovers(client, app_state, tmp_path, monkeypatch, failure):
+    ready = client.get("/api/ready")
+    assert ready.status_code == 200
+    assert ready.json() == {"component": "api", "status": "ok"}
+    assert ready.headers["Cache-Control"] == "private, no-store"
+
+    test_db = tmp_path / "journal.sqlite3"
+    if failure == "corrupt":
+        test_db.write_bytes(b"not a SQLite database")
+    elif failure in ("old_schema", "missing_archive"):
+        with closing(sqlite3.connect(test_db)) as connection:
+            connection.execute("CREATE TABLE violations(id INTEGER PRIMARY KEY)")
+            if failure == "old_schema":
+                connection.execute("CREATE TABLE zone_visits(id INTEGER PRIMARY KEY)")
+                connection.execute(f"PRAGMA user_version={db.SCHEMA_VERSION - 1}")
+            else:
+                connection.execute(f"PRAGMA user_version={db.SCHEMA_VERSION}")
+            connection.commit()
+
+    original = test_db.read_bytes() if test_db.exists() else None
+    monkeypatch.setattr(db, "_DB_PATH", test_db)
+    ready = client.get("/api/ready")
+    assert ready.status_code == 503
+    assert ready.json() == {"component": "api", "status": "unavailable"}
+    assert ready.headers["Cache-Control"] == "private, no-store"
+    assert client.get("/api/health").status_code == 200
+    assert (test_db.read_bytes() if test_db.exists() else None) == original
+
+    monkeypatch.setattr(db, "_DB_PATH", app_state.db_path)
+    assert client.get("/api/ready").status_code == 200
 
 
 def test_visit_archive_filters_pages_and_checks_frame_authorization(client, app_state):

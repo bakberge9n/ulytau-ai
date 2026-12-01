@@ -78,8 +78,8 @@ class Api:
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             try:
-                health, _ = self.json("/api/health", auth=False)
-                require(health.get("component") == "api", "Unexpected health response")
+                readiness, _ = self.json("/api/ready", auth=False)
+                require(readiness == {"component": "api", "status": "ok"}, "Unexpected readiness response")
                 return
             except (OSError, RuntimeError):
                 time.sleep(.25)

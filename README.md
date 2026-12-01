@@ -153,6 +153,7 @@ Telegram/WhatsApp/Gmail этими проверками не подтвержд�
 | Маршрут | Назначение |
 |---|---|
 | `GET /api/health` | Доступность API; не состояние камер |
+| `GET /api/ready` | Чтение SQLite-журналов нарушений и проездов. При недоступности возвращает HTTP 503 |
 | `GET /api/system` | Состояние обработчиков и очереди, без секретов |
 | `GET /api/violations`, `/api/parkings` | Журналы с `q`, `status`, `camera_id`, `from_t`, `to_t` |
 | `GET /api/violations/{id}`, `/api/parkings/{id}` | Карточка с состоянием кадров и доставки |

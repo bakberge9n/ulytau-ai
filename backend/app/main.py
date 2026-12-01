@@ -1003,6 +1003,13 @@ def health():
     return {"status": "ok", "component": "api", "vision_status": "not_reported", "time": time.time()}
 
 
+@app.get("/api/ready", responses={503: {"description": "Journal unavailable"}})
+def readiness():
+    if not db.journal_readable():
+        return JSONResponse({"component": "api", "status": "unavailable"}, status_code=503)
+    return {"component": "api", "status": "ok"}
+
+
 @app.get("/")
 def index():
     idx = FRONTEND / "index.html"

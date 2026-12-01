@@ -62,6 +62,21 @@ def test_probe_reports_transport_failure_without_publishing_error_details(monkey
     client.close.assert_called_once()
 
 
+def test_probe_can_check_journal_readiness_instead_of_process_liveness(monkeypatch, capsys):
+    response = Mock(status=503)
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=False)
+    client = Mock()
+    client.getresponse.return_value = response
+    monkeypatch.setattr(probe.http.client, "HTTPSConnection", Mock(return_value=client))
+
+    assert probe.main(["https://guard.example.org", "--require-ready"]) == 1
+    assert client.request.call_args.args == ("GET", "/api/ready")
+    assert json.loads(capsys.readouterr().out) == {
+        "ok": False, "result": "http_status", "http_status": 503,
+    }
+
+
 def test_probe_does_not_preserve_url_credentials_in_configuration_errors(capsys):
     with pytest.raises(SystemExit) as exit_info:
         probe.main(["https://operator:private-value@guard.example.org"])
