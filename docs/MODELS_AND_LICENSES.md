@@ -27,6 +27,13 @@
 в `backend/app/pipeline/tracker.py`; ByteTrack в текущем worker не используется.
 Qwen/VLM-перепроверка и переключатель `detector: RT-DETR` не реализованы.
 
+Штатный кэш готовится через [`prepare_cv_models.py`](../scripts/prepare_cv_models.py).
+Команда содержит размеры, SHA-256 и пути четырёх файлов. Источники весов —
+[Ultralytics v8.4.0](https://github.com/ultralytics/assets/releases/tag/v8.4.0),
+[Open Image Models](https://github.com/ankandrew/open-image-models/releases/tag/assets) и
+[FastPlateOCR](https://github.com/ankandrew/fast-plate-ocr/releases/tag/arg-plates).
+Подготовка выполняется отдельно от передачи исходного кода и запуска камер.
+
 ## Что означает AGPL для поставки
 
 Старое утверждение «для внутреннего использования ограничений нет» удалено:

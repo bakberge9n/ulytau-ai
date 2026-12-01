@@ -1,0 +1,19 @@
+{
+  "tested_application_base_commit": "412aed8607589f1bc82e14f8e7d294559c54ba5e",
+  "bootstrap_git_blob": "6fd3ba709b06c8fe003363121cae6cb82a0a7d8d",
+  "bootstrap_sha256_lf": "e0447b8512f7ca4785231c6de74140cd4d01fce2e697b85575d2b61dee4bfecd",
+  "platform": "Windows, Python 3.12.3, CPU",
+  "dependencies": {"ultralytics-opencv-headless": "8.4.221", "torch": "2.14.1+cpu", "fast-alpr": "0.4.0", "fast-plate-ocr": "1.1.0", "open-image-models": "0.6.0", "onnxruntime": "1.32.0"},
+  "fresh_download_sha256_verified": 4,
+  "local_copy_sha256_verified": 4,
+  "upstream_digest_matched": ["yolo11n.pt", "cct_xs_v2_global.onnx", "cct_xs_v2_global_plate_config.yaml"],
+  "plate_detector_digest_matched_previous_validated_local_cache_and_fresh_release": true,
+  "offline_attempt_without_yolo_offline": "Ultralytics made a DNS lookup and the Python network guard blocked it",
+  "offline_settings": {"YOLO_OFFLINE": "true", "YOLO_AUTOINSTALL": "false"},
+  "python_socket_audit": {"instrumented_processes": 4, "network_attempts": 0, "host_firewall_unchanged": true},
+  "passed_stages": ["vehicle_load", "vehicle_inference", "alpr_load", "alpr_inference", "direct_ocr_inference", "project_adapter"],
+  "smoke_elapsed_seconds": 15.93,
+  "scope": "Model startup and inference on a synthetic blank frame and crop. Python socket auditing applies to this process tree.",
+  "field_accuracy_measured": false,
+  "weights_part_of_source_bundle": false
+}
