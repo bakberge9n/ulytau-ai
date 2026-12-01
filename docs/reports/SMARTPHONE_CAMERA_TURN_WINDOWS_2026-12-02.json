@@ -1,0 +1,59 @@
+{
+  "source": "two Edge virtual phones via app HTTPS and loopback authenticated UDP TURN",
+  "configured_worker_fps": 0.5,
+  "publisher_stats": [
+    {
+      "browser_policy": "relay",
+      "selected_candidate_type": "relay",
+      "sent_bytes": 765086,
+      "received_bytes": 13051,
+      "ephemeral_turn_configured": true
+    },
+    {
+      "browser_policy": "relay",
+      "selected_candidate_type": "relay",
+      "sent_bytes": 501663,
+      "received_bytes": 9705,
+      "ephemeral_turn_configured": true
+    }
+  ],
+  "viewer_stats": [
+    {
+      "browser_policy": "relay",
+      "selected_candidate_type": "relay",
+      "sent_bytes": 3421,
+      "received_bytes": 371214,
+      "ephemeral_turn_configured": true
+    },
+    {
+      "browser_policy": "relay",
+      "selected_candidate_type": "relay",
+      "sent_bytes": 3911,
+      "received_bytes": 456517,
+      "ephemeral_turn_configured": true
+    }
+  ],
+  "same_source_rtsp_and_jpeg_confirmed": true,
+  "journal_counts": [
+    1,
+    1
+  ],
+  "anonymous_view_http": 401,
+  "external_notifications": false,
+  "product_commit": "6eb96b6911265da00c677263d69e54cd6dfd4718",
+  "source_lf_sha256": {
+    "scripts/check_phone_camera_e2e.py": "28871c02d36d74009a769f6b611b7e013a576c83a723fc06733679a21cd60436",
+    "scripts/turn_fixture/main.go": "3ef2b5021a29ad6209753142b77f38439ec077aa77f01ca51a46f81d533d13c6",
+    "scripts/turn_fixture/go.mod": "8b17b140664a84ece30383e32822f9c8c4476104f6bfd8de60606c054940e3e0",
+    "scripts/turn_fixture/go.sum": "80952965a49d63e8b45885854948bd47ecf5af7cf29208308c579bef8b606ea6"
+  },
+  "turn_fixture_module": "github.com/pion/turn/v4@v4.1.4",
+  "go_archive_sha256": "178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e",
+  "go_build_version": "go1.27.4 windows/amd64",
+  "final_rows_per_camera": [
+    1,
+    1
+  ],
+  "notification_jobs": 0,
+  "initial_1_fps_run": "relay-only browser previews played; under load processing_stale_frame caused review without two fixed rows"
+}

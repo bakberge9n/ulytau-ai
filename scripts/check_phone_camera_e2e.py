@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from secrets import token_urlsafe
 import signal
 import socket
 import sqlite3
@@ -54,6 +55,53 @@ def wait_until(predicate, timeout, explanation):
             return result
         time.sleep(0.4)
     raise AssertionError(explanation)
+
+
+RELAY_ONLY_CONTEXT = """(() => {
+  const Original = window.RTCPeerConnection;
+  window.relayFixturePeers = [];
+  window.RTCPeerConnection = class extends Original {
+    constructor(options = {}) {
+      super({...options, iceTransportPolicy: 'relay'});
+      window.relayFixturePeers.push(this);
+    }
+  };
+})();"""
+
+
+def relay_connection_stats(page):
+    return page.evaluate("""async () => {
+      const result = [];
+      for (const peer of window.relayFixturePeers) {
+        if (peer.connectionState !== 'connected') continue;
+        const stats = await peer.getStats();
+        for (const report of stats.values()) {
+          if (report.type !== 'transport' || !report.selectedCandidatePairId) continue;
+          const pair = stats.get(report.selectedCandidatePairId);
+          const candidate = stats.get(pair?.localCandidateId);
+          const config = peer.getConfiguration();
+          result.push({
+            browser_policy: config.iceTransportPolicy,
+            selected_candidate_type: candidate?.candidateType,
+            sent_bytes: pair?.bytesSent || 0,
+            received_bytes: pair?.bytesReceived || 0,
+            ephemeral_turn_configured: config.iceServers.some(server =>
+              String(server.urls).startsWith('turn:') && /^[0-9]+(?::|$)/.test(server.username || '') &&
+              typeof server.credential === 'string' && server.credential.length > 0)
+          });
+        }
+      }
+      return result;
+    }""")
+
+
+def assert_relay_path(phones, viewer):
+    publishers = [item for phone in phones for item in relay_connection_stats(phone)]
+    viewers = relay_connection_stats(viewer)
+    assert len(publishers) == len(viewers) == 2
+    assert all(entry["browser_policy"] == "relay" and entry["selected_candidate_type"] == "relay"
+               and entry["ephemeral_turn_configured"] for entry in [*publishers, *viewers])
+    return publishers, viewers
 
 
 def write_production_report(args, rows, ids, work, natural, anonymous_status, natural_started_at):
@@ -239,6 +287,12 @@ def run(args):
         "moq": False, "api": False, "pathDefaults": {"record": False, "overridePublisher": False},
         "paths": {"~^PHONE-[A-Za-z0-9_-]{16}$": {"source": "publisher"}},
     }
+    turn_port = port(socket.SOCK_DGRAM) if args.turn_relay else None
+    if turn_port:
+        assert turn_port != udp
+        turn_secret = token_urlsafe(32)
+        data["webrtcICEServers2"] = [{"url": f"turn:127.0.0.1:{turn_port}?transport=udp",
+                                      "username": "AUTH_SECRET", "password": turn_secret, "clientOnly": True}]
     broker_config = work / "mediamtx.json"
     broker_config.write_text(json.dumps(data), encoding="utf-8")
     config_file = work / "Caddyfile"
@@ -283,13 +337,18 @@ def run(args):
         return result if result.get("camera_id") == camera_id else {}
 
     with ExitStack() as resources:
-        def launch(label, cmd):
+        def launch(label, cmd, overrides=None):
             log = resources.enter_context((work / f"{label}.log").open("wb"))
-            proc = subprocess.Popen([str(arg) for arg in cmd], cwd=ROOT, env=env, stdout=log,
+            proc = subprocess.Popen([str(arg) for arg in cmd], cwd=ROOT, env={**env, **(overrides or {})}, stdout=log,
                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **options)
             resources.callback(stop, proc)
             return proc
 
+        if turn_port:
+            relay = launch("turn", [args.turn_relay], {"YLG_TEST_TURN_PORT": str(turn_port),
+                                                       "YLG_TEST_TURN_SECRET": turn_secret})
+            wait_until(lambda: relay.poll() is None and "Loopback TURN fixture ready" in
+                       (work / "turn.log").read_text(encoding="utf-8"), 10, "Loopback TURN relay did not start")
         broker = launch("broker", [args.mediamtx, broker_config])
         proxy = launch("proxy", [args.caddy, "run", "--config", config_file, "--adapter", "caddyfile"])
         app = launch("api", [sys.executable, *entry, "api", "--port", str(http)])
@@ -314,6 +373,8 @@ def run(args):
             ])
             try:
                 operator_context = browser.new_context(ignore_https_errors=True)
+                if turn_port:
+                    operator_context.add_init_script(RELAY_ONLY_CONTEXT)
                 page = operator_context.new_page()
                 page.goto(origin + "/", timeout=30000)
                 page.locator("#username").fill("operator")
@@ -338,6 +399,8 @@ def run(args):
                     ids.append(invitation["camera_id"])
                     phone_context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844},
                                                         permissions=["camera"])
+                    if turn_port:
+                        phone_context.add_init_script(RELAY_ONLY_CONTEXT)
                     browser_source = {"marker": "red" if index == 1 else "blue",
                                       "natural": bool(natural and index == 2)}
                     phone_context.add_init_script(script=("""(({marker, natural}) => {
@@ -398,8 +461,9 @@ def run(args):
                 raw["cameras"] = [camera for camera in raw["cameras"] if camera["id"] in ids]
                 thresholds = [120, 60] if natural else [3, 3]
                 raw["yellow_line"].update(threshold_n_sec=thresholds[0], cure_sec=thresholds[1])
+                processing_fps = 0.5 if turn_port else (2 if natural else 1)
                 for camera in raw["cameras"]:
-                    camera["fps_process"] = 2 if natural else 1
+                    camera["fps_process"] = processing_fps
                     if args.monitor_outage:
                         camera["monitoring_enabled"] = True
                 if args.monitor_outage:
@@ -419,6 +483,9 @@ def run(args):
                                              data="v=0", headers={"Content-Type": "application/sdp"})
                 assert denied.status == 401
                 print("Both protected previews play; anonymous viewer denied", flush=True)
+                if turn_port:
+                    assert_relay_path(phones, page)
+                    print("Two WHIP and two WHEP selected ICE pairs use a relay candidate", flush=True)
                 if args.monitor_outage:
                     check_phone_monitor(args, work, ids, phones, page, dialog, launch, entry,
                                         signal_port, media_session)
@@ -465,6 +532,18 @@ def run(args):
                       encodeURIComponent(id) + '&limit=100')).json()""", cid)
                     assert table and all(row["camera_id"] == cid for row in table)
                     displayed.append(len(table))
+                if turn_port:
+                    publishers, viewers = assert_relay_path(phones, page)
+                    assert all(entry["sent_bytes"] > 10000 for entry in publishers)
+                    assert all(entry["received_bytes"] > 10000 for entry in viewers)
+                    proof = {"source": "two Edge virtual phones via app HTTPS and loopback authenticated UDP TURN",
+                             "configured_worker_fps": processing_fps,
+                             "publisher_stats": publishers, "viewer_stats": viewers,
+                             "same_source_rtsp_and_jpeg_confirmed": True, "journal_counts": displayed,
+                             "anonymous_view_http": denied.status, "external_notifications": False}
+                    args.report.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+                    print(json.dumps(proof), flush=True)
+                    return
                 initial_publish = media_session(ids[0], "whip")
                 initial_view = media_session(ids[0], "whep")
                 continuing_view = media_session(ids[1], "whep")
@@ -541,6 +620,8 @@ def main():
                       help="Run the 120+60 policy using this continuous MEVA clip for camera 2")
     mode.add_argument("--monitor-outage", action="store_true",
                       help="Verify default outage and recovery intervals with two decoded phone streams")
+    mode.add_argument("--turn-relay", type=lambda value: Path(value).resolve(),
+                      help="Run browsers with relay-only ICE through a loopback TURN fixture executable")
     run(parser.parse_args())
 
 
