@@ -56,6 +56,60 @@ def wait_until(predicate, timeout, explanation):
     raise AssertionError(explanation)
 
 
+def write_production_report(args, rows, ids, work, natural, anonymous_status, natural_started_at):
+    assert len(rows) == 2, "Expected exactly two completed violation episodes"
+    summaries = []
+    for cid, expected in zip(ids, ("fixed", "cured")):
+        row, = (entry for entry in rows if entry[0] == cid)
+        _, status, before, after, first_at, detected_at, fixed_at, departed_at, plate, valid = row
+        assert status == expected
+        assert 120 <= detected_at - first_at < 123
+        if expected == "fixed":
+            assert 60 <= fixed_at - detected_at < 63 and before != after
+        else:
+            assert first_at >= natural_started_at
+            assert fixed_at is None and not after and 0 < departed_at - detected_at < 60
+        proof = []
+        for filename in (before, after):
+            if not filename:
+                continue
+            path = (work / filename).resolve()
+            assert path.is_relative_to(work / "data/frames")
+            jpeg = path.read_bytes()
+            width = cv2.imdecode(np.frombuffer(jpeg, np.uint8), 1).shape[1]
+            assert jpeg.startswith(b"\xff\xd8")
+            proof.append({"sha256": sha256(jpeg).hexdigest(), "width": width})
+        assert len(proof) == (2 if expected == "fixed" else 1)
+        summaries.append({
+            "source": "synthetic marked parked scene (repeating 10 seconds)" if expected == "fixed" else
+                      "continuous MEVA G328 recording at 1x",
+            "status": status,
+            "detection_from_first_observed_seconds": round(detected_at - first_at, 3),
+            "fix_after_detection_seconds": round(fixed_at - detected_at, 3) if fixed_at else None,
+            "departure_after_detection_seconds": round(departed_at - detected_at, 3) if departed_at else None,
+            "valid_plate": bool(valid),
+            "expected_synthetic_plate": plate == "743 BMT 15" if expected == "fixed" else None,
+            "evidence": proof,
+        })
+    with closing(sqlite3.connect((work / "data/ulytau.db").as_uri() + "?mode=ro", uri=True)) as db:
+        jobs, = db.execute("SELECT COUNT(*) FROM notification_jobs").fetchone()
+        passing, = db.execute("""SELECT COUNT(*) FROM zone_visits
+                              WHERE camera_id=? AND state='departed' AND violation_id IS NOT NULL""",
+                              (ids[1],)).fetchone()
+    assert jobs == 0 and passing >= 1
+    proof = {
+        "source": "two Edge virtual phones over QR, WHIP, local MediaMTX and RTSP",
+        "https": "localhost via Caddy with isolated local CA exception",
+        "policy": [120, 60], "configured_sample_fps": 2, "episodes": summaries,
+        "natural_video_sha256": natural["sha256"],
+        "natural_preroll": "blank frames shown while both workers start; no vehicles before the recording",
+        "anonymous_view_http": anonymous_status,
+        "notification_jobs": jobs, "natural_departure_visit_linked": True,
+    }
+    args.report.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(proof), flush=True)
+
+
 def run(args):
     work = Path(tempfile.mkdtemp(prefix="ylg-phones-", dir=args.work_directory)).resolve()
     print("Isolated test folder:", work, flush=True)
@@ -68,13 +122,21 @@ def run(args):
     private.write_text(content.replace("ULYTAU_MODELS=models", f"ULYTAU_MODELS={args.models}") + "\n"
                        f"ULYTAU_PHONE_ENABLED=1\nULYTAU_PHONE_WEBRTC_PORT={signal_port}\n"
                        f"ULYTAU_PHONE_RTSP_PORT={rtsp}\n", encoding="utf-8")
-    test = json.loads(args.scenarios.read_text(encoding="utf-8"))["synthetic-readable-plate-120-60"]
+    scenarios = json.loads(args.scenarios.read_text(encoding="utf-8"))
+    test = scenarios["synthetic-readable-plate-120-60"]
+    natural = scenarios["real-departure-120-60"] if args.natural_video else None
     assert sha256(args.video.read_bytes()).hexdigest() == test["sha256"]
+    if natural:
+        assert sha256(args.natural_video.read_bytes()).hexdigest() == natural["sha256"]
     fixture = work / "virtual-camera.mp4"
     subprocess.run([str(args.ffmpeg), "-hide_banner", "-loglevel", "error", "-ss", "10", "-i", str(args.video),
                     "-t", "10", "-vf", "fps=10,scale=640:426,drawbox=x=0:y=0:w=45:h=12:color=red:t=fill:enable='mod(n,2)'",
                     "-pix_fmt", "yuv420p", "-an", "-c:v", "libx264", "-preset", "ultrafast", str(fixture)],
                    check=True, timeout=60)
+    if natural:
+        # Keep the licensed clip contiguous at its original speed and size.
+        subprocess.run([str(args.ffmpeg), "-hide_banner", "-loglevel", "error", "-i", str(args.natural_video),
+                        "-an", "-c:v", "copy", str(work / "natural-camera.mp4")], check=True, timeout=30)
     data = {
         "logLevel": "info", "rtsp": True, "rtspAddress": f"127.0.0.1:{rtsp}", "rtspTransports": ["tcp"],
         "webrtc": True, "webrtcAddress": f"127.0.0.1:{signal_port}",
@@ -88,7 +150,8 @@ def run(args):
     config_file = work / "Caddyfile"
     config_file.write_text(f"{{\n admin off\n auto_https disable_redirects\n skip_install_trust\n}}\n"
                            f"{origin} {{\n bind 127.0.0.1\n tls internal\n"
-                           f" handle /virtual-camera.mp4 {{\n root * \"{work.as_posix()}\"\n file_server\n }}\n"
+                           f" @fixtures path /virtual-camera.mp4 /natural-camera.mp4\n"
+                           f" handle @fixtures {{\n root * \"{work.as_posix()}\"\n file_server\n }}\n"
                            f" handle {{\n reverse_proxy 127.0.0.1:{http}\n }}\n}}\n",
                            encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(
@@ -99,14 +162,16 @@ def run(args):
     entry = [ROOT / "scripts/run_service.py", "--env-file", private]
     options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
 
-    def journal(camera_ids):
+    def journal(camera_ids, expected=("fixed", "fixed")):
         database = work / "data/ulytau.db"
         try:
             with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
-                entries = db.execute("SELECT camera_id,status,shot_detect,shot_fix FROM violations WHERE status='fixed'").fetchall()
+                entries = db.execute("""SELECT camera_id,status,shot_detect,shot_fix,first_in_zone_t,detected_t,
+                                     fixed_t,departed_t,plate,plate_valid
+                                     FROM violations WHERE status IN ('fixed','cured') ORDER BY id""").fetchall()
         except sqlite3.Error:
             return None
-        return entries if set(camera_ids) <= {entry[0] for entry in entries} else None
+        return entries if set(zip(camera_ids, expected)) <= {entry[:2] for entry in entries} else None
 
     def media_session(camera_id, kind):
         db_path = work / "data/ulytau.db"
@@ -179,22 +244,38 @@ def run(args):
                     ids.append(invitation["camera_id"])
                     phone_context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844},
                                                         permissions=["camera"])
-                    marker_color = "red" if index == 1 else "blue"
-                    phone_context.add_init_script(script=("""(marker => {
+                    browser_source = {"marker": "red" if index == 1 else "blue",
+                                      "natural": bool(natural and index == 2)}
+                    phone_context.add_init_script(script=("""(({marker, natural}) => {
                       let phase = 0;
                       const media = navigator.mediaDevices;
                       if (!media) return;
                       media.getUserMedia = async options => {
                         if (options.audio !== false) throw new Error('Unexpected audio request');
                         const source = document.createElement('video');
-                        source.src = '/virtual-camera.mp4';
-                        source.loop = source.muted = source.playsInline = true;
+                        source.src = natural ? '/natural-camera.mp4' : '/virtual-camera.mp4';
+                        source.loop = !natural;
+                        source.muted = source.playsInline = true;
                         await source.play();
+                        let sourceStarted = !natural;
+                        if (natural) {
+                          source.pause(); source.currentTime = 0;
+                          window.runNaturalFixture = async () => {
+                            await source.play();
+                            const startedAt = Date.now() / 1000;
+                            sourceStarted = true;
+                            return startedAt;
+                          };
+                        }
                         const canvas = document.createElement('canvas');
-                        canvas.width = 640; canvas.height = 426;
+                        canvas.width = source.videoWidth; canvas.height = source.videoHeight;
                         const drawing = canvas.getContext('2d');
                         const timer = setInterval(() => {
-                          drawing.drawImage(source, 0, 0, 640, 426);
+                          if (sourceStarted) drawing.drawImage(source, 0, 0, canvas.width, canvas.height);
+                          else {
+                            drawing.fillStyle = 'black';
+                            drawing.fillRect(0, 0, canvas.width, canvas.height);
+                          }
                           drawing.fillStyle = ++phase % 2 ? 'white' : 'black';
                           drawing.fillRect(9, 9, 10, 10);
                           drawing.fillStyle = marker;
@@ -203,7 +284,7 @@ def run(args):
                         addEventListener('pagehide', () => {clearInterval(timer); source.pause();});
                         return canvas.captureStream(15);
                       };
-                    })(""" + json.dumps(marker_color) + ");"))
+                    })(""" + json.dumps(browser_source) + ");"))
                     phone = phone_context.new_page()
                     phones.append(phone)
                     phone.goto(decoded)
@@ -217,11 +298,14 @@ def run(args):
                 settings = work / "config/settings.json"
                 raw = json.loads(settings.read_bytes())
                 raw["zones"] = [{"id": "ZONE-" + str(index), "camera_id": cid, "kind": "forbidden",
-                                 "name": "Replay test zone", "polygon": test["zone"]} for index, cid in enumerate(ids)]
+                                 "name": "Replay test zone",
+                                 "polygon": (natural if index == 1 and natural else test)["zone"]}
+                                for index, cid in enumerate(ids)]
                 raw["cameras"] = [camera for camera in raw["cameras"] if camera["id"] in ids]
-                raw["yellow_line"].update(threshold_n_sec=3, cure_sec=3)
+                thresholds = [120, 60] if natural else [3, 3]
+                raw["yellow_line"].update(threshold_n_sec=thresholds[0], cure_sec=thresholds[1])
                 for camera in raw["cameras"]:
-                    camera["fps_process"] = 1
+                    camera["fps_process"] = 2 if natural else 1
                 assert not any(raw["notifications"].values())
                 settings.write_text(json.dumps(raw), encoding="utf-8")
                 fleet = launch("workers", [args.cv_python, *entry, "fleet", "--max-workers", "2"])
@@ -235,10 +319,19 @@ def run(args):
                                              data="v=0", headers={"Content-Type": "application/sdp"})
                 assert denied.status == 401
                 print("Both protected previews play; anonymous viewer denied", flush=True)
+                if natural:
+                    wait_until(lambda: all(worker(cam).get("state") == "running" for cam in ids),
+                               80, "Both workers did not begin observing the clips")
+                    natural_started_at = phones[1].evaluate("window.runNaturalFixture()")
+                    print("Both workers see fresh frames. Continuous departure recording started at 1x.", flush=True)
+                    rows = wait_until(lambda: journal(ids, ("fixed", "cured")), 245,
+                                      "Expected one fixed and one cured event under the 120 + 60 policy")
+                    write_production_report(args, rows, ids, work, natural, denied.status, natural_started_at)
+                    return
                 rows = wait_until(lambda: journal(ids), 150, "No fixed event from both real workers")
                 assert fleet.poll() is None
                 evidence = {}
-                for cid, status, before, after in rows:
+                for cid, status, before, after, *_ in rows:
                     if cid not in ids:
                         continue
                     assert status == "fixed" and before != after
@@ -339,6 +432,8 @@ def main():
     for name in ("work-directory", "models", "video", "scenarios", "ffmpeg", "mediamtx",
                  "caddy", "chromium", "cv-python", "report"):
         parser.add_argument("--" + name, type=lambda value: Path(value).resolve(), required=True)
+    parser.add_argument("--natural-video", type=lambda value: Path(value).resolve(),
+                        help="Run the 120+60 policy using this continuous MEVA clip for camera 2")
     run(parser.parse_args())
 
 

@@ -1,0 +1,58 @@
+{
+  "source": "two Edge virtual phones over QR, WHIP, local MediaMTX and RTSP",
+  "https": "localhost via Caddy with isolated local CA exception",
+  "policy": [
+    120,
+    60
+  ],
+  "configured_sample_fps": 2,
+  "episodes": [
+    {
+      "source": "synthetic marked parked scene (repeating 10 seconds)",
+      "status": "fixed",
+      "detection_from_first_observed_seconds": 120.172,
+      "fix_after_detection_seconds": 60.312,
+      "departure_after_detection_seconds": null,
+      "valid_plate": true,
+      "expected_synthetic_plate": true,
+      "evidence": [
+        {
+          "sha256": "99851406cd874a24e9d004c1b6b8fffff1c7ff8864e137dfcaf9642eb503313f",
+          "width": 640,
+          "independent_stock_detector_and_ocr_exact_synthetic_plate": true
+        },
+        {
+          "sha256": "0390a2bbffe64d680a69bd6ba07471adbb2133f2f50141e5f6b9fbd43d201fcc",
+          "width": 640,
+          "independent_stock_detector_and_ocr_exact_synthetic_plate": true
+        }
+      ]
+    },
+    {
+      "source": "continuous MEVA G328 recording at 1x",
+      "status": "cured",
+      "detection_from_first_observed_seconds": 120.343,
+      "fix_after_detection_seconds": null,
+      "departure_after_detection_seconds": 25.203,
+      "valid_plate": false,
+      "expected_synthetic_plate": null,
+      "evidence": [
+        {
+          "sha256": "376b29e4b7f6a5fe0504e477499b363bcfd671178944bacfbfbdd106c035b626",
+          "width": 648
+        }
+      ]
+    }
+  ],
+  "natural_video_sha256": "72de54c28779ea84165d4eefef026653837d47719ee526c43dff1895d2db7167",
+  "natural_preroll": "blank frames shown while both workers start; no vehicles before the recording",
+  "anonymous_view_http": 401,
+  "notification_jobs": 0,
+  "natural_departure_visit_linked": true,
+  "product_commit": "ddc9873f0d8e78ad8b15cb08a65b5826f10cdde1",
+  "harness_lf_sha256": "f5e5da1dc4125293446000c8ca82169be5462c68c4d529a2ff23523180156d0c",
+  "final_violation_rows_per_camera": [
+    1,
+    1
+  ]
+}
