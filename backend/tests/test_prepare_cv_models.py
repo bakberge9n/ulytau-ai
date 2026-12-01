@@ -62,7 +62,30 @@ def test_retries_transient_http_error_and_verifies_download(tmp_path, monkeypatc
     pause.assert_called_once_with(1)
 
 
-@pytest.mark.parametrize(("status", "headers"), [(403, {}), (429, {}), (503, {"Retry-After": "60"})])
+def test_renews_an_expired_github_release_redirect_once(tmp_path, monkeypatch, release):
+    asset, payload = release
+    expired = "https://release-assets.githubusercontent.com/asset?jwt=expired-fixture"
+    error = HTTPError(expired, 618, "expired redirect", {}, None)
+    network = Mock(side_effect=[error, error])
+    monkeypatch.setattr(models, "urlopen", network)
+    monkeypatch.setattr(models, "sleep", Mock())
+    with pytest.raises(ValueError, match="HTTP 618") as failure:
+        models.prepare(tmp_path, None, False)
+    requests = [call.args[0] for call in network.call_args_list]
+    assert len(requests) == 2
+    assert requests[0].full_url == asset.url
+    assert requests[1].full_url.startswith(asset.url + "?refresh=")
+    assert all(request.get_header("Cache-control") == "no-cache" for request in requests)
+    assert "expired-fixture" not in str(failure.value)
+    assert not (tmp_path / asset.relative).exists()
+
+    network.reset_mock(side_effect=True)
+    network.side_effect = [error, BytesIO(payload)]
+    models.prepare(tmp_path, None, False)
+    assert (tmp_path / asset.relative).read_bytes() == payload
+
+
+@pytest.mark.parametrize(("status", "headers"), [(403, {}), (429, {}), (503, {"Retry-After": "60"}), (618, {})])
 def test_does_not_repeatedly_request_denied_or_rate_limited_assets(tmp_path, monkeypatch, release, status, headers):
     asset, _ = release
     network = Mock(side_effect=HTTPError(asset.url, status, "upstream", headers, None))

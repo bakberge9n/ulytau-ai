@@ -11,7 +11,9 @@ import ssl
 from tempfile import TemporaryDirectory
 from time import sleep
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+from uuid import uuid4
 
 
 @dataclass(frozen=True)
@@ -47,13 +49,21 @@ def verify(path: Path, asset: Asset) -> None:
 
 
 def download(asset: Asset) -> bytes:
+    url = asset.url
     for attempt in range(3):
         try:
-            with urlopen(asset.url, timeout=40) as response:
+            request = Request(url, headers={"Cache-Control": "no-cache"})
+            with urlopen(request, timeout=40) as response:
                 return response.read(asset.size + 1)
         except HTTPError as error:
             status = error.code
-            retry = status in TEMPORARY_HTTP and not error.headers.get("Retry-After")
+            # A cached GitHub redirect can contain an expired signed URL. Ask
+            # the original public release URL for a new redirect once.
+            expired_redirect = (status == 618 and url == asset.url
+                                and urlsplit(error.geturl()).hostname == "release-assets.githubusercontent.com")
+            if expired_redirect:
+                url = f"{asset.url}?refresh={uuid4().hex}"
+            retry = (expired_redirect or status in TEMPORARY_HTTP) and not error.headers.get("Retry-After")
             error.close()
             if not retry or attempt == 2:
                 raise ValueError(f"{asset.relative}: model source returned HTTP {status}") from None
