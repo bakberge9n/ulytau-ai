@@ -25,6 +25,8 @@
     reconnect = setTimeout(start, Math.min(10000, 1200 * (2 ** Math.min(4, failures++))));
   }
   async function camera() {
+    try {PhoneRTC.supportedCodecs();}
+    catch (error) {status(error.message); return;}
     if (!navigator.mediaDevices?.getUserMedia) {
       status('Для камеры нужен защищённый HTTPS-адрес и современный браузер.');
       return;
@@ -63,7 +65,7 @@
       if (!requested || attempt !== generation) return;
       abort = new AbortController();
       const result = await PhoneRTC.connect({id: device.camera_id, token: device.token,
-        track: stream.getVideoTracks()[0], signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20000)]),
+        track: stream.getVideoTracks()[0], signal: abort.signal,
         onState: state => {
           if (!requested || attempt !== generation) return;
           if (state === 'connected') {
@@ -79,7 +81,10 @@
       }
     } catch (error) {
       if (attempt !== generation) return;
-      if (error.status === 401 || error.status === 404) {
+      if (error instanceof PhoneRTC.UnsupportedBrowser) {
+        await stop(false);
+        status(error.message);
+      } else if (error.status === 401 || error.status === 404) {
         await stop(false);
         status('Подключение отозвано. Отсканируйте новый QR-код.');
       } else if (requested) retry();

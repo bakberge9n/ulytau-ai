@@ -2,6 +2,18 @@
 (() => {
   'use strict';
   const api = (id, direction) => '/api/phone-cameras/' + encodeURIComponent(id) + '/' + direction;
+  class UnsupportedBrowser extends Error {}
+  function supportedCodecs() {
+    if (typeof globalThis.RTCPeerConnection !== 'function' ||
+        typeof globalThis.AbortSignal?.any !== 'function' ||
+        typeof globalThis.AbortSignal?.timeout !== 'function') {
+      throw new UnsupportedBrowser('Для видеосвязи нужен современный браузер с поддержкой WebRTC.');
+    }
+    const codecs = (globalThis.RTCRtpSender?.getCapabilities?.('video')?.codecs || [])
+      .filter(codec => codec.mimeType.toLowerCase() === 'video/h264');
+    if (!codecs.length) throw new UnsupportedBrowser('Этот браузер не поддерживает WebRTC H.264.');
+    return codecs;
+  }
   async function checked(response) {
     if (!response.ok) {
       const value = await response.json().catch(() => ({}));
@@ -42,6 +54,8 @@
     if (response.status !== 404) await checked(response);
   }
   async function connect({id, token, track, video, onState = () => {}, signal}) {
+    const codecs = supportedCodecs();
+    signal = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
     const direction = track ? 'whip' : 'whep';
     const url = api(id, direction);
     const headers = {Authorization: 'Bearer ' + token};
@@ -59,9 +73,6 @@
     }
     try {
       const transceiver = peer.addTransceiver(track || 'video', {direction: track ? 'sendonly' : 'recvonly'});
-      const caps = RTCRtpSender.getCapabilities('video')?.codecs || [];
-      const codecs = caps.filter(codec => codec.mimeType.toLowerCase() === 'video/h264');
-      if (!codecs.length) throw new Error('Этот браузер не поддерживает WebRTC H.264.');
       if (transceiver.setCodecPreferences) transceiver.setCodecPreferences(codecs);
       if (track) {
         const params = transceiver.sender.getParameters();
@@ -100,5 +111,5 @@
       throw error;
     }
   }
-  window.PhoneRTC = {connect, remove, checked};
+  window.PhoneRTC = {connect, remove, checked, supportedCodecs, UnsupportedBrowser};
 })();

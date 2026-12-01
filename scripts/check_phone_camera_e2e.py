@@ -252,6 +252,40 @@ def check_phone_monitor(args, work, ids, phones, page, dialog, launch, entry, si
     print(json.dumps(proof), flush=True)
 
 
+def check_webkit_capability_message(playwright, origin, invitation, password):
+    # This Windows WebKit build does not provide WebRTC. Check the real UI
+    # presents that limit and leaves the camera and signaling idle.
+    browser = playwright.webkit.launch(headless=True)
+    try:
+        with browser.new_context(**playwright.devices["iPhone 13"], ignore_https_errors=True) as context:
+            signaling = []
+            context.on("request", lambda req: signaling.append(req.method)
+                       if req.url.endswith(("/whip", "/whep")) else None)
+            phone = context.new_page()
+            phone.goto(invitation)
+            assert phone.evaluate("typeof RTCPeerConnection") == "undefined"
+            phone.locator("#phone-permission").click()
+            message = "Для видеосвязи нужен современный браузер с поддержкой WebRTC."
+            expect(phone.locator("#phone-status")).to_have_text(message)
+            expect(phone.locator("#phone-start")).to_be_disabled()
+
+            page = context.new_page()
+            page.goto(origin)
+            page.locator("#username").fill("operator")
+            page.locator("#password").fill(password)
+            page.locator("#loginButton").click()
+            page.locator("#tab-cameras").click()
+            page.locator("#openPhoneCameras").click()
+            card = page.locator(".phone-stream").filter(has_text="Тестовый телефон 2")
+            card.get_by_role("button", name="Смотреть").click()
+            expect(card.locator("p")).to_have_text(message)
+            assert not signaling, signaling
+        return {"version": browser.version, "profile": "iPhone 13 emulation",
+                "publisher_and_viewer_explain_missing_webrtc": True, "signaling_requests": 0}
+    finally:
+        browser.close()
+
+
 def run(args):
     work = Path(tempfile.mkdtemp(prefix="ylg-phones-", dir=args.work_directory)).resolve()
     print("Isolated test folder:", work, flush=True)
@@ -624,6 +658,20 @@ def run(args):
                          "first_worker_observed_fresh_frames_after_reconnect": True,
                          "second_view_session_survived": True,
                          "first_revoked_while_live": True, "external_notifications": False}
+                if args.check_webkit:
+                    invite_url = page.evaluate("""async () => (await (await request('/api/phone-cameras/invitations',
+                        {method: 'POST', headers: {'Content-Type': 'application/json'},
+                         body: JSON.stringify({name: 'WebKit compatibility test'})})).json()).url""")
+                    proof["webkit_capability_message"] = check_webkit_capability_message(
+                        playwright, origin, invite_url, roles["ULYTAU_OPERATOR_PW"])
+                    proof["edge_missing_h264_reported"] = page.evaluate("""() => {
+                        const getCapabilities = RTCRtpSender.getCapabilities;
+                        RTCRtpSender.getCapabilities = () => ({codecs: []});
+                        try { PhoneRTC.supportedCodecs(); return false; }
+                        catch (error) { return error instanceof PhoneRTC.UnsupportedBrowser && error.message.includes('H.264'); }
+                        finally { RTCRtpSender.getCapabilities = getCapabilities; }
+                    }""")
+                    assert proof["edge_missing_h264_reported"]
                 args.report.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
                 print(json.dumps(proof), flush=True)
             finally:
@@ -644,7 +692,12 @@ def main():
                       help="Run browsers with relay-only ICE through a loopback TURN fixture executable")
     parser.add_argument("--turn-worker-fps", type=float, choices=(0.5, 1.0), default=0.5,
                         help="Set the real CV sampling rate for a TURN performance check")
-    run(parser.parse_args())
+    parser.add_argument("--check-webkit", action="store_true",
+                        help="Also check the missing-WebRTC message on Windows Playwright WebKit")
+    args = parser.parse_args()
+    if args.check_webkit and (args.natural_video or args.monitor_outage or args.turn_relay):
+        parser.error("--check-webkit requires the direct two-stream scenario")
+    run(args)
 
 
 if __name__ == "__main__":

@@ -73,7 +73,7 @@
             await handle.session?.close();
             if (!live()) return;
             handle.session = await PhoneRTC.connect({id: item.id, token: state.token, video,
-              signal: AbortSignal.any([handle.abort.signal, AbortSignal.timeout(20000)]),
+              signal: handle.abort.signal,
               onState: value => {interrupted = ['failed', 'disconnected'].includes(value);}});
             if (!live()) {
               await handle.session.close();
@@ -93,7 +93,8 @@
             }, 1000);
           } catch (error) {
             if (!live()) return;
-            if (!error.status || [409, 502, 503, 504].includes(error.status)) {
+            if (!(error instanceof PhoneRTC.UnsupportedBrowser) &&
+                (!error.status || [409, 502, 503, 504].includes(error.status))) {
               retry();
               return;
             }
