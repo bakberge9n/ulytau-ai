@@ -15,6 +15,7 @@ import time
 from . import config
 
 WORKER_STATUS_INTERVAL_SEC = 5.0
+WINDOWS_REPLACE_DELAYS_SEC = (0.01, 0.025, 0.05, 0.1)
 
 STATES = {'initializing', 'preview', 'running', 'completed', 'stopped', 'error', 'config_changed'}
 ERRORS = {None, 'missing_cv', 'detector_unavailable', 'ocr_unavailable', 'source_unavailable',
@@ -48,6 +49,20 @@ def runtime_path() -> Path:
 
 def _name(camera_id: str) -> str:
     return hashlib.sha256(camera_id.encode('utf-8')).hexdigest()
+
+
+def _replace_runtime_file(temporary: str, destination: Path) -> None:
+    # A Windows reader can temporarily prevent replacement of the destination.
+    # Keep publishing complete files and retry only these sharing errors.
+    for delay in WINDOWS_REPLACE_DELAYS_SEC:
+        try:
+            os.replace(temporary, destination)
+            return
+        except PermissionError as error:
+            if getattr(error, 'winerror', None) not in {5, 32}:
+                raise
+        time.sleep(delay)
+    os.replace(temporary, destination)
 
 
 def config_revision() -> str:
@@ -116,7 +131,7 @@ def write_status(camera_id: str, state: str, *, frames: int = 0,
             json.dump(record, handle, ensure_ascii=False, allow_nan=False)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, directory / (_name(camera_id) + '.json'))
+        _replace_runtime_file(temporary, directory / (_name(camera_id) + '.json'))
     finally:
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
@@ -228,7 +243,7 @@ def write_preview(camera_id: str, frame) -> bool:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, destination)
+        _replace_runtime_file(temporary, destination)
         return True
     except Exception:
         return False
