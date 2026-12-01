@@ -1,0 +1,25 @@
+{
+  "dataset": "Mendeley 10.17632/4c5z833m6m.2, CC BY 4.0",
+  "archive_sha256": "246920c853ffa9b3d7cda8bf4643f15e54b362989abdb43a1b19fb51b08c34da",
+  "code": "959b93cc11c6e8cf412ee8ae0fe8a6bdb6743127",
+  "recognizer": {
+    "source": "model_hub",
+    "ocr_model": "cct-xs-v2-global-model",
+    "plate_detector": "yolo-v9-t-384-license-plate-end2end",
+    "engine": "fast-alpr"
+  },
+  "n": 20,
+  "whole_images": true,
+  "all_plate_text_publisher_blurred": true,
+  "has_machine_readable_ground_truth": false,
+  "measured_exact_ocr_accuracy": false,
+  "seconds": 6.33,
+  "counts": {
+    "vehicle_detection": 20,
+    "raw_ocr_candidate": 0,
+    "exact_format": 0,
+    "exact_format_conf_threshold": 0
+  },
+  "local_visual_comparison": "all 20 largest detections enclose the target vehicle",
+  "publication": "aggregate counts only; no individual photograph or OCR text"
+}

@@ -159,6 +159,7 @@ def test_incident_api_keeps_observed_time_address_and_delivery_status(client, ap
     config.save(raw)
     def state(t, status):
         return {'CAM-01': {'state': status, 'updated_at': t, 'source_kind': 'live',
+                           'error_code': 'stream_interrupted', 'camera_revision': runtime.camera_config_revision('CAM-01'),
                            'detector_ready': True, 'ocr_ready': True}}
     monitoring.scan(now=100, statuses=state(100, 'running'))
     monitoring.scan(now=101, statuses=state(101, 'error'))
@@ -171,6 +172,18 @@ def test_incident_api_keeps_observed_time_address_and_delivery_status(client, ap
     assert item['notifications'] == []
     assert client.get('/api/camera-incidents/1', headers=headers).json() == item
     assert client.get('/api/camera-incidents/999', headers=headers).status_code == 404
+    assert client.put('/api/camera-incidents/1/read').status_code == 401
+    marked = client.put('/api/camera-incidents/1/read', headers=headers).json()
+    assert marked['acknowledged_t'] > 0
+    assert client.put('/api/camera-incidents/1/read', headers=headers).json() == marked
+    other_user = token(client, 'admin')
+    assert client.get('/api/camera-incidents/1', headers=other_user).json()['acknowledged_t'] is None
+    refreshed = client.get('/api/camera-incidents?status=open', headers=headers).json()['items'][0]
+    assert refreshed['acknowledged_t'] == marked['acknowledged_t']
+    assert refreshed['closed_t'] is None and refreshed['recovered_t'] is None
+    assert db.query('SELECT COUNT(*) n FROM camera_incident_reads')[0]['n'] == 1
+    assert not db.query('SELECT * FROM notification_jobs')
+
 
 
 def test_camera_revision_ignores_recipient_and_other_camera_changes(app_state):

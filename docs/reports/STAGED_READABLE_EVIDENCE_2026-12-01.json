@@ -1,0 +1,82 @@
+{
+  "product_commit": "8303b6199ad55b51015781a3e4ff15d8373e2044",
+  "mode": "staged scene from a still photograph, inserted synthetic plate, animated source clock and exposure, no continuous camera footage",
+  "original_source": {
+    "url": "https://commons.wikimedia.org/wiki/File:Moscow,_BYD_Song_Plus_EV_with_KZ_plates,_June_2026_01.jpg",
+    "author": "Retired electrician",
+    "license": "CC0",
+    "sha256": "b69b28bafa5b73c88684f7fc1121a21a3cc7ce5d580e99cd90ac18c866b6ea81"
+  },
+  "models": [
+    "YOLO11n",
+    "YOLOv9-t LP",
+    "CCT XS v2 Global"
+  ],
+  "worker": {
+    "threshold_s": 120,
+    "cure_s": 60,
+    "duration_s": 184,
+    "source_fps": 2,
+    "processing_fps": 2,
+    "source_time_multiplier": 1,
+    "statuses": {
+      "fixed": 1
+    },
+    "video_sha256": "ed25f36eaee3c88899db23f30ad2ce34deef81e94739fb491d8f84418ecef44d"
+  },
+  "independent_ocr_scope": "Both saved JPEGs read independently with plate detector and OCR from the whole-vehicle box (21,89,1227,747). The worker ran vehicle detection on full frames.",
+  "independent_label_reads": [
+    {
+      "source_time_s": 120,
+      "expected_synthetic_label": "743 BMT 15",
+      "exact": true,
+      "read_label": "743 BMT 15",
+      "confidence": 0.998
+    },
+    {
+      "source_time_s": 180,
+      "expected_synthetic_label": "743 BMT 15",
+      "exact": true,
+      "read_label": "743 BMT 15",
+      "confidence": 0.998
+    }
+  ],
+  "api": {
+    "status": "passed",
+    "plate": "743 BMT 15",
+    "detected_s": 120,
+    "fixed_s": 180,
+    "captures": [
+      {
+        "source_time_s": 120,
+        "sha256": "8b1700d7cf5496377f3656e815472c4ab5ee876051798dbe11b38f7e4041ba08",
+        "size": [
+          1280,
+          854
+        ]
+      },
+      {
+        "source_time_s": 180,
+        "sha256": "c1c88530858e22384b4f1d5e92583919e0b4406204654c82a1549995bb4ded59",
+        "size": [
+          1280,
+          854
+        ]
+      }
+    ],
+    "anonymous_evidence_pdf_status": 401,
+    "pdf_sha256": "f83b3e894eb5126f7bd1e370825239083dba548b88b9382c280b4400cb8ccf46",
+    "queue_jobs": 0,
+    "inspector_confirmation": "confirmed",
+    "operator_confirmation_status": 403
+  },
+  "pdf": {
+    "pages": 1,
+    "embedded_images": 2
+  },
+  "limitations": [
+    "First simulation rendered at CRF 19 produced a fixed card with an incorrect OCR candidate. The successful plate template and encoding were selected on a controlled probe of 12 synthetic labels.",
+    "This is a workflow verification, not an accuracy benchmark or a field acceptance on customer cameras."
+  ],
+  "public_demo": "https://yellow-line-guard-ulytau-demo.baqbergen-7062.chatgpt.site/#staged-evidence"
+}

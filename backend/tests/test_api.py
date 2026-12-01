@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 
 import cv2
 import numpy as np
@@ -57,6 +59,62 @@ def test_login_and_empty_database_do_not_generate_events(client):
     assert totals["violations_fixed"] == 0
     assert totals["parking_revenue"] == 0
     assert client.get("/api/health").json()["vision_status"] == "not_reported"
+
+
+@pytest.mark.parametrize("failure", ["missing", "corrupt", "old_schema", "missing_archive"])
+def test_readiness_reports_unavailable_journal_and_recovers(client, app_state, tmp_path, monkeypatch, failure):
+    ready = client.get("/api/ready")
+    assert ready.status_code == 200
+    assert ready.json() == {"component": "api", "status": "ok"}
+    assert ready.headers["Cache-Control"] == "private, no-store"
+
+    test_db = tmp_path / "journal.sqlite3"
+    if failure == "corrupt":
+        test_db.write_bytes(b"not a SQLite database")
+    elif failure in ("old_schema", "missing_archive"):
+        with closing(sqlite3.connect(test_db)) as connection:
+            connection.execute("CREATE TABLE violations(id INTEGER PRIMARY KEY)")
+            if failure == "old_schema":
+                connection.execute("CREATE TABLE zone_visits(id INTEGER PRIMARY KEY)")
+                connection.execute(f"PRAGMA user_version={db.SCHEMA_VERSION - 1}")
+            else:
+                connection.execute(f"PRAGMA user_version={db.SCHEMA_VERSION}")
+            connection.commit()
+
+    original = test_db.read_bytes() if test_db.exists() else None
+    monkeypatch.setattr(db, "_DB_PATH", test_db)
+    ready = client.get("/api/ready")
+    assert ready.status_code == 503
+    assert ready.json() == {"component": "api", "status": "unavailable"}
+    assert ready.headers["Cache-Control"] == "private, no-store"
+    assert client.get("/api/health").status_code == 200
+    assert (test_db.read_bytes() if test_db.exists() else None) == original
+
+    monkeypatch.setattr(db, "_DB_PATH", app_state.db_path)
+    assert client.get("/api/ready").status_code == 200
+
+
+def test_visit_archive_filters_pages_and_checks_frame_authorization(client, app_state):
+    frame = app_state.frames / 'visit.jpg'
+    assert cv2.imwrite(str(frame), np.zeros((16, 16, 3), dtype=np.uint8))
+    row = dict(camera_id='CAM-01', address='Test', zone_id='z', zone='Zone', first_seen_t=100,
+               departed_t=102, exit_frame_t=103, state='departed', plate='689 BAK 20', plate_valid=1,
+               shot_in=str(frame))
+    first = db.insert('zone_visits', row)
+    second = db.insert('zone_visits', dict(row, first_seen_t=200, departed_t=207, exit_frame_t=208))
+    db.insert('zone_visits', dict(row, camera_id='CAM-02'))
+    assert client.get('/api/zone-visits').status_code == 401
+    headers = login(client)
+    params = {'camera_id': 'CAM-01', 'limit': 1, 'q': '689', 'from_t': 100, 'to_t': 300}
+    result = client.get('/api/zone-visits', headers=headers, params=params).json()
+    item, = result['items']
+    assert item['id'] == second and item['duration_sec'] == 7 and result['next_before'] == second
+    assert str(frame) not in str(result)
+    assert client.get(item['shot_in']).status_code == 401
+    assert client.get(item['shot_in'], headers=headers).content == frame.read_bytes()
+    result = client.get('/api/zone-visits', headers=headers, params=dict(params, before=second)).json()
+    assert result['items'][0]['id'] == first and result['next_before'] is None
+    assert client.get('/api/zone-visits', headers=headers, params=dict(params, q='%')).json()['items'] == []
 
 
 def test_unicode_passwords_are_verified_without_server_errors(client, monkeypatch):

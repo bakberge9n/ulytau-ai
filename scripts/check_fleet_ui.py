@@ -1,19 +1,21 @@
 """Fleet browser acceptance with synthetic evidence and an isolated real API.
 
-Starts no camera, monitor, model or notification dispatcher. All credentials are
-blank, all recipients use test values, and browser requests outside the temporary
+Starts no camera, monitor, model or notification dispatcher. All credentials and
+recipients are synthetic, and browser requests outside the temporary
 origin are blocked (including explicitly enabled map tiles). This verifies UI/API
 integration, not CV accuracy, real camera uptime or external message delivery.
 """
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
 import socket
 import sqlite3
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,7 +38,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
         frames.mkdir()
         runtime.mkdir()
         cfg_path, db_path = work / "settings.json", work / "test.sqlite3"
-        config = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
+        config = json.loads((ROOT / "backend/tests/fixtures/synthetic_settings.json").read_text(encoding="utf-8"))
         private_source = "rtsp://synthetic-user:never-show-private@127.0.0.1:1/no-camera"
         config["notifications"] = {"telegram_enabled": False, "gmail_enabled": False,
                                    "whatsapp_enabled": False, "email_enabled": False,
@@ -75,9 +77,10 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                    ULYTAU_OPERATOR_PW="synthetic-fleet-operator-password",
                    ULYTAU_INSPECTOR_PW="synthetic-fleet-inspector-password",
                    ULYTAU_ADMIN_PW="synthetic-fleet-admin-password",
-                   TELEGRAM_BOT_TOKEN="", TELEGRAM_CHAT_ID="", SMTP_PASSWORD="",
-                   GMAIL_USERNAME="", GMAIL_APP_PASSWORD="", WHATSAPP_ACCESS_TOKEN="",
-                   WHATSAPP_PHONE_NUMBER_ID="", WHATSAPP_API_VERSION="",
+                   TELEGRAM_BOT_TOKEN="synthetic-telegram", TELEGRAM_CHAT_ID="", SMTP_PASSWORD="",
+                   GMAIL_USERNAME="synthetic-sender@example.invalid", GMAIL_APP_PASSWORD="synthetic-gmail",
+                   WHATSAPP_ACCESS_TOKEN="synthetic-whatsapp", WHATSAPP_PHONE_NUMBER_ID="100000000000000",
+                   WHATSAPP_API_VERSION="v27.0", ULYTAU_PUBLIC_URL="",
                    CAMERA_FIXTURE_SOURCE=private_source)
         evidence: dict[int, tuple[Path, Path]] = {}
         for event_id in [1, 2, *range(10, 30), 50, 51]:
@@ -116,7 +119,8 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
         with (work / "server.log").open("w+") as log:
             server = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app",
                                        "--host", "127.0.0.1", "--port", str(port)],
-                                      cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+                                      cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
             try:
                 for _ in range(100):
                     try:
@@ -132,7 +136,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                 inspector = api("/api/login", payload={"username": "inspector", "password": env["ULYTAU_INSPECTOR_PW"]})["token"]
                 operator = api("/api/login", payload={"username": "operator", "password": env["ULYTAU_OPERATOR_PW"]})["token"]
                 api("/api/violations", admin)  # Real migrations, including the human review schema.
-                with sqlite3.connect(db_path) as db:
+                with closing(sqlite3.connect(db_path)) as db, db:
                     for event_id, pair in evidence.items():
                         plate = "123 ABC 01" if event_id in (1, 2) else "789 XYZ 01" if event_id == 50 else "987 XYZ 01" if event_id == 51 else f"{200 + event_id} ABC 01"
                         camera_id = "CAM-02" if event_id == 2 else "CAM-01"
@@ -143,6 +147,8 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                                     now - 600, now - 420, str(pair[0]), str(pair[1]), 12, now - 420))
                     db.execute("INSERT INTO camera_incidents(id,camera_id,address,started_t,detected_t,last_healthy_t,reason) VALUES(?,?,?,?,?,?,?)",
                                (1, "CAM-02", "Synthetic camera two — test-only failure", now - 300, now - 285, now - 301, "worker_not_started"))
+                    db.execute("INSERT INTO camera_incidents(id,camera_id,address,started_t,detected_t,reason,recovered_t,closed_t,close_reason) VALUES(?,?,?,?,?,?,?,?,?)",
+                               (2, "CAM-02", "Synthetic recovered incident", 100, 115, "worker_not_started", 200, 200, "recovered"))
                     db.execute("INSERT INTO camera_health(camera_id,first_seen_t,state,last_healthy_t,unhealthy_since,incident_id,reason,updated_t) VALUES(?,?,?,?,?,?,?,?)",
                                ("CAM-02", now - 900, "offline", now - 301, now - 300, 1, "worker_not_started", now))
                     db.execute("INSERT INTO camera_health(camera_id,first_seen_t,state,last_healthy_t,reason,updated_t) VALUES(?,?,?,?,?,?)",
@@ -172,7 +178,9 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                 filtered_detail = api("/api/cases/123ABC01?camera_id=CAM-01", inspector)
                 assert filtered_detail["total_events"] == 1 and filtered_detail["events"][0]["camera_id"] == "CAM-01"
                 routes = api("/api/admin/notifications", admin)
-                assert not any(channel["credentials_present"] for channel in routes["readiness"].values())
+                assert all(channel["credentials_present"] and not channel["configuration_complete"]
+                           for channel in routes["readiness"].values())
+                assert "synthetic-gmail" not in json.dumps(routes) and "synthetic-whatsapp" not in json.dumps(routes)
                 sources = api("/api/admin/camera-sources", admin)
                 assert sources["items"][0]["kind"] == "private" and "never-show-private" not in json.dumps(sources)
                 assert "never-show-private" not in json.dumps(api("/api/settings", operator))
@@ -182,7 +190,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                 def refresh_synthetic_health():
                     # Fixed fixture timestamps are refreshed explicitly; no monitor process runs.
                     stamp = time.time()
-                    with sqlite3.connect(db_path) as db:
+                    with closing(sqlite3.connect(db_path)) as db, db:
                         db.execute("UPDATE service_heartbeats SET updated_t=?", (stamp,))
                         db.execute("UPDATE camera_health SET updated_t=?", (stamp,))
                     for camera_id in ("CAM-01", "CAM-03"):
@@ -301,7 +309,30 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                             assert abs(after["document_height"] - before["document_height"]) <= 2, measured
                             assert abs(dimensions["height"] - before["document_height"] * before["device_scale"]) <= 2, measured
 
+                    page.goto(origin + "/#/camera-incidents/2")
+                    expect(page.locator("#loginScreen")).to_be_visible()
+                    expect(page.locator("#fleetDialog")).to_be_hidden()
                     login("operator")
+                    expect(page.locator("#fleetDialogTitle")).to_have_text("Сбой камеры №2")
+                    expect(page.locator("#fleetDialogBody")).to_contain_text("Synthetic recovered incident")
+                    expect(page.locator("#fleetDialogBody")).to_contain_text("05:01:40 (UTC+5)")
+                    expect(page.locator("#fleetDialogBody")).to_contain_text("1 мин 40 с")
+                    snap("fleet-incident-deep-link.png")
+                    page.reload()
+                    expect(page.locator("#loginScreen")).to_be_visible()
+                    assert page.evaluate("location.hash") == "#/camera-incidents/2"
+                    login("operator")
+                    expect(page.locator("#fleetDialogBody")).to_contain_text("Synthetic recovered incident")
+                    page.evaluate("location.hash = '#/camera-incidents/999'")
+                    expect(page.locator("#fleetDialogTitle")).to_have_text("Сбой камеры №999")
+                    expect(page.locator("#fleetDialogBody .error-box")).to_be_visible()
+                    page.evaluate("location.hash = '#/camera-incidents/1'")
+                    expect(page.locator("#fleetDialogBody")).to_contain_text("Synthetic camera two")
+                    page.keyboard.press("Escape")
+                    expect(page.locator("#fleetDialog")).to_be_hidden()
+                    assert page.evaluate("location.hash") == ""
+                    page.locator("#tab-yellow").click()
+                    checks.append("incident_deep_link_preserved_through_login_lookup_hashchange_missing_and_close")
                     expect(page.locator("#tab-settings")).to_be_hidden()
                     page.locator("#tab-parking").click()
                     expect(page.locator("#analyticsScope")).to_be_visible()
@@ -462,13 +493,35 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator("#notify-whatsapp-language").fill("ru")
                     page.locator("#saveLegacyNotifications").click()
                     expect(page.locator("#notificationResult")).to_be_visible()
-                    expect(page.locator("#notify-gmail-readiness")).to_contain_text("не заданы")
+                    expect(page.locator("#notify-gmail-readiness")).to_contain_text("заполнена")
                     expect(page.locator("#notify-whatsapp-readiness")).to_contain_text("Доставка здесь не проверялась")
                     expect(page.locator('#notify-whatsapp-recipients [data-field="target"]')).to_have_value("+15555550123")
                     stored = json.loads(cfg_path.read_text(encoding="utf-8"))
                     assert all(stored["notifications"][name + "_enabled"] for name in ("telegram", "gmail", "whatsapp"))
                     assert stored["notifications"]["recipients"]["gmail"][0]["topics"] == ["camera_offline"]
                     assert stored["notifications"]["recipients"]["whatsapp"][0]["target"] == "15555550123"
+                    for channel in ("telegram", "gmail", "whatsapp"):
+                        section = page.locator(f'[data-channel-settings="{channel}"]')
+                        send = section.get_by_role("button", name="Отправить тест")
+                        expect(send).to_be_disabled()
+                        select = section.get_by_label("Получатель теста")
+                        select.select_option(index=1)
+                        page.once("dialog", lambda dialog: dialog.dismiss())
+                        send.click()
+                        expect(section.get_by_role("status")).to_have_text("Тестов пока нет.")
+                        page.once("dialog", lambda dialog: dialog.accept())
+                        send.click()
+                        expect(section.get_by_role("status")).to_contain_text("Тест в очереди")
+                        section.get_by_role("button", name="Проверить статус").click()
+                        expect(section.get_by_role("status")).to_contain_text("Последний тест")
+                        if channel != "telegram":
+                            section.locator("details > summary").click()
+                            expect(section.get_by_role("button", name="Открыть команду")).to_be_visible()
+                    with closing(sqlite3.connect(db_path)) as db:
+                        jobs = db.execute("SELECT channel,status,attempts FROM notification_jobs WHERE source_table='notification_tests' ORDER BY channel").fetchall()
+                        assert jobs == [(name, "pending", 0) for name in ("gmail", "telegram", "whatsapp")]
+                    snap("fleet-notification-tests.png")
+                    checks.append("admin_guides_confirm_cancel_enqueue_exactly_one_test_per_platform_and_read_status")
                     # A duplicate destination must show the real server validation message.
                     page.locator('[data-add-recipient="telegram"]').click()
                     duplicate = page.locator("#notify-telegram-recipients .recipient-card").last
@@ -567,7 +620,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     for pending in pending_settings:
                         pending.abort()
                     context.unroute("**/api/admin/notification-platforms", hold_notification_save)
-                    with sqlite3.connect(db_path) as db:
+                    with closing(sqlite3.connect(db_path)) as db:
                         assert db.execute("SELECT status, attempts FROM notification_jobs WHERE id=1").fetchone() == ("pending", 0)
                         assert db.execute("SELECT COUNT(*) FROM violations WHERE id IN (1,2)").fetchone()[0] == 2
                     checks.append("camera_drafts_async_editor_guard_metadata_source_monitor_policy_and_interrupted_save_recovery")
@@ -584,7 +637,11 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                 print(log.read(), file=sys.stderr)
                 raise
             finally:
-                server.terminate()
+                if server.poll() is None:
+                    if os.name == "nt":
+                        server.send_signal(signal.CTRL_BREAK_EVENT)
+                    else:
+                        server.terminate()
                 try:
                     server.wait(timeout=10)
                 except subprocess.TimeoutExpired:

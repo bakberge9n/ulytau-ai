@@ -181,12 +181,17 @@ def test_incomplete_or_unsafe_evidence_cannot_be_confirmed(event_factory, app_st
 
 @pytest.mark.parametrize('change', [dict(status='detected'), dict(status='review'),
                                   dict(fixed_t=None), dict(fixed_t=100.), dict(detected_t=-1.),
-                                  dict(address=''), dict(zone=''), dict(camera_id='')])
+                                  dict(address='', zone=''), dict(camera_id='')])
 def test_source_requirements_are_not_replaced_by_a_human_click(event_factory, change):
     vid = event_factory(**change)
     with pytest.raises((cases.CaseConflict, cases.CaseValidationError)):
         confirm(vid)
     assert cases.review_summary(vid)['state'] == 'pending'
+
+
+@pytest.mark.parametrize('change', [dict(address=''), dict(zone='')])
+def test_source_accepts_a_camera_with_either_an_address_or_a_zone(event_factory, change):
+    assert confirm(event_factory(**change))['complete'] is True
 
 
 @pytest.mark.parametrize('change', ['missing', 'replace', 'touch', 'source'])

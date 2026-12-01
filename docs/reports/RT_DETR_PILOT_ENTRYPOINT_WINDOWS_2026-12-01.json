@@ -1,0 +1,99 @@
+{
+  "mode": "rtdetr-openvino-gpu",
+  "device": "Intel UHD Graphics",
+  "driver": "32.0.101.6129",
+  "runtime": "Windows, Python 3.12, OpenVINO 2026.5.0",
+  "model_sha256": "50f9bf9d7eaa97ade59063ba608107203d0575a84c0fb27e0ebf3bab6f594366",
+  "offline_installation": {
+    "verified_files": 4,
+    "stock_plate_weights_present": false
+  },
+  "preflight": {
+    "gpu_inference": true,
+    "missing_plate_weights_rejected": true,
+    "missing_vehicle_weights_rejected": true,
+    "missing_runtime_rejected": true
+  },
+  "worker_missing_weights_rejected": {
+    "plate": true,
+    "vehicle": true,
+    "processed_frames": 0
+  },
+  "replays": {
+    "synthetic-readable-plate-120-60": {
+      "video_sha256": "ed25f36eaee3c88899db23f30ad2ce34deef81e94739fb491d8f84418ecef44d",
+      "fps_process": 2,
+      "threshold_seconds": 120,
+      "cure_seconds": 60,
+      "status": "fixed",
+      "detected_after_start_seconds": 120.0,
+      "fixed_after_detection_seconds": 60.0,
+      "departed_after_detection_seconds": null,
+      "plate_valid": true,
+      "notification_jobs": 0,
+      "visit_states": {
+        "interrupted": 1
+      },
+      "elapsed_wall_seconds": null,
+      "evidence": [
+        {
+          "field": "shot_detect",
+          "sha256": "8b1700d7cf5496377f3656e815472c4ab5ee876051798dbe11b38f7e4041ba08",
+          "exact_synthetic_label": true
+        },
+        {
+          "field": "shot_fix",
+          "sha256": "c1c88530858e22384b4f1d5e92583919e0b4406204654c82a1549995bb4ded59",
+          "exact_synthetic_label": true
+        }
+      ]
+    },
+    "real-departure-120-60": {
+      "video_sha256": "72de54c28779ea84165d4eefef026653837d47719ee526c43dff1895d2db7167",
+      "fps_process": 2,
+      "threshold_seconds": 120,
+      "cure_seconds": 60,
+      "status": "cured",
+      "detected_after_start_seconds": 120.0,
+      "fixed_after_detection_seconds": null,
+      "departed_after_detection_seconds": 25.5,
+      "plate_valid": false,
+      "notification_jobs": 0,
+      "visit_states": {
+        "departed": 1,
+        "interrupted": 1
+      },
+      "elapsed_wall_seconds": 123.07
+    }
+  },
+  "finished_at": "2026-12-01T16:31:59.209474+00:00",
+  "checked_source_lf_sha256": {
+    "backend/app/pipeline/openvino_plate.py": "e0184ad13e071b84e7116213179d06e48faeed1a716881fafea3a9528f3a012b",
+    "backend/app/pipeline/alpr.py": "5062958f07e5d7edeff5be262a211084062c0f868fb606b53f0728f1cc86befb",
+    "backend/app/pipeline/detector.py": "008c00c046f21ba9609c76bea5f21347471887a3390dd6337d0cffb8bf0935bc",
+    "scripts/run_service.py": "4d8aeeebee84c23c7acc8457cf22164de8063ab495c30efaefa0daf03949997b",
+    "scripts/preflight.py": "57b682f4d83c4fa5ebeea106529d019990094dfc5c4a7e858de33a22af01455e",
+    "scripts/prepare_cv_models.py": "680e355ee984fbc5266bdf8c04038aaa96e8c75babfa4a80dad1054fa67a890e",
+    "scripts/init_instance.py": "cd82611343fd11f363554985f5fd8a7e0e0237b759d5c5c1b783f29b843875ca",
+    "requirements-openvino.txt": "e5893cea3ee1035340ba3df00d3b6a70847191d42e37bc31c907d5d80d10e138"
+  },
+  "commands": {
+    "install": "scripts/prepare_cv_models.py --directory MODELS --from-directory OFFLINE_CACHE --plate-detector rtdetr-openvino-gpu",
+    "verify": "scripts/prepare_cv_models.py --directory MODELS --plate-detector rtdetr-openvino-gpu --check-only",
+    "preflight": "scripts/run_service.py --env-file INSTANCE/.env preflight --cv --camera MEVA-01",
+    "worker": "scripts/run_service.py --env-file INSTANCE/.env worker --camera MEVA-01"
+  },
+  "environment": {
+    "source_clock": "file timestamps, simulation disabled",
+    "OMP_NUM_THREADS": 2,
+    "MKL_NUM_THREADS": 2,
+    "external_channels": "disabled",
+    "database": "isolated per replay"
+  },
+  "limits": [
+    "One file worker at a time on Windows Intel UHD",
+    "Timing is replay evidence and does not establish an on-site throughput budget",
+    "Natural MEVA departure has no readable plate in this run",
+    "Field accuracy, night conditions and concurrent GPU streams were not tested"
+  ]
+}

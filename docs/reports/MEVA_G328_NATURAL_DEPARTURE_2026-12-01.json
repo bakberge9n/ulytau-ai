@@ -1,0 +1,129 @@
+{
+  "code_commit": "45de0eecd5659eb4c524dcc3466fa7aa065d0195",
+  "mode": "continuous licensed recording replay at original source time on CPU",
+  "dataset_url": "https://mevadata.org/resources/README-meva-kf1-data.html",
+  "url": "https://mevadata-public-01.s3.amazonaws.com/drops-123-r13/2018-03-07/11/2018-03-07.11-05-01.11-10-01.school.G328.r13.avi",
+  "source_sha256": "5cd84e07641d5bb3a5d521a8e62bc465b941353e7301f5b7844901792f331adb",
+  "license": "CC BY 4.0, Kitware / IARPA",
+  "source_interval_sec": [
+    114,
+    286
+  ],
+  "crop_xywh": [
+    160,
+    420,
+    864,
+    580
+  ],
+  "speed": 1,
+  "video_sha256": "72de54c28779ea84165d4eefef026653837d47719ee526c43dff1895d2db7167",
+  "ffprobe": {
+    "programs": [],
+    "stream_groups": [],
+    "streams": [
+      {
+        "width": 864,
+        "height": 580,
+        "avg_frame_rate": "30/1",
+        "nb_frames": "5160"
+      }
+    ],
+    "format": {
+      "duration": "172.000000"
+    }
+  },
+  "zone": [
+    [
+      0.298611,
+      0.832759
+    ],
+    [
+      0.420139,
+      0.832759
+    ],
+    [
+      0.420139,
+      0.931034
+    ],
+    [
+      0.298611,
+      0.931034
+    ]
+  ],
+  "processing_fps": 2,
+  "models": [
+    "YOLO11n",
+    "YOLOv9-t LP",
+    "CCT XS v2 Global"
+  ],
+  "tracker": "project IoU tracker",
+  "reproduction": {
+    "local_scenario": "replay.py real-departure-120-60",
+    "trim_command": "ffmpeg -ss 114 -i source.avi -t 172 -an -vf crop=864:580:160:420 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p MEVA-G328-uncut-departure-120-60.mp4"
+  },
+  "result": {
+    "scenario": "real-departure-120-60",
+    "status": "passed",
+    "video_sha256": "72de54c28779ea84165d4eefef026653837d47719ee526c43dff1895d2db7167",
+    "threshold_n_sec": 120,
+    "cure_sec": 60,
+    "source_time_multiplier": 1,
+    "cpu_threads_per_inference_session": 2,
+    "external_notification_jobs": 0,
+    "statuses": {
+      "cured": 1
+    },
+    "events": [
+      {
+        "id": 1,
+        "status": "cured",
+        "plate_valid": false,
+        "detected_after_first_seen_s": 120.0,
+        "fixed_after_detected_s": null,
+        "departed_after_detected_s": 25.5,
+        "review_reason": "",
+        "evidence": [
+          {
+            "format": "JPEG",
+            "size": [
+              864,
+              580
+            ],
+            "sha256": "7cbd9011a86dc92eeba5fa638e07334e662bfadef04c3714cae5551e07edcc81"
+          }
+        ]
+      }
+    ]
+  },
+  "zone_archive": {
+    "departed": 1,
+    "unrelated_interrupted": 1,
+    "departed_duration_s": 145.5,
+    "exit_confirmation_delay_s": 1.0,
+    "linked_card_id": 1,
+    "evidence": {
+      "first_seen": {
+        "format": "JPEG",
+        "size": [
+          864,
+          580
+        ],
+        "sha256": "bb0b60d5ae80982146ea5ff75873a3fedfa6d7b6229f75b2952a054012a0e209"
+      },
+      "observed_departure": {
+        "format": "JPEG",
+        "size": [
+          864,
+          580
+        ],
+        "sha256": "c055f1d8508e6c0a52a3ab3289bed8014950cec0adee6546f8e3423cbac84239"
+      }
+    }
+  },
+  "sqlite_quick_check": "ok",
+  "scope": [
+    "virtual test zone",
+    "single known departure",
+    "customer camera footage and license plate accuracy not evaluated"
+  ]
+}

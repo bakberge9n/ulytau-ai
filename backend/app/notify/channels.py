@@ -173,11 +173,14 @@ def send_email(subject: str, text: str, image_path: str | None = None, target: s
                       user=smtp["user"], password=smtp["password"], target=smtp["to"], implicit_tls=False)
 
 
-def send_gmail(subject: str, text: str, image_path: str | None = None, target: str | None = None) -> DeliveryResult:
-    cfg = settings.read_raw_notifications(refresh=False)
-    if not cfg.get("gmail_enabled"):
-        return DeliveryResult("disabled", "channel_disabled")
-    values = settings.credentials("gmail", cfg)
+def send_gmail(subject: str, text: str, image_path: str | None = None, target: str | None = None,
+               *, test_credentials: dict | None = None) -> DeliveryResult:
+    values = test_credentials
+    if values is None:
+        cfg = settings.read_raw_notifications(refresh=False)
+        if not cfg.get("gmail_enabled"):
+            return DeliveryResult("disabled", "channel_disabled")
+        values = settings.credentials("gmail", cfg)
     if not values["user"] or not values["password"] or not target:
         return DeliveryResult("failed", "missing_credentials")
     try:
@@ -195,17 +198,19 @@ def send_gmail(subject: str, text: str, image_path: str | None = None, target: s
 
 
 def send_whatsapp(text: str, image_path: str | None = None, target: str | None = None,
-                  payload: dict | None = None) -> DeliveryResult:
+                  payload: dict | None = None, *, test_credentials: dict | None = None) -> DeliveryResult:
     """Send a pre-approved six-parameter TEXT template, with a protected card URL.
 
     Evidence stays behind the authenticated application. This does not upload
     image bytes to Meta or automate a WhatsApp Web/browser session.
     """
-    cfg = settings.read_raw_notifications(refresh=False)
-    if not cfg.get("whatsapp_enabled"):
-        return DeliveryResult("disabled", "channel_disabled")
-    values = settings.credentials("whatsapp", cfg)
-    complete, _ = settings.configured_credentials("whatsapp", cfg)
+    values = test_credentials
+    if values is None:
+        cfg = settings.read_raw_notifications(refresh=False)
+        if not cfg.get("whatsapp_enabled"):
+            return DeliveryResult("disabled", "channel_disabled")
+        values = settings.credentials("whatsapp", cfg)
+    complete, _ = settings.configured_credentials("whatsapp", {}, values=values)
     if not complete or not target:
         return DeliveryResult("failed", "missing_credentials")
     if any(ord(ch) < 33 or ord(ch) > 126 for ch in values["token"]):

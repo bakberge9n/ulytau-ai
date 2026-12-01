@@ -36,7 +36,7 @@ def main():
                         raise SystemExit(2)
                 if args.once:
                     return
-                time.sleep(5)
+                time.sleep(monitoring.SCAN_INTERVAL_SEC)
         finally:
             if not failed:
                 try:

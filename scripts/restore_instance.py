@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -69,7 +70,7 @@ def restore_backup(backup: Path, destination: Path, *, stored_frames_root: str |
     shutil.copyfile(backup / 'ulytau.db', database)
     os.chmod(database, 0o600)
     path_map = {}
-    with sqlite3.connect(database) as conn:
+    with closing(sqlite3.connect(database)) as conn:
         for original_ref, source, relative in verified:
             target = destination / 'data' / 'frames' / relative
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -80,6 +81,7 @@ def restore_backup(backup: Path, destination: Path, *, stored_frames_root: str |
                 raise ValueError('Ambiguous evidence reference in backup')
             path_map[original_ref] = new_ref
             for table, columns in [('violations', ['shot_detect', 'shot_fix']),
+                                   ('zone_visits', ['shot_in', 'shot_out']),
                                    ('parkings', ['shot_in', 'shot_out']),
                                    ('notification_jobs', ['image_path'])]:
                 if conn.execute('SELECT 1 FROM sqlite_master WHERE type=? AND name=?', ('table', table)).fetchone():

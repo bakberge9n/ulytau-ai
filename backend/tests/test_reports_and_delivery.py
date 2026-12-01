@@ -4,6 +4,7 @@ import time
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from PIL import Image
 import pytest
 
 from backend.app import auth, config, db
@@ -36,6 +37,8 @@ def test_xlsx_uses_period_camera_status_and_literal_cells():
     assert page.cell(2, 2).data_type == "s"
     assert page.cell(2, 5).value == "Жёлтая линия"
     assert book["Параметры"].cell(4, 2).value == "1970-01-01 00:03:20"
+    assert ("Общее", "Зафиксировано", 1) in list(book["Сводка"].values)
+    assert ("Камеры", "CAM-01", 1) in list(book["Сводка"].values)
     assert result.headers["cache-control"] == "private, no-store"
 
 
@@ -50,6 +53,56 @@ def test_pdf_is_real_document_with_cyrillic_and_empty_period():
         empty = client.get("/api/reports/violations.pdf?from_t=999", headers=headers)
         assert empty.status_code == 200 and empty.content.startswith(b"%PDF-")
 
+
+def test_violation_card_pdf_is_private_and_embeds_both_valid_frames(app_state):
+    detected = app_state.frames / "detected.jpg"
+    fixed = app_state.frames / "fixed.jpg"
+    Image.new("RGB", (320, 180), "red").save(detected)
+    Image.new("RGB", (320, 180), "green").save(fixed)
+    vid = violation_row(shot_detect=str(detected), shot_fix=str(fixed), first_in_zone_t=0, departed_t=170)
+    url = f"/api/violations/{vid}/card.pdf"
+    with TestClient(app) as client:
+        assert client.get(url).status_code == 401
+        headers = login(client)
+        result = client.get(url, headers=headers)
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "private, no-store"
+        assert result.headers["content-disposition"] == f'attachment; filename="violation-{vid}.pdf"'
+        assert result.content.startswith(b"%PDF-") and result.content.count(b"/Subtype /Image") == 2
+        fixed.write_bytes(b"invalid photo")
+        assert client.get(url, headers=headers).content.count(b"/Subtype /Image") == 1
+        assert client.get("/api/violations/9999/card.pdf", headers=headers).status_code == 404
+
+
+def test_recent_alerts_only_include_fixed_violations_in_fix_order():
+    recent = violation_row(fixed_t=500, plate="", plate_valid=0)
+    first = violation_row(fixed_t=300)
+    violation_row(status="cured", fixed_t=None)
+    violation_row(status="detected", fixed_t=None)
+    violation_row(status="review", fixed_t=None)
+    with TestClient(app) as client:
+        assert client.get("/api/system").status_code == 401
+        alerts = client.get("/api/system", headers=login(client)).json()["violation_alerts"]
+    assert [row["id"] for row in alerts] == [recent, first]
+    assert alerts[0]["plate_valid"] == 0
+
+
+def test_confirmed_pdf_cannot_export_replaced_evidence(app_state):
+    from backend.app import cases
+
+    detected = app_state.frames / "detected.jpg"
+    fixed = app_state.frames / "fixed.jpg"
+    Image.new("RGB", (320, 180), "red").save(detected)
+    Image.new("RGB", (320, 180), "green").save(fixed)
+    vid = violation_row(shot_detect=str(detected), shot_fix=str(fixed))
+    cases.review(vid, action="confirm", actor="inspector", plate="123 ABC 20", note="Checked both frames",
+                 expected_version=0)
+    url = f"/api/violations/{vid}/card.pdf"
+    with TestClient(app) as client:
+        headers = login(client)
+        assert client.get(url, headers=headers).status_code == 200
+        Image.new("RGB", (320, 180), "blue").save(fixed)
+        assert client.get(url, headers=headers).status_code == 409
 
 def test_review_parking_is_not_revenue():
     parking_row(amount=100, status="completed")

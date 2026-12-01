@@ -18,8 +18,12 @@ def watch(app_state):
 
 
 def worker(now, state='running', **extra):
-    return {'state': state, 'updated_at': now, 'source_kind': 'live',
-            'detector_ready': True, 'ocr_ready': True, **extra}
+    data = {'state': state, 'updated_at': now, 'source_kind': 'live',
+            'detector_ready': True, 'ocr_ready': True, 'error_code': 'stream_interrupted',
+            'camera_revision': runtime.camera_config_revision('CAM-01'),
+            'last_frame_received_at': now, 'stream_observed_since': 0,
+            'capture_state': 'running', 'frame_age_seconds': 0, 'max_frame_age_seconds': 2}
+    return dict(data, **extra)
 
 
 def scan(now, state='running', **extra):
@@ -69,14 +73,16 @@ def test_watchdog_restart_keeps_incident_and_debounce(watch):
     assert len(db.query('SELECT * FROM camera_incidents')) == 1
 
 
-def test_heartbeat_disappearance_detects_killed_worker(watch):
+def test_heartbeat_disappearance_is_unknown_without_stream_incident(watch):
     runtime.write_status('CAM-01', 'running', now=100, detector_ready=True,
-                         ocr_ready=True, source_kind='live')
+                         ocr_ready=True, source_kind='live',
+                         camera_revision=runtime.camera_config_revision('CAM-01'))
     monitoring.scan(now=100)
     assert monitoring.scan(now=129)['opened'] == []
     assert monitoring.scan(now=131)['opened'] == []
-    assert monitoring.scan(now=141)['opened'] == [1]
-    assert db.query('SELECT * FROM camera_incidents')[0]['reason'] == 'worker_stale'
+    assert monitoring.scan(now=141)['opened'] == []
+    assert health()['state'] == 'unknown' and health()['reason'] == 'worker_stale'
+    assert not db.query('SELECT * FROM camera_incidents')
 
 
 @pytest.mark.parametrize('state', ['not_started', 'initializing'])
@@ -85,8 +91,9 @@ def test_startup_grace_is_bounded(watch, state):
     assert health()['state'] == 'starting'
     scan(119, state)
     scan(120, state)
-    assert health()['state'] == 'suspect'
-    assert scan(130, state)['opened'] == [1]
+    assert health()['state'] == 'unknown'
+    assert scan(130, state)['opened'] == []
+    assert not db.query('SELECT * FROM camera_incidents')
 
 
 def test_changed_configuration_has_grace_then_new_running_state(watch):
@@ -107,8 +114,9 @@ def test_restart_initializing_does_not_lose_the_configuration_grace(watch):
     assert health()['state'] == 'starting'
     assert health()['last_healthy_t'] == 100
     scan(220, 'initializing')
-    assert health()['state'] == 'suspect'
-    assert scan(230, 'initializing')['opened'] == [1]
+    assert health()['state'] == 'unknown'
+    assert scan(230, 'initializing')['opened'] == []
+    assert not db.query('SELECT * FROM camera_incidents')
 
 
 def test_observed_new_initialization_alone_has_bounded_restart_grace(watch):
@@ -116,7 +124,8 @@ def test_observed_new_initialization_alone_has_bounded_restart_grace(watch):
     scan(200, 'initializing')
     assert scan(215, 'initializing')['opened'] == []
     scan(220, 'initializing')
-    assert scan(230, 'initializing')['opened'] == [1]
+    assert scan(230, 'initializing')['opened'] == []
+    assert health()['state'] == 'unknown'
 
 
 @pytest.mark.parametrize('flag,value,expected', [
@@ -161,16 +170,18 @@ def test_file_eof_is_not_a_camera_outage(watch):
 def test_old_replay_does_not_disable_monitoring_of_configured_live_camera(watch):
     scan(100)
     scan(101, 'completed', source_kind='file')
-    assert scan(111, 'completed', source_kind='file')['opened'] == [1]
-    assert health()['state'] == 'offline'
-    assert db.query('SELECT * FROM camera_incidents')[0]['reason'] == 'source_mode_mismatch'
+    assert scan(111, 'completed', source_kind='file')['opened'] == []
+    assert health()['state'] == 'unknown'
+    assert health()['reason'] == 'source_mode_mismatch'
     assert scan(1000, 'completed', source_kind='file')['closed_without_recovery'] == []
 
 
 def test_out_of_phase_heartbeats_do_not_make_fresh_frames_stale(watch):
     for beat, observed in ((100, 100), (100, 103), (105, 108), (110, 113), (115, 118)):
         runtime.write_status('CAM-01', 'running', now=beat, detector_ready=True, ocr_ready=True,
-                             source_kind='live', frame_age_seconds=.1, max_frame_age_seconds=2)
+                             source_kind='live', frame_age_seconds=.1, max_frame_age_seconds=2,
+                             capture_state='running', last_frame_received_at=beat, stream_observed_since=90,
+                             camera_revision=runtime.camera_config_revision('CAM-01'))
         status = runtime.read_statuses(now=observed)['CAM-01']
         assert status['reported_frame_age_seconds'] == .1
         assert status['frame_age_seconds'] == pytest.approx(.1 + observed - beat)
@@ -184,15 +195,73 @@ def test_one_frozen_healthy_heartbeat_cannot_confirm_recovery(watch):
     scan(100)
     scan(101, 'error')
     scan(111, 'error')
-    runtime.write_status('CAM-01', 'running', now=120, detector_ready=True, ocr_ready=True,
-                         source_kind='live', frame_age_seconds=.1, max_frame_age_seconds=2)
-    assert monitoring.scan(now=120)['recovered'] == []
-    assert monitoring.scan(now=125)['recovered'] == []
-    assert monitoring.scan(now=140)['recovered'] == []
+    scan(120, last_frame_received_at=120, stream_observed_since=120)
+    for now in (121, 122, 125, 132):
+        assert scan(now, last_frame_received_at=120, stream_observed_since=120)['recovered'] == []
     assert db.query('SELECT closed_t FROM camera_incidents')[0]['closed_t'] is None
-    runtime.write_status('CAM-01', 'running', now=141, detector_ready=True, ocr_ready=True,
-                         source_kind='live', frame_age_seconds=.1, max_frame_age_seconds=2)
-    assert monitoring.scan(now=141)['recovered'] == [1]
+    assert health()['state'] == 'unknown'
+    assert scan(133, stream_observed_since=133)['recovered'] == []
+    assert scan(137, stream_observed_since=133)['recovered'] == []
+    assert scan(138, stream_observed_since=133)['recovered'] == [1]
+
+
+def test_restart_of_video_worker_resets_recovery_without_duplicate_incident(watch):
+    scan(100)
+    scan(101, 'error')
+    assert scan(111, 'error')['opened'] == [1]
+    assert scan(120, stream_observed_since=119)['recovered'] == []
+    db._local.c.close()
+    del db._local.c
+    # The video worker restarted between scans. Fresh frames have a new span.
+    assert scan(125, stream_observed_since=123)['recovered'] == []
+    assert health()['state'] == 'recovering' and health()['incident_id'] == 1
+    assert scan(128, stream_observed_since=123)['recovered'] == [1]
+    assert scan(129, 'error')['opened'] == []
+    assert scan(139, 'error')['opened'] == [2]
+
+
+def test_old_source_status_cannot_confirm_recovery_or_start_new_alert(watch):
+    scan(100)
+    scan(101, 'error')
+    assert scan(111, 'error')['opened'] == [1]
+    old_revision = runtime.camera_config_revision('CAM-01')
+    scan(120, stream_observed_since=120)
+    watch['cameras'][0]['stream_url'] = 'rtsp://127.0.0.1:1/synthetic-replacement'
+    config.save(watch)
+    assert scan(125, stream_observed_since=120, camera_revision=old_revision)['recovered'] == []
+    assert health()['state'] == 'unknown' and health()['incident_id'] == 1
+    assert scan(131, stream_observed_since=126)['recovered'] == []
+    assert scan(136, stream_observed_since=126)['recovered'] == [1]
+    assert scan(137, 'error', camera_revision=old_revision)['opened'] == []
+    assert scan(148, 'error', camera_revision=old_revision)['opened'] == []
+    assert len(db.query('SELECT id FROM camera_incidents')) == 1
+
+
+def test_first_good_frame_after_unknown_keeps_status_yellow_until_stable(watch):
+    scan(100, stream_observed_since=100)
+    assert health()['state'] == 'starting'
+    scan(104, stream_observed_since=100)
+    assert health()['state'] == 'starting'
+    scan(105, stream_observed_since=100)
+    assert health()['state'] == 'healthy'
+    scan(106, 'stale')
+    assert health()['state'] == 'unknown'
+    scan(107, stream_observed_since=107)
+    assert health()['state'] == 'starting'
+    scan(112, stream_observed_since=107)
+    assert health()['state'] == 'healthy'
+    assert not db.query('SELECT * FROM camera_incidents')
+
+
+@pytest.mark.parametrize('code', ['processing_failed', 'missing_cv', 'invalid_clock', 'processing_stale_frame'])
+def test_worker_failure_does_not_generate_camera_down_alert(watch, code):
+    scan(100)
+    scan(101, 'error', error_code=code)
+    assert scan(112, 'error', error_code=code)['opened'] == []
+    assert health()['state'] == 'unknown'
+    assert not db.query('SELECT * FROM camera_incidents')
+    assert not db.query('SELECT * FROM notification_jobs')
+
 
 
 def test_outbox_failure_rolls_back_entire_incident_transition(watch, monkeypatch):
@@ -240,6 +309,10 @@ def test_private_source_and_environment_values_never_enter_incident(watch, monke
     scan(100)
     scan(101, 'error', error_code='rtsp://user:password@host')
     scan(111, 'error', error_code='rtsp://user:password@host')
+    assert health()['state'] == 'unknown' and health()['reason'] == 'processing_failed'
+    assert not db.query('SELECT * FROM camera_incidents')
+    scan(112, 'error', error_code='stream_interrupted')
+    scan(122, 'error', error_code='stream_interrupted')
     row = db.query('SELECT * FROM camera_incidents')[0]
-    assert row['address'] == '' and row['reason'] == 'processing_failed'
+    assert row['address'] == '' and row['reason'] == 'stream_interrupted'
     assert 'do-not-emit-this' not in str(row) and 'password' not in str(row)

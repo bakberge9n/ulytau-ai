@@ -13,6 +13,7 @@ import sys
 from urllib.parse import urlsplit
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+INSTANCE_TEMPLATE = Path(__file__).with_name("instance.example.json")
 
 
 def validate_public_url(value: str) -> str:
@@ -73,15 +74,8 @@ def initialize(directory: Path, public_url: str) -> Path:
         (directory / relative).mkdir(parents=True, exist_ok=True)
     cfg_path = directory / "config" / "settings.json"
     if not cfg_path.exists():
-        settings = json.loads((PROJECT_ROOT / "config" / "settings.json").read_text(encoding="utf-8"))
-        # A reused template must not clone another installation's login accounts.
-        # Existing destination configuration is preserved by the branch above.
-        settings.pop("accounts", None)
-        settings.setdefault("notifications", {}).update(telegram_enabled=False, email_enabled=False,
-                                                        gmail_enabled=False, whatsapp_enabled=False)
-        # A fresh customer camera has no measured geometry yet. Example or
-        # developer polygons must never authorize events at an installation.
-        settings["zones"] = []
+        # The working settings file can contain operational addresses, accounts and secrets.
+        settings = json.loads(INSTANCE_TEMPLATE.read_text(encoding="utf-8"))
         with cfg_path.open("x", encoding="utf-8") as output:
             json.dump(settings, output, ensure_ascii=False, indent=2)
             output.write("\n")
@@ -97,6 +91,7 @@ def initialize(directory: Path, public_url: str) -> Path:
         "ULYTAU_FRAMES": "data/frames",
         "ULYTAU_RUNTIME": "data/runtime",
         "ULYTAU_MODELS": "models",
+        "ULYTAU_PLATE_DETECTOR": "yolov9",
         "ULYTAU_MAX_WORKERS": "4",
         "CAM01_SOURCE": "",
         "CAM02_SOURCE": "",

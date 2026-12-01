@@ -6,10 +6,12 @@ contact cameras, or send notifications. Screenshots are optional test output.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -17,7 +19,6 @@ import sys
 import tempfile
 import time
 import urllib.request
-from zoneinfo import ZoneInfo
 
 import cv2
 import numpy as np
@@ -32,7 +33,7 @@ def run(chromium: str | None, screenshots: Path | None):
         work = Path(directory)
         frames = work / "frames"
         frames.mkdir()
-        cfg = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
+        cfg = json.loads((ROOT / "backend/tests/fixtures/synthetic_settings.json").read_text(encoding="utf-8"))
         cfg["notifications"] = {"telegram_enabled": False, "email_enabled": False}
         cfg["cameras"].append({"id": "CAM-TEST-02", "address": "Synthetic test camera",
                                "role": "yellow_line", "fps_process": 5})
@@ -42,15 +43,16 @@ def run(chromium: str | None, screenshots: Path | None):
                    ULYTAU_RUNTIME=str(work / "runtime"),
                    ULYTAU_SECRET="synthetic-browser-test-secret-not-for-deployment",
                    ULYTAU_OPERATOR_PW="browser-test-password", TELEGRAM_BOT_TOKEN="",
-                   TELEGRAM_CHAT_ID="", SMTP_PASSWORD="")
+                   TELEGRAM_CHAT_ID="", SMTP_PASSWORD="", PYTHONIOENCODING="utf-8")
         with socket.socket() as available:
             available.bind(("127.0.0.1", 0))
             port = available.getsockname()[1]
         origin = f"http://127.0.0.1:{port}"
-        with (work / "server.log").open("w+") as log:
+        with (work / "server.log").open("w+b") as log:
             server = subprocess.Popen(
                 [sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1",
-                 "--port", str(port)], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+                 "--port", str(port)], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
             try:
                 for _ in range(100):
                     try:
@@ -94,7 +96,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     image_path = frames / "test-detected.jpg"
                     assert cv2.imwrite(str(image_path), frame)
                     start = int(time.time() // 60 * 60) - 3600
-                    with sqlite3.connect(work / "test.sqlite3") as connection:
+                    with closing(sqlite3.connect(work / "test.sqlite3")) as connection, connection:
                         sql = ("INSERT INTO violations (plate,plate_valid,conf,gate,status,camera_id,"
                                "zone,address,detected_t,fixed_t,shot_detect,hour,created_at) "
                                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
@@ -104,21 +106,41 @@ def run(chromium: str | None, screenshots: Path | None):
                         connection.execute(sql, ("689 BAK 99", 0, 0.95, "defer", "detected", "CAM-TEST-02",
                             "Synthetic second zone", "Synthetic test address", start + 600,
                             None, None, int((start + 600) // 3600) % 24, start + 600))
+                        connection.execute("INSERT INTO zone_visits(camera_id,zone_id,zone,first_seen_t,departed_t,"
+                                           "state,plate,plate_valid,shot_in) VALUES(?,?,?,?,?,?,?,?,?)",
+                                           ('CAM-01','demo','Test visit area',start,start+10,'departed',
+                                            '689 BAK 20',1,str(image_path)))
                     # The next polling cycle must discover real database rows without a button click.
                     expect(page.locator("#journalBody tr[data-record-id]")).to_have_count(2, timeout=12000)
                     checks.append("polling_reads_inserted_database_records")
                     expect(page.locator('#journalBody tr[data-record-id="2"]')).to_contain_text("Не подтверждён")
-                    page.locator('button[data-open-record="1"]').click()
+                    expect(page.locator("#cameraAnalytics")).to_contain_text("CAM-01")
+                    expect(page.locator("#violationAlertList button")).to_have_count(1)
+                    page.locator('button[data-violation-alert="1"]').click()
                     expect(page.locator("#evidence-detected")).to_be_visible()
                     expect(page.locator('figure[data-evidence="fixed"] .placeholder[data-state="missing"]')).to_be_visible()
                     expect(page.locator("#recordBody")).to_contain_text('<img src=x onerror="window.uiInjected=1">')
                     assert page.evaluate("window.uiInjected === undefined")
                     expect(page.locator("#evidence-detected")).to_have_js_property("naturalWidth", 320)
+                    with page.expect_download() as downloaded:
+                        page.get_by_role("button", name="Скачать карточку PDF").click()
+                    card = downloaded.value
+                    assert card.suggested_filename == "violation-1.pdf"
+                    assert card.path().read_bytes().startswith(b"%PDF-")
+                    checks.append("operator_alert_and_single_card_pdf")
                     if screenshots:
                         screenshots.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(screenshots / "live-card.png"), full_page=True)
                     page.locator("#closeCardButton").click()
                     checks.append("database_record_evidence_and_safe_text_rendering")
+                    page.locator("#visitArchive summary").click()
+                    expect(page.locator("#visitRows")).to_contain_text("Без карточки нарушения")
+                    expect(page.locator("#visitRows")).to_contain_text("Test visit area")
+                    with page.expect_download() as visit_photo:
+                        page.locator("#visitRows").get_by_role("button", name="Первый").click()
+                    assert visit_photo.value.path().read_bytes() == image_path.read_bytes()
+                    page.locator("#visitArchive summary").click()
+                    checks.append("visit_archive_shows_non_violation_and_downloads_protected_jpeg")
 
                     page.locator("#cameraFilter").select_option("CAM-01")
                     page.locator("#applyFilters").click()
@@ -126,7 +148,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     expect(page.locator('#journalBody tr[data-record-id="1"]')).to_be_visible()
                     page.locator("#resetFilters").click()
                     expect(page.locator("#journalBody tr[data-record-id]")).to_have_count(2)
-                    zone = ZoneInfo("Asia/Qyzylorda")
+                    zone = timezone(timedelta(hours=5))
                     page.locator("#fromTime").fill(datetime.fromtimestamp(start + 300, zone).strftime("%Y-%m-%dT%H:%M"))
                     page.locator("#toTime").fill(datetime.fromtimestamp(start + 900, zone).strftime("%Y-%m-%dT%H:%M"))
                     page.locator("#applyFilters").click()
@@ -184,13 +206,13 @@ def run(chromium: str | None, screenshots: Path | None):
                     browser.close()
             except Exception:
                 log.seek(0)
-                print(log.read(), file=sys.stderr)
+                print(log.read().decode("utf-8", errors="replace"), file=sys.stderr)
                 raise
             finally:
-                server.terminate()
                 try:
+                    server.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGTERM)
                     server.wait(timeout=5)
-                except subprocess.TimeoutExpired:
+                except (OSError, subprocess.TimeoutExpired):
                     server.kill()
                     server.wait()
     print(json.dumps({"result": "passed", "checks": checks, "cv_models_tested": False,

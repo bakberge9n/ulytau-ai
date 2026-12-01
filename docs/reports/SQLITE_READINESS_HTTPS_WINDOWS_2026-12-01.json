@@ -1,0 +1,86 @@
+{
+  "tested_application_base_commit": "da001876a5080eb8f4aee9e406b34fd5c4691c7a",
+  "database_module_sha256_lf": "e7d220496dc704404736cc80ebb4294b10a5e97d76ca01de400224488c5efcf7",
+  "api_module_sha256_lf": "6c7acf77835af38b16aa40ac14603a53f7bf67656aee30ca58891b98edf56cd5",
+  "probe_sha256_lf": "e2f81861ed7cd868ab910a9077155d4e397e7b4dcb9cce8dbbe01a20841a4b95",
+  "platform": "Windows",
+  "proxy": "v2.11.9",
+  "scope": "Disposable Uvicorn/SQLite readiness instance and Caddy on loopback, separate probe processes and a local test CA",
+  "checks": [
+    {
+      "stage": "api_and_journal_ready",
+      "exit_code": 0,
+      "ok": true,
+      "result": "ok",
+      "http_status": 200,
+      "elapsed_seconds": 2.172
+    },
+    {
+      "stage": "api_alive_during_unsupported_schema",
+      "exit_code": 0,
+      "ok": true,
+      "result": "ok",
+      "http_status": 200,
+      "elapsed_seconds": 2.188
+    },
+    {
+      "stage": "journal_reports_unavailable",
+      "exit_code": 1,
+      "ok": false,
+      "result": "http_status",
+      "http_status": 503,
+      "elapsed_seconds": 2.234
+    },
+    {
+      "stage": "journal_recovered_without_api_restart",
+      "exit_code": 0,
+      "ok": true,
+      "result": "ok",
+      "http_status": 200,
+      "elapsed_seconds": 2.203
+    },
+    {
+      "stage": "untrusted_test_ca",
+      "exit_code": 1,
+      "ok": false,
+      "result": "tls_error",
+      "http_status": null,
+      "elapsed_seconds": 2.25
+    },
+    {
+      "stage": "api_off_proxy_running",
+      "exit_code": 1,
+      "ok": false,
+      "result": "http_status",
+      "http_status": 502,
+      "elapsed_seconds": 2.188
+    },
+    {
+      "stage": "api_recovered",
+      "exit_code": 0,
+      "ok": true,
+      "result": "ok",
+      "http_status": 200,
+      "elapsed_seconds": 2.203
+    },
+    {
+      "stage": "api_and_proxy_off",
+      "exit_code": 1,
+      "ok": false,
+      "result": "connection_error",
+      "http_status": null,
+      "elapsed_seconds": 4.156
+    },
+    {
+      "stage": "api_and_proxy_recovered",
+      "exit_code": 0,
+      "ok": true,
+      "result": "ok",
+      "http_status": 200,
+      "elapsed_seconds": 2.171
+    }
+  ],
+  "notification_jobs": 0,
+  "sqlite_quick_check": "ok",
+  "customer_independent_monitoring_host_and_reachability": "pending at customer site"
+}

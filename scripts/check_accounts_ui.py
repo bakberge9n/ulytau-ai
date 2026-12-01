@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import signal
 import subprocess
 import sys
 import tempfile
@@ -87,7 +88,8 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
 
         with (work / "server.log").open("w+", encoding="utf-8") as log:
             server = subprocess.Popen([sys.executable, str(wrapper), str(ROOT), str(port)], cwd=ROOT, env=env,
-                                      stdout=log, stderr=subprocess.STDOUT)
+                                      stdout=log, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
             try:
                 for _ in range(100):
                     try:
@@ -314,7 +316,11 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
             except Exception:
                 log.flush(); log.seek(0); print(log.read(), file=sys.stderr); raise
             finally:
-                server.terminate()
+                if server.poll() is None:
+                    if os.name == "nt":
+                        server.send_signal(signal.CTRL_BREAK_EVENT)
+                    else:
+                        server.terminate()
                 try: server.wait(timeout=10)
                 except subprocess.TimeoutExpired: server.kill(); server.wait(timeout=5)
     print(json.dumps({"result": "passed", "checks": checks, "passed": len(checks), "browser_executed": True,

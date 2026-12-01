@@ -53,6 +53,142 @@ def test_stationary_observations_keep_separate_120_and_60_seconds(scene):
     assert row == {"detected_t": 120.0, "fixed_t": 180.0}
 
 
+def test_driving_out_during_grace_records_cure_and_observed_departure(scene):
+    engine, detector, _, frame, _ = scene
+    observe(scene, 0, 140)
+    events = []
+    for t, shift in enumerate(range(20, 141, 20), 141):
+        detector.box = (max(0, 100 - shift), 300, 200 - shift, 400)
+        events += engine.process(frame, t=t)
+    events += observe(scene, 148, 181)
+    assert [event["type"] for event in events] == ["cured"]
+    row = db.query("SELECT status,first_in_zone_t,cleared_t,departed_t,fixed_t FROM violations")[0]
+    assert row == {"status": "cured", "first_in_zone_t": 0, "cleared_t": 148,
+                   "departed_t": 147, "fixed_t": None}
+    assert db.query("SELECT * FROM notification_jobs") == []
+    assert db.query("SELECT state,violation_id,first_seen_t,departed_t,exit_frame_t FROM zone_visits") == [
+        {'state': 'departed', 'violation_id': 1, 'first_seen_t': 0, 'departed_t': 147, 'exit_frame_t': 148}]
+
+
+def test_passage_without_violation_archives_protected_frames_and_duration(scene):
+    from backend.app import evidence
+
+    engine, detector, reader, frame, _ = scene
+    reader.plate = None
+    observe(scene, 0, 10)
+    for t, shift in enumerate(range(20, 141, 20), 11):
+        detector.box = (max(0, 100 - shift), 300, 200 - shift, 400)
+        engine.process(frame, t=t)
+    observe(scene, 18, 21)
+    visit, = db.query('SELECT * FROM zone_visits')
+    assert (visit['first_seen_t'], visit['departed_t'], visit['exit_frame_t']) == (0, 17, 18)
+    assert (visit['state'], visit['violation_id'], visit['plate_valid']) == ('departed', None, 0)
+    assert visit['shot_in'] != visit['shot_out']
+    assert all(evidence.read_jpeg(visit[key]).startswith(b'\xff\xd8') for key in ('shot_in', 'shot_out'))
+    assert db.query('SELECT * FROM violations') == []
+    assert db.query('SELECT * FROM notification_jobs') == []
+
+
+def test_archive_records_lost_track_without_manufacturing_an_exit(scene):
+    _, detector, _, _, _ = scene
+    observe(scene, 0, 5)
+    detector.box = None
+    observe(scene, 6, 7)
+    assert db.query('SELECT state,departed_t,shot_out,interruption_reason FROM zone_visits') == [
+        {'state': 'interrupted', 'departed_t': None, 'shot_out': None, 'interruption_reason': 'track_lost'}]
+
+
+def test_archive_reuses_one_frame_per_observation_and_preserves_a_late_plate(scene, monkeypatch):
+    from types import SimpleNamespace
+
+    engine, detector, reader, _, _ = scene
+    other = (500, 300, 600, 400)
+    monkeypatch.setattr(detector, 'detect', lambda frame: [
+        SimpleNamespace(xyxy=box) for box in (detector.box, other)])
+    reader.plate = None
+    observe(scene, 0, 0)
+    shots = db.query('SELECT shot_in FROM zone_visits ORDER BY id')
+    assert len(shots) == 2 and shots[0]['shot_in'] == shots[1]['shot_in']
+    reader.plate = '689 BAK 20'
+    observe(scene, 1, 4)
+    assert db.query('SELECT plate,plate_valid FROM zone_visits ORDER BY id') == [
+        {'plate': '689 BAK 20', 'plate_valid': 1}, {'plate': '689 BAK 20', 'plate_valid': 1}]
+
+
+def test_unrelated_vehicles_outside_the_zone_do_not_use_ocr_budget(scene, monkeypatch):
+    engine, detector, reader, frame, _ = scene
+    engine.zoneset = ZoneSet([Zone('z', 'Test zone', 'forbidden',
+                              [[.11, .1], [.8, .1], [.8, .9], [.11, .9]], 'TEST')])
+    distractor = (1050, 300, 1240, 400)
+    monkeypatch.setattr(detector, 'detect', lambda frame: [
+        Detection('car', .99, box) for box in (distractor, detector.box) if box is not None])
+    reads = []
+    read = reader.read
+
+    def account_for_read(crop):
+        reads.append(crop.shape[1])
+        return read(crop)
+
+    monkeypatch.setattr(reader, 'read', account_for_read)
+    detector.box = None
+    engine.process(frame, t=0)
+    assert reads == []
+    detector.box = (100, 300, 200, 400)
+    observe(scene, 1, 3)
+    detector.box = (80, 300, 180, 400)
+    observe(scene, 4, 6)
+    assert reads == [100] * 5
+    assert db.query('SELECT state,plate,first_seen_t,departed_t FROM zone_visits') == [
+        {'state': 'departed', 'plate': '689 BAK 20', 'first_seen_t': 1, 'departed_t': 4}]
+    reader.plate = None
+    detector.box = (100, 300, 200, 400)
+    observe(scene, 7, 8)
+    assert db.query('SELECT plate,plate_valid,state FROM zone_visits ORDER BY id') == [
+        {'plate': '689 BAK 20', 'plate_valid': 1, 'state': 'departed'},
+        {'plate': '', 'plate_valid': 0, 'state': 'observing'}]
+
+
+@pytest.mark.parametrize('owner_lost', [False, True])
+def test_an_outside_neighbor_does_not_prove_the_guarded_vehicle_departed(scene, monkeypatch, owner_lost):
+    engine, detector, reader, _, _ = scene
+    engine.zoneset = ZoneSet([Zone('z', 'Test zone', 'forbidden',
+                              [[.11, .1], [.8, .1], [.8, .9], [.11, .9]], 'TEST')])
+    owner_box = (100, 300, 220, 400)
+    monkeypatch.setattr(detector, 'detect', lambda frame: [
+        Detection('car', .99, box) for box in ((5, 300, 265, 400), owner_box) if box is not None])
+
+    def different_plates(crop):
+        plate = '689 BAK 20' if crop.shape[1] == 120 else '123 XYZ 20'
+        return PlateReading(plate, plate, .95)
+
+    monkeypatch.setattr(reader, 'read', different_plates)
+    events = observe(scene, 0, 120)
+    if owner_lost:
+        owner_box = None
+    events += observe(scene, 121, 180)
+    expected = 'review' if owner_lost else 'fixed'
+    assert [(event['type'], event['id']) for event in events] == [('detected', 1), (expected, 1)]
+    assert db.query('SELECT violation_id,released_t FROM episode_guards') == [
+        {'violation_id': 1, 'released_t': None}]
+
+
+@pytest.mark.parametrize("outside_t, expected", [(179.75, "cured"), (180.25, "review")])
+def test_departure_uses_first_confirmed_outside_time(scene, outside_t, expected):
+    engine, detector, _, frame, _ = scene
+    engine.zoneset = ZoneSet([Zone("z", "Test zone", "forbidden",
+                              [[.11, .1], [.8, .1], [.8, .9], [.11, .9]], "TEST")])
+    observe(scene, 0, 179)
+    detector.box = (80, 300, 180, 400)
+    assert engine.process(frame, t=outside_t) == []
+    assert [event["type"] for event in engine.process(frame, t=outside_t + 1)] == [expected]
+    row = db.query("SELECT status,departed_t,cleared_t,fixed_t,review_reason FROM violations")[0]
+    assert row == {"status": expected, "departed_t": outside_t, "fixed_t": None,
+                   "cleared_t": outside_t + 1 if expected == "cured" else None,
+                   "review_reason": "" if expected == "cured" else "departure_after_unobserved_deadline"}
+    assert db.query("SELECT * FROM episode_guards WHERE released_t IS NULL") == []
+    assert db.query("SELECT * FROM notification_jobs") == []
+
+
 def test_event_finalization_and_notification_queue_are_atomic(scene, monkeypatch):
     from backend.app.notify import outbox
     observe(scene, 0, 179)
@@ -206,6 +342,13 @@ def test_observed_exit_releases_a_guard_for_a_later_stop(scene):
         engine.process(frame, t=t)
     observe(scene, 198, 200)
     assert db.query("SELECT * FROM episode_guards WHERE released_t IS NULL") == []
+    assert len(db.query("SELECT id FROM violations")) == 1
+    visits = db.query("SELECT state, violation_id, departed_t, shot_out FROM zone_visits ORDER BY id")
+    assert len(visits) == 2
+    assert visits[0] == {"state": "interrupted", "violation_id": 1, "departed_t": None, "shot_out": None}
+    assert visits[1]["state"] == "departed"
+    assert visits[1]["violation_id"] is None
+    assert visits[1]["departed_t"] is not None and visits[1]["shot_out"]
 
 
 def test_lost_parking_is_review_without_a_fee_or_fabricated_exit(monkeypatch):

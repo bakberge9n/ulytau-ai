@@ -44,10 +44,16 @@ def normalize_target(channel: str, target: str) -> str:
             raise ValueError("Некорректный домен получателя")
         return local + "@" + domain.lower()
     if channel == "whatsapp":
-        target = target.removeprefix("+")
-        if not re.fullmatch(r"[1-9][0-9]{6,14}", target):
-            raise ValueError("Укажите международный номер WhatsApp с кодом страны")
-        return target
+        compact = "".join(ch for ch in target if ch not in "()-" and not ch.isspace())
+        if re.fullmatch(r"8[67][0-9]{9}", compact):
+            compact = "7" + compact[1:]
+        elif compact.startswith("8"):
+            raise ValueError("Укажите код страны со знаком + или 11 цифр казахстанского номера")
+        digits = compact.removeprefix("+")
+        if (not re.fullmatch(r"[1-9][0-9]{6,14}", digits)
+                or digits.startswith("7") and len(digits) != 11):
+            raise ValueError("Проверьте код страны и длину номера WhatsApp. Пример: +7 701 234 56 78")
+        return digits
     raise ValueError("Unsupported channel")
 
 
@@ -152,8 +158,9 @@ def credentials(channel: str, raw: dict | None = None) -> dict:
     return {}
 
 
-def configured_credentials(channel: str, raw: dict) -> tuple[bool, list[str]]:
-    values = credentials(channel, raw)
+def configured_credentials(channel: str, raw: dict, *, values: dict | None = None) -> tuple[bool, list[str]]:
+    if values is None:
+        values = credentials(channel, raw)
     variables = {
         "telegram": {"token": "TELEGRAM_BOT_TOKEN"},
         "gmail": {"user": "GMAIL_USERNAME", "password": "GMAIL_APP_PASSWORD"},
@@ -245,3 +252,17 @@ def recipients_for(raw: dict, channel: str, topic: str) -> list[dict]:
             result.append({"key": key, "target": address, "label": "SMTP (прежние настройки)"})
         return result
     return []
+
+
+def test_routes(raw: dict, channel: str) -> dict:
+    """Allow a one-off test of a saved route before enabling live notifications."""
+    enabled = {**raw, channel + "_enabled": True}
+    routes = {}
+    for topic in TOPICS:
+        for recipient in recipients_for(enabled, channel, topic):
+            try:
+                normalize_target(channel, recipient["target"])
+            except ValueError:
+                continue
+            routes.setdefault(recipient["key"], {**recipient, "topic": topic})
+    return routes

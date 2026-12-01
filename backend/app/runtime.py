@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import math
+import re
 import os
 from pathlib import Path
 import tempfile
@@ -13,19 +14,22 @@ import time
 
 from . import config
 
+WORKER_STATUS_INTERVAL_SEC = 5.0
+WINDOWS_REPLACE_DELAYS_SEC = (0.01, 0.025, 0.05, 0.1)
+
 STATES = {'initializing', 'preview', 'running', 'completed', 'stopped', 'error', 'config_changed'}
 ERRORS = {None, 'missing_cv', 'detector_unavailable', 'ocr_unavailable', 'source_unavailable',
           'stream_interrupted', 'invalid_clock', 'processing_failed', 'config_changed',
-          'shutdown', 'file_completed', 'stale_frame'}
+          'shutdown', 'file_completed', 'preview_completed', 'stale_frame', 'processing_stale_frame'}
 
 
 def _capture_fields(source_kind, last_frame_received_at, frame_age_seconds,
-                    dropped_frames, capture_state, max_frame_age_seconds):
+                    dropped_frames, capture_state, max_frame_age_seconds, stream_observed_since=None):
     if source_kind not in {None, 'live', 'file'}:
         raise ValueError('Unknown source kind')
     if capture_state not in {None, 'starting', 'running', 'interrupted', 'stopped'}:
         raise ValueError('Unknown capture state')
-    for number in (last_frame_received_at, frame_age_seconds, max_frame_age_seconds):
+    for number in (last_frame_received_at, frame_age_seconds, max_frame_age_seconds, stream_observed_since):
         if number is not None and (isinstance(number, bool) or not isinstance(number, (int, float))
                                    or not math.isfinite(number) or number < 0):
             raise ValueError('Invalid capture timestamp')
@@ -34,7 +38,8 @@ def _capture_fields(source_kind, last_frame_received_at, frame_age_seconds,
         raise ValueError('Invalid dropped frame count')
     return {'source_kind': source_kind, 'last_frame_received_at': last_frame_received_at,
             'frame_age_seconds': frame_age_seconds, 'dropped_frames': dropped_frames,
-            'capture_state': capture_state, 'max_frame_age_seconds': max_frame_age_seconds}
+            'capture_state': capture_state, 'max_frame_age_seconds': max_frame_age_seconds,
+            'stream_observed_since': stream_observed_since}
 
 
 def runtime_path() -> Path:
@@ -44,6 +49,20 @@ def runtime_path() -> Path:
 
 def _name(camera_id: str) -> str:
     return hashlib.sha256(camera_id.encode('utf-8')).hexdigest()
+
+
+def _replace_runtime_file(temporary: str, destination: Path) -> None:
+    # A Windows reader can temporarily prevent replacement of the destination.
+    # Keep publishing complete files and retry only these sharing errors.
+    for delay in WINDOWS_REPLACE_DELAYS_SEC:
+        try:
+            os.replace(temporary, destination)
+            return
+        except PermissionError as error:
+            if getattr(error, 'winerror', None) not in {5, 32}:
+                raise
+        time.sleep(delay)
+    os.replace(temporary, destination)
 
 
 def config_revision() -> str:
@@ -88,7 +107,10 @@ def write_status(camera_id: str, state: str, *, frames: int = 0,
                  error_code: str | None = None, now: float | None = None,
                  source_kind: str | None = None, last_frame_received_at: float | None = None,
                  frame_age_seconds: float | None = None, dropped_frames: int | None = None,
-                 capture_state: str | None = None, max_frame_age_seconds: float | None = None) -> None:
+                 capture_state: str | None = None, max_frame_age_seconds: float | None = None,
+                 stream_observed_since: float | None = None, camera_revision: str | None = None) -> None:
+    if camera_revision is not None and not re.fullmatch(r'[0-9a-f]{64}|removed', camera_revision):
+        raise ValueError('Invalid runtime camera revision')
     if state not in STATES or error_code not in ERRORS:
         raise ValueError('Unknown runtime status')
     timestamp = time.time() if now is None else now
@@ -98,9 +120,9 @@ def write_status(camera_id: str, state: str, *, frames: int = 0,
     directory.mkdir(parents=True, exist_ok=True)
     record = {'camera_id': camera_id, 'state': state, 'updated_at': timestamp,
               'frames': max(0, int(frames)), 'detector_ready': bool(detector_ready),
-              'ocr_ready': bool(ocr_ready), 'error_code': error_code}
+              'ocr_ready': bool(ocr_ready), 'error_code': error_code, 'camera_revision': camera_revision}
     record.update(_capture_fields(source_kind, last_frame_received_at, frame_age_seconds,
-                                  dropped_frames, capture_state, max_frame_age_seconds))
+                                  dropped_frames, capture_state, max_frame_age_seconds, stream_observed_since))
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory,
@@ -109,14 +131,14 @@ def write_status(camera_id: str, state: str, *, frames: int = 0,
             json.dump(record, handle, ensure_ascii=False, allow_nan=False)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, directory / (_name(camera_id) + '.json'))
+        _replace_runtime_file(temporary, directory / (_name(camera_id) + '.json'))
     finally:
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
 
 
 def read_statuses(*, now: float | None = None, stale_after: float = 30.0,
-                  camera_ids: list[str] | None = None) -> dict:
+                  camera_ids: list[str] | None = None, include_revision: bool = False) -> dict:
     timestamp = time.time() if now is None else now
     result = {}
     ids = [camera['id'] for camera in config.get('cameras', [])] if camera_ids is None else camera_ids
@@ -139,7 +161,13 @@ def read_statuses(*, now: float | None = None, stale_after: float = 30.0,
             # Explicit fields only: never forward arbitrary file content to API.
             item = {key: saved.get(key, default) for key, default in empty.items()}
             _capture_fields(*(item[key] for key in ('source_kind', 'last_frame_received_at',
-                'frame_age_seconds', 'dropped_frames', 'capture_state', 'max_frame_age_seconds')))
+                'frame_age_seconds', 'dropped_frames', 'capture_state', 'max_frame_age_seconds',
+                'stream_observed_since')))
+            revision = saved.get('camera_revision')
+            if revision is not None and not re.fullmatch(r'[0-9a-f]{64}|removed', revision):
+                raise ValueError('Invalid runtime camera revision')
+            if include_revision:
+                item['camera_revision'] = revision
             item['reported_frame_age_seconds'] = item['frame_age_seconds']
             # This is age since application reception of the consumed frame,
             # not a claim about the camera's exposure timestamp or server buffer.
@@ -215,7 +243,7 @@ def write_preview(camera_id: str, frame) -> bool:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, destination)
+        _replace_runtime_file(temporary, destination)
         return True
     except Exception:
         return False

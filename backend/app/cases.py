@@ -98,9 +98,11 @@ def _source_fingerprint(row: dict) -> str:
 def _source_requirements(row: dict) -> None:
     if row.get('status') != 'fixed':
         raise CaseConflict('Подтвердить можно только завершённую фиксацию с двумя кадрами')
-    for key in ('camera_id', 'address', 'zone'):
-        if not isinstance(row.get(key), str) or not row[key].strip():
-            raise CaseValidationError('В карточке отсутствуют камера, адрес или зона')
+    camera = row.get('camera_id')
+    if not isinstance(camera, str) or not camera.strip():
+        raise CaseValidationError('В карточке отсутствует идентификатор камеры')
+    if not any(isinstance(row.get(key), str) and row[key].strip() for key in ('address', 'zone')):
+        raise CaseValidationError('В карточке отсутствуют адрес и зона')
     detected, fixed = row.get('detected_t'), row.get('fixed_t')
     if (isinstance(detected, bool) or isinstance(fixed, bool)
             or not isinstance(detected, (int, float)) or not isinstance(fixed, (int, float))
@@ -181,6 +183,18 @@ def review_summary(violation_id: int, *, check_integrity: bool = False, full: bo
     saved = _saved_review(violation_id)
     row = _source(violation_id) if saved is not None and check_integrity else None
     return _summary(saved, row, check_integrity=check_integrity, full=full)
+
+
+def verified_export_plate(row: dict, frames: dict[str, bytes]) -> str | None:
+    saved = _saved_review(row['id'])
+    if saved is None or saved['state'] not in ('confirmed', 'resolved'):
+        return None
+    if _source_fingerprint(row) != saved['source_fingerprint'] or any(
+        not frames.get(kind) or hashlib.sha256(frames[kind]).hexdigest() != saved[kind + '_sha256']
+        for kind in ('detected', 'fixed')
+    ):
+        raise CaseConflict('Подтверждённые материалы изменились или недоступны. Проверьте исходные кадры.')
+    return saved['plate']
 
 
 def _safe_event(row: dict, saved: dict | None, *, full=False) -> dict:

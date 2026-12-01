@@ -6,6 +6,13 @@ import os
 from pathlib import Path
 from statistics import mean
 from .kz_plate import parse_plate, KZ_ALLOWED_LETTERS
+from .model_cache import (
+    CCT_CONFIG, CCT_MODEL, DEFAULT_OCR_MODEL, STOCK_PLATE_MODEL, YOLOV9,
+    local_model_file, model_directory, production_mode,
+)
+from .openvino_plate import (
+    OPENVINO_PLATE_BACKEND, RTDETR_SHA256, OpenVINOPlateDetector, configured_plate_backend,
+)
 
 @dataclass
 class PlateReading:
@@ -22,16 +29,32 @@ class PlateReading:
 
 class PlateRecognizer:
     def __init__(self,
-                 detector_model: str = "yolo-v9-t-384-license-plate-end2end",
-                 ocr_model: str = "cct-xs-v2-global-model"):
+                 detector_model: str = STOCK_PLATE_MODEL,
+                 ocr_model: str = DEFAULT_OCR_MODEL):
         self._alpr = None
         self._available = False
         paths = explicit_ocr_paths()
+        use_openvino_gpu = configured_plate_backend() == OPENVINO_PLATE_BACKEND
+        plate_detector = None
+        stock_plate_path = None
+        if use_openvino_gpu:
+            root = model_directory().resolve()
+            plate_detector = OpenVINOPlateDetector(root)
+            if paths is None:
+                if ocr_model != DEFAULT_OCR_MODEL:
+                    raise ValueError("OpenVINO GPU mode requires local OCR files for a custom OCR model")
+                paths = _readable_ocr_paths(root / CCT_MODEL.relative, root / CCT_CONFIG.relative)
+        elif production_mode():
+            stock_plate_path, paths = local_plate_files(detector_model, ocr_model, paths)
         self._identity = {
             "source": "explicit_local" if paths else "model_hub",
             "ocr_model": paths[0].name if paths else ocr_model,
-            "plate_detector": detector_model,
+            "plate_detector": OPENVINO_PLATE_BACKEND if use_openvino_gpu else detector_model,
         }
+        if use_openvino_gpu:
+            self._identity.update(plate_detector_sha256=RTDETR_SHA256, plate_detector_device="GPU")
+        if stock_plate_path:
+            self._identity["plate_detector_sha256"] = YOLOV9.digest
         if paths:
             self._identity.update(ocr_model_sha256=_sha256(paths[0]),
                                   ocr_config_sha256=_sha256(paths[1]))
@@ -39,8 +62,28 @@ class PlateRecognizer:
             import onnxruntime as ort
             ort.disable_telemetry_events()
             from fast_alpr import ALPR
-            configure_model_cache()
-            options = {"detector_model": detector_model, "ocr_model": ocr_model}
+            if not stock_plate_path and not use_openvino_gpu:
+                configure_model_cache()
+            sessions = ort.SessionOptions()
+            # Each camera has its own worker and two ONNX models. Avoid a
+            # host-wide thread pool for every model when workers share a CPU.
+            sessions.intra_op_num_threads = 2
+            sessions.inter_op_num_threads = 1
+            sessions.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            options = {"detector_model": detector_model, "ocr_model": ocr_model,
+                       "detector_sess_options": sessions, "ocr_sess_options": sessions}
+            if stock_plate_path:
+                from open_image_models import create_detector
+
+                # Same threshold and label as the previously selected FastALPR default.
+                plate_detector = create_detector(stock_plate_path, backend="yolo_v9",
+                                                 class_labels=("License Plate",), conf_thresh=0.4,
+                                                 providers=["CPUExecutionProvider"],
+                                                 sess_options=sessions)
+            if plate_detector is not None:
+                options["detector"] = plate_detector
+            if stock_plate_path or use_openvino_gpu:
+                options["ocr_providers"] = ["CPUExecutionProvider"]
             if paths:
                 # FastALPR 0.4.0 forwards these to LicensePlateRecognizer.
                 # None explicitly disables the model-hub selection.
@@ -50,6 +93,10 @@ class PlateRecognizer:
             self._available = True
             self._engine = "fast-alpr"
         except Exception:
+            if use_openvino_gpu:
+                raise RuntimeError("RT-DETR OpenVINO GPU mode could not load the local OCR model") from None
+            if stock_plate_path:
+                raise RuntimeError("Could not initialize the local plate detector or OCR model") from None
             if paths:
                 # A deployment explicitly selected this artifact. Falling back
                 # would silently run different, unevaluated weights.
@@ -149,7 +196,24 @@ def explicit_ocr_paths() -> tuple[Path, Path] | None:
         return None
     if not model or not config:
         raise ValueError("Set both ULYTAU_OCR_MODEL_PATH and ULYTAU_OCR_CONFIG_PATH")
-    paths = (Path(model).expanduser().resolve(), Path(config).expanduser().resolve())
+    return _readable_ocr_paths(Path(model).expanduser().resolve(), Path(config).expanduser().resolve())
+
+
+def local_plate_files(detector_model: str, ocr_model: str,
+                      ocr_paths: tuple[Path, Path] | None) -> tuple[Path, tuple[Path, Path]]:
+    if detector_model != STOCK_PLATE_MODEL:
+        raise ValueError("Production requires the pinned YOLOv9 plate detector")
+    root = model_directory()
+    detector = local_model_file(root, YOLOV9)
+    if ocr_paths is None:
+        if ocr_model != DEFAULT_OCR_MODEL:
+            raise ValueError("Production requires explicit local files for a custom OCR model")
+        ocr_paths = (local_model_file(root, CCT_MODEL), local_model_file(root, CCT_CONFIG))
+    return detector, ocr_paths
+
+
+def _readable_ocr_paths(model: Path, config: Path) -> tuple[Path, Path]:
+    paths = (model, config)
     try:
         for path in paths:
             if not path.is_file() or path.stat().st_size == 0:
@@ -170,7 +234,7 @@ def configure_model_cache() -> Path:
     """
     from fast_plate_ocr.inference import hub as ocr_hub
     from open_image_models.detection.core import hub as detection_hub
-    root = Path(os.environ.get("ULYTAU_MODELS", "models")).resolve()
+    root = model_directory().resolve()
     for module, directory in ((ocr_hub, "fast-plate-ocr"), (detection_hub, "open-image-models")):
         target = root / directory
         target.mkdir(parents=True, exist_ok=True)

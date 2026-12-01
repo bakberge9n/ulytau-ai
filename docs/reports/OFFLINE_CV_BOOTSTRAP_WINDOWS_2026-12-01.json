@@ -1,0 +1,25 @@
+{
+  "tested_application_base_commit": "30efd8c198fb46684c14b631d813f094649a636f",
+  "bootstrap_git_blob": "90412e7d28b3a16443d9b798731b49c2c0db5bd3",
+  "bootstrap_sha256_lf": "33390a7f508976bcd578d0ca03a3b365f5100e4fea2ef156bbf12037ccb6991b",
+  "platform": "Windows, Python 3.12.3, CPU",
+  "dependencies": {"ultralytics-opencv-headless": "8.4.221", "torch": "2.14.1+cpu", "fast-alpr": "0.4.0", "fast-plate-ocr": "1.1.0", "open-image-models": "0.6.0", "onnxruntime": "1.32.0"},
+  "fresh_download_sha256_verified": 4,
+  "local_copy_sha256_verified": 4,
+  "upstream_digest_matched": ["yolo11n.pt", "cct_xs_v2_global.onnx", "cct_xs_v2_global_plate_config.yaml"],
+  "plate_detector_digest_matched_previous_validated_local_cache_and_fresh_release": true,
+  "prior_linux_prep_failures": [
+    {"workflow_run": 46577597243, "http_status": 618, "asset": "plate detector"},
+    {"workflow_run": 46578471316, "http_status": 618, "asset": "vehicle detector"}
+  ],
+  "release_api_fallback": {"initial_browser_download_http_618": "simulated", "actual_api_downloads_sha256_verified": 4, "offered_once_per_file": true},
+  "offline_attempt_without_yolo_offline": "Ultralytics made a DNS lookup and the Python network guard blocked it",
+  "offline_settings": {"YOLO_OFFLINE": "true", "YOLO_AUTOINSTALL": "false"},
+  "python_socket_audit": {"instrumented_processes": 4, "network_attempts": 0, "host_firewall_unchanged": true},
+  "offline_run_bootstrap_git_blob": "3ad430ebcd18a3be7cd8d8645d8dc9064ffc5fbc",
+  "passed_stages": ["vehicle_load", "vehicle_inference", "alpr_load", "alpr_inference", "direct_ocr_inference", "project_adapter"],
+  "smoke_elapsed_seconds": 16.177,
+  "scope": "Model startup and inference on a synthetic blank frame and crop. Python socket auditing applies to this process tree.",
+  "field_accuracy_measured": false,
+  "weights_part_of_source_bundle": false
+}

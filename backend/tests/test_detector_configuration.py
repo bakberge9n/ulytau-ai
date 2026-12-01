@@ -1,4 +1,5 @@
 """Configuration contract only; no actual models or network in unit tests."""
+import os
 import sys
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ def model_calls(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, 'ultralytics', SimpleNamespace(
         YOLO=lambda path: model, settings=SimpleNamespace(update=lambda value: None)))
     monkeypatch.setenv('ULYTAU_MODELS', str(tmp_path / 'models'))
+    monkeypatch.setenv('ULYTAU_ENV', 'development')
     monkeypatch.delenv('ULYTAU_VEHICLE_IMGSZ', raising=False)
     return calls
 
@@ -38,3 +40,30 @@ def test_unvalidated_resolution_fails_before_loading_weights(value, model_calls)
     with pytest.raises(ValueError, match='input size'):
         VehicleDetector(imgsz=value)
     assert model_calls == []
+
+
+def test_production_refuses_missing_stock_vehicle_weights_without_using_vendor(tmp_path, monkeypatch):
+    monkeypatch.setenv("ULYTAU_ENV", "production")
+    monkeypatch.setenv("ULYTAU_MODELS", str(tmp_path))
+    monkeypatch.delenv("ULYTAU_VEHICLE_WEIGHTS", raising=False)
+    monkeypatch.setitem(sys.modules, "ultralytics", None)
+    with pytest.raises(ValueError, match="Missing or invalid local model yolo11n.pt"):
+        VehicleDetector()
+
+
+def test_production_loads_existing_explicit_vehicle_model_with_offline_vendor_settings(tmp_path, monkeypatch):
+    path = tmp_path / "approved.pt"
+    path.write_bytes(b"fixture")
+    monkeypatch.setenv("ULYTAU_ENV", "production")
+    monkeypatch.setenv("YOLO_OFFLINE", "false")
+    monkeypatch.setenv("YOLO_AUTOINSTALL", "true")
+    calls = []
+
+    def load(model_path):
+        calls.append((model_path, os.environ["YOLO_OFFLINE"], os.environ["YOLO_AUTOINSTALL"]))
+        return SimpleNamespace(to=lambda device: None)
+
+    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(
+        YOLO=load, settings=SimpleNamespace(update=lambda value: None)))
+    assert VehicleDetector(weights=str(path)).available
+    assert calls == [(str(path), "true", "false")]

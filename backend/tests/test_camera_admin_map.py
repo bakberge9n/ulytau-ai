@@ -60,6 +60,7 @@ def test_map_reports_confirmed_outage_then_unknown_if_monitor_is_stale(client, m
     config.save(raw)
     def states(now, status):
         return {'CAM-01': {'state': status, 'updated_at': now, 'source_kind': 'live',
+                           'error_code': 'stream_interrupted', 'camera_revision': runtime.camera_config_revision('CAM-01'),
                            'detector_ready': True, 'ocr_ready': True}}
     monitoring.scan(now=100, statuses=states(100, 'running'))
     monitoring.scan(now=101, statuses=states(101, 'error'))

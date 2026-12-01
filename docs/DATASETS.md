@@ -265,7 +265,7 @@ HighwayDrive; эти две сцены проверены после выбор�
 
 | Источник | Решение и основание |
 |---|---|
-| [Central Asia vehicle number plate with Annotations, Mendeley v2](https://data.mendeley.com/datasets/4c5z833m6m/2) | 500 изображений пяти стран KZ/KG/TM/TJ/UZ, JSON, CC BY 4.0. Первичный сайт/API отвечал HTTP 403 в этой среде; файл не получен, измерения не заявлены. Авторы: Ablaykhan Chazhabaev, Ualikhan Sadyk, Aisaule Bazarkulova. DOI 10.17632/4c5z833m6m.2. |
+| [Central Asia vehicle number plate with Annotations, Mendeley v2](https://data.mendeley.com/datasets/4c5z833m6m/2) | 500 изображений пяти стран KZ/KG/TM/TJ/UZ, JSON, CC BY 4.0. В раннем запуске API отвечал HTTP 403. 01.12.2026 архив загружен у издателя: 502 JPEG, в том числе 20 KZ validation. В скачанном архиве отсутствует заявленная разметка JSON, номера на 20 проверенных фото размыты издателем. Авторы: Ablaykhan Chazhabaev, Ualikhan Sadyk, Aisaule Bazarkulova. DOI 10.17632/4c5z833m6m.2. |
 | [CCPD](https://github.com/detectRecog/CCPD) | Автор явно лицензирует набор под MIT; есть координаты и текст в имени файла. Полный доступный архив около 13 GB не загружался в текущий ограниченный эксперимент. Китайский первый символ потребовал бы отдельного алфавита/метрики. |
 | [ELP](https://github.com/Emirismail/ELP) | Автор ограничивает использование академическими исследованиями и исключает коммерческое. В обучение клиентской модели не включён. |
 | [UniDataPro/license-plate-detection](https://github.com/UniDataPro/license-plate-detection) | У опубликованного образца ограничения CC BY-NC-ND; для клиентского обучения не выбран. |

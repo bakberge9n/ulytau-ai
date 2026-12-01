@@ -39,13 +39,6 @@ def normalize_phone(value: str) -> str:
     value = routes.public_text(value.strip(), name="phone")
     if not value:
         return ""
-    # Presentation separators are accepted, while extensions and ambiguous
-    # punctuation are rejected rather than silently removed.
-    value = "".join(ch for ch in value if ch not in "()-" and not ch.isspace())
-    if not re.fullmatch(r"\+?[0-9]+", value):
-        raise ValueError("Укажите международный телефон без добавочного номера")
-    if len(value) == 11 and value.startswith("8"):
-        value = "7" + value[1:]  # Kazakhstan's domestic trunk prefix.
     return "+" + routes.normalize_target("whatsapp", value)
 
 

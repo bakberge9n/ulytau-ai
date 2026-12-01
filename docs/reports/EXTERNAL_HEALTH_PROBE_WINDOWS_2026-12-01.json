@@ -1,0 +1,18 @@
+{
+  "tested_application_base_commit": "91f66b6b5ddb1330bd4db784d7493176f1349e7d",
+  "probe_sha256_lf": "ec00e4e50d19e344f0f52510b27f259d41fc60c7789bd153f64ed95807961239",
+  "platform": "Windows",
+  "proxy": "Caddy v2.11.9",
+  "scope": "Disposable Uvicorn, SQLite and Caddy on loopback, separate probe processes and a local test CA",
+  "checks": [
+    {"stage": "healthy", "exit_code": 0, "ok": true, "result": "ok", "http_status": 200, "elapsed_seconds": 2.266},
+    {"stage": "untrusted_test_ca", "exit_code": 1, "ok": false, "result": "tls_error", "http_status": null, "elapsed_seconds": 2.312},
+    {"stage": "api_off_proxy_running", "exit_code": 1, "ok": false, "result": "http_status", "http_status": 502, "elapsed_seconds": 2.454},
+    {"stage": "api_recovered", "exit_code": 0, "ok": true, "result": "ok", "http_status": 200, "elapsed_seconds": 2.297},
+    {"stage": "api_and_proxy_off", "exit_code": 1, "ok": false, "result": "connection_error", "http_status": null, "elapsed_seconds": 4.266},
+    {"stage": "api_and_proxy_recovered", "exit_code": 0, "ok": true, "result": "ok", "http_status": 200, "elapsed_seconds": 2.235}
+  ],
+  "notification_jobs": 0,
+  "sqlite_quick_check": "ok",
+  "customer_independent_monitoring_host_and_reachability": "pending at customer site"
+}

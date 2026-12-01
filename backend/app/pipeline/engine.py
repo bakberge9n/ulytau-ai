@@ -53,6 +53,9 @@ class VisionEngine:
         # This continuity marker is deliberately not persisted across restarts.
         self._parking_outside: dict[int, float] = {}
         self._violation_rows: dict[int, int] = {}
+        self._zone_visits: dict[int, tuple[int, str, bool]] = {}
+        self._visit_frame_t = None
+        self._visit_frame_path = None
         self._last_seen: dict[int, float] = {}
         self._last_plate: dict[int, tuple] = {}
         self._boxes: dict[int, tuple] = {}
@@ -66,6 +69,9 @@ class VisionEngine:
         if role not in {"yellow_line", "parking"}:
             raise ValueError("Unknown camera role")
         if role == "yellow_line":
+            with db.conn() as connection:
+                connection.execute("UPDATE zone_visits SET state='interrupted', interruption_reason='worker_restarted' "
+                                   "WHERE camera_id=? AND state='observing'", (camera_id,))
             self._reconcile_legacy_guards()
             self._refresh_guards(startup=True)
         else:
@@ -106,7 +112,7 @@ class VisionEngine:
         rows = db.query(
             "SELECT v.* FROM violations v LEFT JOIN episode_guards g ON g.violation_id=v.id "
             "WHERE v.camera_id=? AND v.status IN ('detected','fixed','review') "
-            "AND v.cleared_t IS NULL AND g.id IS NULL LIMIT 1025", (self.camera_id,))
+            "AND v.cleared_t IS NULL AND v.departed_t IS NULL AND g.id IS NULL LIMIT 1025", (self.camera_id,))
         if len(rows) > 1024:
             raise RuntimeError("Too many legacy unresolved episodes; operator review required")
         for row in rows:
@@ -173,6 +179,10 @@ class VisionEngine:
             marks = ",".join("?" for _ in guard_data)
             guard_id = connection.execute(
                 f"INSERT INTO episode_guards({keys}) VALUES({marks})", list(guard_data.values())).lastrowid
+            visit = self._zone_visits.get(track_id)
+            if visit:
+                connection.execute("UPDATE zone_visits SET violation_id=? WHERE id=? AND violation_id IS NULL",
+                                   (violation_id, visit[0]))
         self._guards[guard_id] = dict(guard_data, id=guard_id, box=self._boxes[track_id], status="detected")
         return violation_id
 
@@ -198,7 +208,7 @@ class VisionEngine:
     def _mark_review(self, track_id, reason, t):
         ts = self._vstates.get(track_id)
         violation_id = self._violation_rows.get(track_id)
-        if ts and ts.state in (VState.DETECTED, VState.FIXED) and violation_id:
+        if ts and ts.state in (VState.DETECTED, VState.FIXED, VState.REVIEW) and violation_id:
             changed = db.conn().execute(
                 "UPDATE violations SET status='review', gate='review', review_reason=? "
                 "WHERE id=? AND status='detected'", (reason, violation_id)).rowcount
@@ -212,6 +222,7 @@ class VisionEngine:
     def _interrupt_track(self, track_id, reason, t):
         out = self._mark_review(track_id, reason, t)
         self._update_guard(track_id, t)
+        self._finish_zone_visit(track_id, reason=reason)
         if track_id in self._parking_open:
             rec = self._parking_open.pop(track_id)
             changed = db.conn().execute(
@@ -253,16 +264,21 @@ class VisionEngine:
             legacy_zone = guard["zone_id"].startswith("legacy:") and zone is not None and (
                 guard["zone_id"] == "legacy:*" or guard["zone_id"] == "legacy:" + zone.id)
             same_place = legacy_zone or iou(box, guard["box"]) >= .15
-            if same_plate or same_place:
+            # Spatial overlap establishes a binding inside the monitored zone.
+            if same_plate or (zone is not None and same_place):
                 bound.add(guard_id)
         if not bound:
             return False
         # A previously ambiguous occurrence does not become a fresh automatic
         # event. Retain its guard until a visible departure or admin decision.
-        if zone is None:
+        owners = self._violation_rows.values()
+        releasable = {guard_id for guard_id in bound
+                      if zone is None and self._guards[guard_id]['violation_id'] not in owners}
+        if releasable:
             since = self._outside_since.setdefault(track_id, t)
             if t - since >= 1.0:
-                for guard_id in list(bound):
+                # Only the owner may establish departure while it is tracked.
+                for guard_id in releasable:
                     self._release_guard(guard_id, t)
                 self._outside_since.pop(track_id, None)
         else:
@@ -283,13 +299,14 @@ class VisionEngine:
         self.stats.frames += 1
         W, H = self._frame_wh(frame)
         events: list[dict] = []
+        yellow_line = self.role == "yellow_line"
         camera = next((cam for cam in config.get("cameras", []) if cam["id"] == self.camera_id), {})
         fps = float(camera.get("fps_process", 5))
         max_gap = max(2.0, 3.0 / fps)
         if self._last_process_t is not None and t - self._last_process_t > max_gap:
             events += self.invalidate("observation_gap", t)
         self._last_process_t = t
-        if self.role == "yellow_line" and (self._guards_checked_t is None or t - self._guards_checked_t >= 5):
+        if yellow_line and (self._guards_checked_t is None or t - self._guards_checked_t >= 5):
             self._refresh_guards(t=t)
 
         detections = self.detector.detect(frame) if frame is not None else []
@@ -309,8 +326,17 @@ class VisionEngine:
             self._last_seen[track_id] = t
             self._boxes[track_id] = (box[0] / W, box[1] / H, box[2] / W, box[3] / H)
             nx, ny = (box[0] + box[2]) / (2 * W), box[3] / H
+            zone = self.zoneset.which(self.camera_id, nx, ny, kind="forbidden") if yellow_line else None
+            # Outside tracks still supply evidence for an observed departure
+            # or guard recovery. Other visible vehicles do not need OCR.
+            needs_plate = (not yellow_line or zone is not None or bool(self._guards)
+                           or track_id in self._zone_visits or track_id in self._zone_ids)
             reading = PlateReading(None, None, 0.0)
-            if frame is not None:
+            if not needs_plate:
+                # A tracker may reuse the same ID outside the monitored area.
+                self.voter.drop(track_id)
+                self._identity_candidates.pop(track_id, None)
+            elif frame is not None:
                 crop = self._crop(frame, box)
                 if crop is not None and getattr(crop, "size", 0):
                     reading = self.recognizer.read(crop)
@@ -353,11 +379,11 @@ class VisionEngine:
             trk = self.tracker.get(track_id)
             stationary = trk.stationary(config.get("yellow_line.motion_px_threshold", 6)) if trk else False
             self._last_plate[track_id] = (plate, conf)
-            if self.role == "yellow_line":
-                zone = self.zoneset.which(self.camera_id, nx, ny, kind="forbidden")
+            if yellow_line:
+                self._record_zone_observation(track_id, zone, t, frame, plate, observation_guard)
                 if self._blocked_by_guard(track_id, self._boxes[track_id], zone, plate, conf, nvotes, t):
                     continue
-                events += self._handle_yellow(track_id, nx, ny, stationary, t, frame,
+                events += self._handle_yellow(track_id, zone, stationary, t, frame,
                                               plate, conf, decision, observation_guard=observation_guard)
             else:
                 events += self._handle_parking(track_id, nx, ny, t, frame, plate, conf,
@@ -371,31 +397,35 @@ class VisionEngine:
         except Exception:
             return frame
 
-    def _handle_yellow(self, track_id, nx, ny, stationary, t, frame, plate, conf, decision,
+    def _handle_yellow(self, track_id, zone, stationary, t, frame, plate, conf, decision,
                        *, observation_guard=None):
         if observation_guard is not None:
             observation_guard()
-        zone = self.zoneset.which(self.camera_id, nx, ny, kind="forbidden")
         ts = self._vstates.setdefault(track_id, TrackState(track_id=track_id))
+        cure_seconds = config.get("yellow_line.cure_sec", 60)
         previous_zone = self._zone_ids.get(track_id)
+        observed_t = t
         if zone is None and previous_zone:
             since = self._outside_since.setdefault(track_id, t)
             if t - since < 1.0:
                 return []
-            for guard_id, guard in list(self._guards.items()):
-                if self._violation_rows.get(track_id) == guard["violation_id"]:
-                    self._release_guard(guard_id, t)
+            observed_t = since
             self._zone_ids.pop(track_id, None)
+            self._outside_since.pop(track_id, None)
         elif zone is not None:
             self._outside_since.pop(track_id, None)
             if previous_zone and previous_zone != zone.id:
                 return self._mark_review(track_id, "zone_changed_without_observed_departure", t)
             self._zone_ids[track_id] = zone.id
-            if not stationary and ts.state == VState.DETECTED:
-                return self._mark_review(track_id, "movement_during_cure_interval", t)
-        evs = update_track(ts, in_zone=zone is not None, stationary=stationary, t=t,
+            if ts.first_in_zone_t is None:
+                ts.first_in_zone_t = t
+            if ts.state == VState.DETECTED and ts.detected_t is not None:
+                ts.moved_during_cure |= not stationary
+                if ts.moved_during_cure and t - ts.detected_t >= cure_seconds:
+                    return self._mark_review(track_id, "movement_during_cure_interval", t)
+        evs = update_track(ts, in_zone=zone is not None, stationary=stationary, t=observed_t,
                            thr_n=config.get("yellow_line.threshold_n_sec", 120),
-                           cure=config.get("yellow_line.cure_sec", 60))
+                           cure=cure_seconds)
         out = []
         for e in evs:
             if e["type"] == "detected":
@@ -407,7 +437,8 @@ class VisionEngine:
                     "gate": decision.gate.value, "status": "detected",
                     "camera_id": self.camera_id, "zone": zone.name if zone else "",
                     "address": self._address(), "detected_t": t, "fixed_t": None,
-                    "cleared_t": None, "shot_detect": shot, "shot_fix": None,
+                    "cleared_t": None, "first_in_zone_t": ts.first_in_zone_t,
+                    "shot_detect": shot, "shot_fix": None,
                     "hour": int(t // 3600) % 24, "created_at": t}, zone, plate, t)
                 self._violation_rows[track_id] = vid
                 if decision.needs_training_sample:
@@ -417,11 +448,13 @@ class VisionEngine:
                 vid = self._violation_rows.get(track_id)
                 if vid:
                     changed = db.conn().execute(
-                        "UPDATE violations SET status='cured', cleared_t=? "
-                        "WHERE id=? AND status='detected'", (t, vid)).rowcount
+                        "UPDATE violations SET status='cured', cleared_t=?, departed_t=? "
+                        "WHERE id=? AND status='detected'", (t, observed_t, vid)).rowcount
                     db.conn().commit()
                     if changed:
                         out.append({"type": "cured", "id": vid})
+            elif e["type"] == "review":
+                out += self._mark_review(track_id, "departure_after_unobserved_deadline", t)
             elif e["type"] == "fixed":
                 vid = self._violation_rows.get(track_id)
                 shot = self._save_frame(frame, f"fix_{track_id}") if frame is not None else ""
@@ -450,12 +483,83 @@ class VisionEngine:
                         self._update_guard(track_id, t)
                         out.append({"type": "fixed", "id": vid, "plate": plate})
         if zone is None and previous_zone:
+            vid = self._violation_rows.pop(track_id, None)
+            if vid:
+                # Persist proof of departure before releasing the duplicate guard.
+                connection = db.conn()
+                with connection:
+                    connection.execute("UPDATE violations SET departed_t=? WHERE id=? AND departed_t IS NULL",
+                                       (observed_t, vid))
+                for guard_id, guard in list(self._guards.items()):
+                    if vid == guard["violation_id"]:
+                        self._release_guard(guard_id, t)
             # An interrupted card remains a review task, but this observed
             # departure ends the track's occupancy and allows a later stop.
             if ts.state == VState.REVIEW:
                 self._vstates[track_id] = TrackState(track_id=track_id)
-            self._violation_rows.pop(track_id, None)
+            ts.first_in_zone_t = None
         return out
+
+    def _record_zone_observation(self, track_id, zone, t, frame, plate, observation_guard):
+        # The guard can suppress a new violation without suppressing observations.
+        if zone is not None:
+            self._observe_zone_visit(track_id, zone, t, frame, plate, observation_guard)
+        elif track_id in self._zone_visits:
+            since = self._outside_since.setdefault(track_id, t)
+            if t - since >= 1.0:
+                self._finish_zone_visit(track_id, departed_t=since, frame_t=t, frame=frame,
+                                        observation_guard=observation_guard)
+
+    def _observe_zone_visit(self, track_id, zone, t, frame, plate, observation_guard):
+        current = self._zone_visits.get(track_id)
+        if current and current[1] == zone.id:
+            if not current[2] and _is_exact_plate(plate or ''):
+                if observation_guard is not None:
+                    observation_guard()
+                db.update('zone_visits', current[0], {'plate': plate, 'plate_valid': 1})
+                self._zone_visits[track_id] = (current[0], current[1], True)
+            return
+        if current:
+            self._finish_zone_visit(track_id, reason='zone_changed_without_observed_departure',
+                                    observation_guard=observation_guard)
+        shot = self._save_visit_frame(frame, t)
+        if observation_guard is not None:
+            observation_guard()
+        plate_valid = _is_exact_plate(plate or '')
+        visit_id = db.insert('zone_visits', {'camera_id': self.camera_id, 'address': self._address(),
+            'zone_id': zone.id, 'zone': zone.name, 'first_seen_t': t, 'state': 'observing',
+            'plate': plate or '', 'plate_valid': int(plate_valid), 'shot_in': shot})
+        self._zone_visits[track_id] = (visit_id, zone.id, plate_valid)
+
+    def _save_visit_frame(self, frame, t):
+        if frame is None:
+            return None
+        if self._visit_frame_t != t:
+            self._visit_frame_path = self._save_frame(frame, 'visit') or None
+            self._visit_frame_t = t
+        return self._visit_frame_path
+
+    def _finish_zone_visit(self, track_id, *, reason='', departed_t=None, frame_t=None,
+                           frame=None, observation_guard=None):
+        current = self._zone_visits.get(track_id)
+        if not current:
+            return
+        shot = self._save_visit_frame(frame, frame_t)
+        plate, _ = self._last_plate.get(track_id, (None, 0.0))
+        exact = _is_exact_plate(plate or '')
+        if current[2] and not exact:
+            plate = None  # A late unreadable candidate must not erase a valid earlier reading.
+        connection = db.conn()
+        with connection:
+            connection.execute("UPDATE zone_visits SET state=?, interruption_reason=?, departed_t=?, "
+                               "exit_frame_t=?, shot_out=?, plate=COALESCE(?,plate), "
+                               "plate_valid=CASE WHEN ? IS NULL THEN plate_valid ELSE ? END WHERE id=?",
+                               ('departed' if departed_t is not None else 'interrupted', reason, departed_t,
+                                frame_t if shot else None, shot or None, plate, plate,
+                                int(exact), current[0]))
+            if observation_guard is not None:
+                observation_guard()
+        self._zone_visits.pop(track_id, None)
 
     @staticmethod
     def _valid_evidence(*paths):

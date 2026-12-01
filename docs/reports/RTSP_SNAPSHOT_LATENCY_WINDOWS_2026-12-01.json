@@ -1,0 +1,37 @@
+{
+  "tested_base_commit": "8d8f905fbafd0f7e68ea544ea3298839740eef13",
+  "tested_runtime_git_blob": "287e8e6b430c063dac41d0cabd101142fd32ed03",
+  "platform": "Windows, loopback, preview-only worker",
+  "source": "MEVA G341, Kitware / IARPA, CC BY 4.0. Rescaled with per-frame test markers.",
+  "source_sha256": "4c5f230f330873adec11ae2c4e1a3d7bc57c8c1502afea5942a37ecfe02c4f57",
+  "setup": {"resolution": [640, 360], "publisher_fps": 10, "worker_configured_fps": 2, "rtsp_transport": "TCP", "broker": "MediaMTX 1.21.4"},
+  "method": "Match the marker in the authenticated JPEG to its publisher enqueue time on the same monotonic clock. Poll delay is included. The first frame is excluded from steady-state summaries.",
+  "before_fix": "Preview worker stopped after 13 distinct images while the snapshot API was being polled. A native open destination reproduced WinError 5 on atomic replace and broke both JPEG and heartbeat writes.",
+  "runs": [
+    {
+      "poll_sleep_ms": 200,
+      "samples": 24,
+      "first_snapshot_excluded_ms": 3328.0,
+      "observation_seconds": 53.234,
+      "publisher_to_api_jpeg_ms": {"median": 1562.0, "p95_nearest_rank": 1656.0, "min": 1453.0, "max": 1687.0},
+      "api_jpeg_roundtrip_ms": {"median": 46.5, "p95_nearest_rank": 63.0, "min": 31.0, "max": 78.0},
+      "snapshot_update_interval_ms": {"median": 2163.5, "p95_nearest_rank": 2391.0, "min": 2094.0, "max": 2406.0}
+    },
+    {
+      "poll_sleep_ms": 25,
+      "samples": 24,
+      "first_snapshot_excluded_ms": 3281.0,
+      "observation_seconds": 53.125,
+      "publisher_to_api_jpeg_ms": {"median": 1484.5, "p95_nearest_rank": 1516.0, "min": 1453.0, "max": 1547.0},
+      "api_jpeg_roundtrip_ms": {"median": 47.0, "p95_nearest_rank": 62.0, "min": 31.0, "max": 63.0},
+      "snapshot_update_interval_ms": {"median": 2211.0, "p95_nearest_rank": 2297.0, "min": 2156.0, "max": 2328.0}
+    }
+  ],
+  "anonymous_snapshot_rejected": 401,
+  "violations": 0,
+  "notification_jobs": 0,
+  "limitations": [
+    "A separate post-fix run stopped its measurement after one HTTP 404 following valid snapshots. Two subsequent complete runs, including the higher-frequency poll, did not reproduce it after the first valid snapshot.",
+    "One loopback preview at 640 x 360. Customer RTSP network, full CV inference latency, mobile UI latency and long-term availability were outside this measurement."
+  ]
+}

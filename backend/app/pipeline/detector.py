@@ -3,7 +3,21 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 
+from .model_cache import VEHICLE, local_model_file, model_directory, production_mode
+from .openvino_plate import OPENVINO_PLATE_BACKEND, configured_plate_backend
+
 VEHICLE_CLASSES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
+
+
+def vehicle_weights_path(weights: str | None = None, *, require_local: bool = False) -> Path:
+    override = weights or os.environ.get("ULYTAU_VEHICLE_WEIGHTS")
+    if production_mode() and not override:
+        return local_model_file(model_directory(), VEHICLE)
+    path = Path(override) if override else model_directory() / VEHICLE.relative
+    if require_local and (not path.is_file() or path.stat().st_size == 0):
+        raise RuntimeError("Local vehicle weights are missing. Run scripts/prepare_cv_models.py before starting CV.")
+    return path
+
 
 @dataclass
 class Detection:
@@ -21,11 +35,15 @@ class VehicleDetector:
         self.imgsz = int(requested_size)
         self._model = None
         self._available = False
+        backend = configured_plate_backend()
+        production = production_mode()
+        model_path = vehicle_weights_path(weights, require_local=production or backend == OPENVINO_PLATE_BACKEND)
+        if production:
+            os.environ["YOLO_OFFLINE"] = "true"
+            os.environ["YOLO_AUTOINSTALL"] = "false"
         try:
             from ultralytics import YOLO, settings
             settings.update({"sync": False})
-            model_path = Path(weights or os.environ.get("ULYTAU_VEHICLE_WEIGHTS") or
-                              Path(os.environ.get("ULYTAU_MODELS", "models")) / "yolo11n.pt")
             model_path.parent.mkdir(parents=True, exist_ok=True)
             self._model = YOLO(str(model_path))
             self._model.to(device)
@@ -36,6 +54,11 @@ class VehicleDetector:
     @property
     def available(self) -> bool:
         return self._available
+
+    def warmup(self) -> None:
+        import numpy as np
+
+        self.detect(np.zeros((self.imgsz, self.imgsz, 3), dtype=np.uint8))
 
     def detect(self, frame) -> list[Detection]:
         if not self._available:

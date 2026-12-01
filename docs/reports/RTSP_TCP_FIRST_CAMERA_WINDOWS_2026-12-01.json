@@ -1,0 +1,84 @@
+{
+  "status": "passed",
+  "base_commit": "b06517ca64a7e1c048e0aeb26766d95dca1c5d5a",
+  "tested_worker_git_blob_sha": "7e61ad9c291ad06912e5d11eee332c7abbbaf36a",
+  "source": "MEVA G341, Kitware / IARPA, CC BY 4.0, local file loop over H.264 RTSP/TCP",
+  "source_sha256": "4c5f230f330873adec11ae2c4e1a3d7bc57c8c1502afea5942a37ecfe02c4f57",
+  "broker": "MediaMTX 1.21.4",
+  "broker_release_sha256": "835645b2700ffce4d2b6cb04bfa0aadce95335da6dfc0d7c2114e6da585734f8",
+  "production_preview": true,
+  "preflight_passed": true,
+  "zone_detection_enabled": false,
+  "notification_jobs": 0,
+  "connectivity": "loopback with synthetic password via private .env",
+  "logs_checked": true,
+  "public_settings_checked": true,
+  "monitor_poll_s": 5,
+  "trace": [
+    {
+      "event": "unauthenticated_rtsp_read_denied",
+      "elapsed_s": 1.08
+    },
+    {
+      "event": "healthy_with_rtsp_tcp_preview",
+      "elapsed_s": 21.33,
+      "frames": 22,
+      "jpeg": {
+        "sha256": "7f1397b93959ca2a2259cbdc52b94887b5b2fd90a03c81cd3a4fc8ff4945c39b",
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "event": "stream_outage_confirmed",
+      "elapsed_s": 41.39,
+      "incident": 1,
+      "reason": "stream_interrupted"
+    },
+    {
+      "event": "recovering_open_incident_retained",
+      "elapsed_s": 51.86,
+      "incident": 1
+    },
+    {
+      "event": "recoveries_confirmed",
+      "elapsed_s": 61.94,
+      "incident": 1,
+      "recovery_window_s": 12.101,
+      "newer_decoded_frames": true,
+      "resumed_frames": 24,
+      "jpeg": {
+        "sha256": "5924a6c5a133b6fe6b46d17e005224275fd3fdb3a25d594a0c7e22534e1e1fc8",
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "event": "repeat_outage_opened_new_incident",
+      "elapsed_s": 82.02,
+      "incident": 2
+    }
+  ],
+  "media_server_release": "https://github.com/bluenviron/mediamtx/releases/tag/v1.21.4",
+  "source_recording": "https://mevadata-public-01.s3.amazonaws.com/drops-123-r13/2018-03-05/13/2018-03-05.13-15-00.13-20-00.hospital.G341.r13.avi",
+  "source_interval_s": [
+    150,
+    170
+  ],
+  "source_rate_fps": 30,
+  "source_codec": "H.264 Constrained Baseline",
+  "configured_process_rate_fps": 2,
+  "first_frame_wait_sec": 10,
+  "steady_max_frame_age_sec_at_2fps": 2,
+  "limits": [
+    "Loopback only. This does not establish WAN reliability, RTSP camera-specific settings, or inference throughput on RTSP.",
+    "Stock worker ran in production preview mode; watchdog used the shipped state transition function at its five-second interval.",
+    "Recovery used an explicit preview worker restart; autonomous full-model fleet recovery was tested separately on MJPEG."
+  ],
+  "initial_result": {
+    "state": "error",
+    "decoded_frames": 0,
+    "reason": "stale_frame",
+    "worker_wait_for_first_frame_sec": 2
+  }
+}
