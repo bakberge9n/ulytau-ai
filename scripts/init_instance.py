@@ -91,6 +91,7 @@ def initialize(directory: Path, public_url: str) -> Path:
         "ULYTAU_FRAMES": "data/frames",
         "ULYTAU_RUNTIME": "data/runtime",
         "ULYTAU_MODELS": "models",
+        "ULYTAU_PLATE_DETECTOR": "yolov9",
         "ULYTAU_MAX_WORKERS": "4",
         "CAM01_SOURCE": "",
         "CAM02_SOURCE": "",

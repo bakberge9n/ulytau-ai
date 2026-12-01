@@ -120,3 +120,27 @@ def test_mismatched_download_is_never_published(tmp_path, monkeypatch, release):
     with pytest.raises(ValueError, match="differs from the pinned release"):
         models.prepare(tmp_path, None, False)
     assert not (tmp_path / asset.relative).exists()
+
+
+def test_gpu_cache_uses_pinned_rtdetr_and_omits_stock_plate_detector(tmp_path, monkeypatch):
+    payload = b"gpu detection weights"
+    gpu_asset = models.Asset(models.RTDETR.relative, "https://example.org/model", None,
+                             len(payload), sha256(payload).hexdigest())
+    stock = models.assets_for(models.STOCK_PLATE_BACKEND)
+    assert models.RTDETR in models.assets_for(models.OPENVINO_PLATE_BACKEND)
+    assert models.RTDETR not in stock
+    stock_plate, = [asset for asset in stock if asset.relative == models.YOLOV9_FILE]
+    monkeypatch.setattr(models, "ASSETS", (stock_plate,))
+    monkeypatch.setattr(models, "RTDETR", gpu_asset)
+    source, target = tmp_path / "source", tmp_path / "target"
+    file = source / gpu_asset.relative
+    file.parent.mkdir(parents=True)
+    file.write_bytes(payload)
+    network = Mock(side_effect=AssertionError("offline provisioning must not use the network"))
+    monkeypatch.setattr(models, "urlopen", network)
+
+    models.prepare(target, source, False, plate_detector=models.OPENVINO_PLATE_BACKEND)
+    models.prepare(target, None, True, plate_detector=models.OPENVINO_PLATE_BACKEND)
+    assert (target / gpu_asset.relative).read_bytes() == payload
+    assert not (target / models.YOLOV9_FILE).exists()
+    network.assert_not_called()

@@ -13,6 +13,7 @@ def model_calls(monkeypatch):
     calls = []
     monkeypatch.delenv("ULYTAU_OCR_MODEL_PATH", raising=False)
     monkeypatch.delenv("ULYTAU_OCR_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("ULYTAU_PLATE_DETECTOR", raising=False)
     def session_options():
         entries = {}
         return SimpleNamespace(entries=entries, add_session_config_entry=entries.__setitem__)
@@ -91,3 +92,40 @@ def test_cpu_plate_models_use_bounded_session_threads(model_calls):
         assert session.intra_op_num_threads == 2
         assert session.inter_op_num_threads == 1
         assert session.entries["session.intra_op.allow_spinning"] == "0"
+
+
+def test_gpu_plate_detector_is_passed_to_fastalpr_with_local_ocr(tmp_path, monkeypatch, model_calls):
+    monkeypatch.setenv("ULYTAU_PLATE_DETECTOR", "rtdetr-openvino-gpu")
+    monkeypatch.setenv("ULYTAU_MODELS", str(tmp_path))
+    cache = tmp_path / "fast-plate-ocr/cct-xs-v2-global-model"
+    cache.mkdir(parents=True)
+    for file in ("cct_xs_v2_global.onnx", "cct_xs_v2_global_plate_config.yaml"):
+        (cache / file).write_bytes(b"fixture")
+    gpu = object()
+    monkeypatch.setattr(alpr, "OpenVINOPlateDetector", lambda root: gpu if root == tmp_path.resolve() else None)
+
+    instance = alpr.PlateRecognizer()
+    assert instance.model_identity["plate_detector"] == "rtdetr-openvino-gpu"
+    assert instance.model_identity["plate_detector_device"] == "GPU"
+    assert model_calls[0]["detector"] is gpu
+    assert model_calls[0]["ocr_providers"] == ["CPUExecutionProvider"]
+    assert model_calls[0]["ocr_model"] is None
+    assert model_calls[0]["ocr_model_path"] == str(cache / "cct_xs_v2_global.onnx")
+    assert model_calls[0]["ocr_config_path"] == str(cache / "cct_xs_v2_global_plate_config.yaml")
+
+
+def test_explicit_gpu_mode_fails_without_local_ocr_and_never_calls_fallback(tmp_path, monkeypatch, model_calls):
+    monkeypatch.setenv("ULYTAU_PLATE_DETECTOR", "rtdetr-openvino-gpu")
+    monkeypatch.setenv("ULYTAU_MODELS", str(tmp_path))
+    monkeypatch.setattr(alpr, "OpenVINOPlateDetector", lambda root: object())
+    with pytest.raises(ValueError, match="readable nonempty local files"):
+        alpr.PlateRecognizer()
+    assert model_calls == []
+
+
+def test_unknown_plate_detector_rejected_before_loading(monkeypatch, model_calls):
+    monkeypatch.setenv("ULYTAU_PLATE_DETECTOR", "/private/device")
+    with pytest.raises(ValueError, match="ULYTAU_PLATE_DETECTOR") as error:
+        alpr.PlateRecognizer()
+    assert "/private/" not in str(error.value)
+    assert model_calls == []

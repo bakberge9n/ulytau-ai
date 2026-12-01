@@ -1,4 +1,4 @@
-"""Prepare or verify the default Yellow Line Guard model cache."""
+"""Prepare or verify the Yellow Line Guard model cache."""
 from __future__ import annotations
 
 import argparse
@@ -9,26 +9,39 @@ import os
 from pathlib import Path
 import ssl
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from backend.app.pipeline.openvino_plate import (
+    OPENVINO_PLATE_BACKEND, PLATE_BACKENDS, RTDETR_FILE, RTDETR_SHA256, RTDETR_SIZE, STOCK_PLATE_BACKEND,
+)
 
 
 @dataclass(frozen=True)
 class Asset:
     relative: str
     url: str
-    api_url: str
+    api_url: str | None
     size: int
     digest: str
 
 
+YOLOV9_FILE = "open-image-models/yolo-v9-t-384-license-plate-end2end/yolo-v9-t-384-license-plates-end2end.onnx"
+RTDETR = Asset(
+    RTDETR_FILE,
+    "https://huggingface.co/Topurrra/rtdetr-license-plate-detection-onnx/resolve/"
+    "aecb24a78e31cea03f59b83156d55dde84f20d94/plate_rtdetr.onnx",
+    None, RTDETR_SIZE, RTDETR_SHA256,
+)
 ASSETS = (
     Asset("yolo11n.pt", "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11n.pt",
           "https://api.github.com/repos/ultralytics/assets/releases/assets/340060970",
           5613764, "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1"),
-    Asset("open-image-models/yolo-v9-t-384-license-plate-end2end/yolo-v9-t-384-license-plates-end2end.onnx",
+    Asset(YOLOV9_FILE,
           "https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-384-license-plates-end2end.onnx",
           "https://api.github.com/repos/ankandrew/open-image-models/releases/assets/195700452",
           7771218, "888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8"),
@@ -79,7 +92,7 @@ def download(asset: Asset) -> bytes:
             status = error.code
             retry_allowed = not error.headers.get("Retry-After") and attempt < 2
             error.close()
-            if status == 618 and retry_allowed:
+            if status == 618 and retry_allowed and asset.api_url:
                 return download_from_api(asset)
             if status not in TEMPORARY_HTTP or not retry_allowed:
                 raise ValueError(f"{asset.relative}: model source returned HTTP {status}") from None
@@ -90,9 +103,18 @@ def download(asset: Asset) -> bytes:
     raise AssertionError("download attempts exhausted")
 
 
-def prepare(directory: Path, source: Path | None, check_only: bool) -> None:
+def assets_for(plate_detector: str) -> tuple[Asset, ...]:
+    if plate_detector == STOCK_PLATE_BACKEND:
+        return ASSETS
+    if plate_detector == OPENVINO_PLATE_BACKEND:
+        return tuple(RTDETR if asset.relative == YOLOV9_FILE else asset for asset in ASSETS)
+    raise ValueError("Unknown plate detector")
+
+
+def prepare(directory: Path, source: Path | None, check_only: bool, *,
+            plate_detector: str = STOCK_PLATE_BACKEND) -> None:
     directory = directory.resolve()
-    for asset in ASSETS:
+    for asset in assets_for(plate_detector):
         path = directory / asset.relative
         if not path.parent.resolve().is_relative_to(directory):
             raise ValueError(f"{asset.relative}: model cache path goes outside the target directory")
@@ -121,17 +143,19 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, default=Path(os.environ.get("ULYTAU_MODELS", "models")),
                         help="target model directory (default: ULYTAU_MODELS or ./models)")
+    parser.add_argument("--plate-detector", choices=PLATE_BACKENDS, default=STOCK_PLATE_BACKEND,
+                        help="plate model to provision (default: yolov9)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--from-directory", type=Path, help="copy verified assets from a local model directory")
     mode.add_argument("--check-only", action="store_true", help="verify the installed files without downloading")
     args = parser.parse_args(argv)
     try:
-        prepare(args.directory, args.from_directory, args.check_only)
+        prepare(args.directory, args.from_directory, args.check_only, plate_detector=args.plate_detector)
     except ValueError as error:
         parser.exit(1, f"Model cache check failed: {error}\n")
     except OSError as error:
         parser.exit(1, f"Model cache I/O failed ({type(error).__name__}). Check the model directories and filesystem.\n")
-    print(f"Verified {len(ASSETS)} default model files (SHA-256).")
+    print(f"Verified {len(assets_for(args.plate_detector))} model files for {args.plate_detector} (SHA-256).")
     return 0
 
 

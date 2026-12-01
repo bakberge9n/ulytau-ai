@@ -91,6 +91,20 @@ def inspect(*, camera_id: str | None = None, cv: bool = False, require_live: boo
     for module in cv_modules:
         check('cv_dependency:' + module, importlib.util.find_spec(module) is not None,
               'Package presence only; camera, weights and inference remain separate checks')
+    if cv and not preview_only:
+        from backend.app.pipeline.alpr import PlateRecognizer
+        from backend.app.pipeline.detector import vehicle_weights_path
+        from backend.app.pipeline.openvino_plate import OPENVINO_PLATE_BACKEND, configured_plate_backend
+
+        try:
+            if configured_plate_backend() == OPENVINO_PLATE_BACKEND:
+                PlateRecognizer()
+                vehicle_weights_path(require_local=True)
+                check('plate_detector_configuration', True, 'Pinned model initialized on GPU with local OCR')
+        except OSError:
+            check('plate_detector_configuration', False, 'Cannot read local detector or OCR files')
+        except (RuntimeError, ValueError) as exc:
+            check('plate_detector_configuration', False, str(exc))
     paths = {'database_directory': Path(os.environ.get('ULYTAU_DB', config.PROJECT_ROOT / 'data' / 'ulytau.db')).parent,
              'frames_directory': config.frames_path(), 'runtime_directory': runtime.runtime_path()}
     for name, path in paths.items():

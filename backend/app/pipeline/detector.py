@@ -3,7 +3,18 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 
+from .openvino_plate import OPENVINO_PLATE_BACKEND, configured_plate_backend
+
 VEHICLE_CLASSES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
+
+
+def vehicle_weights_path(weights: str | None = None, *, require_local: bool = False) -> Path:
+    path = Path(weights or os.environ.get("ULYTAU_VEHICLE_WEIGHTS") or
+                Path(os.environ.get("ULYTAU_MODELS", "models")) / "yolo11n.pt")
+    if require_local and (not path.is_file() or path.stat().st_size == 0):
+        raise RuntimeError("Local vehicle weights are missing. Prepare the rtdetr-openvino-gpu model cache.")
+    return path
+
 
 @dataclass
 class Detection:
@@ -21,11 +32,11 @@ class VehicleDetector:
         self.imgsz = int(requested_size)
         self._model = None
         self._available = False
+        model_path = vehicle_weights_path(weights,
+                                          require_local=configured_plate_backend() == OPENVINO_PLATE_BACKEND)
         try:
             from ultralytics import YOLO, settings
             settings.update({"sync": False})
-            model_path = Path(weights or os.environ.get("ULYTAU_VEHICLE_WEIGHTS") or
-                              Path(os.environ.get("ULYTAU_MODELS", "models")) / "yolo11n.pt")
             model_path.parent.mkdir(parents=True, exist_ok=True)
             self._model = YOLO(str(model_path))
             self._model.to(device)

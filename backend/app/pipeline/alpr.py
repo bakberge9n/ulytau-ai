@@ -6,6 +6,11 @@ import os
 from pathlib import Path
 from statistics import mean
 from .kz_plate import parse_plate, KZ_ALLOWED_LETTERS
+from .openvino_plate import (
+    OPENVINO_PLATE_BACKEND, RTDETR_SHA256, OpenVINOPlateDetector, configured_plate_backend,
+)
+
+DEFAULT_OCR_MODEL = "cct-xs-v2-global-model"
 
 @dataclass
 class PlateReading:
@@ -23,15 +28,28 @@ class PlateReading:
 class PlateRecognizer:
     def __init__(self,
                  detector_model: str = "yolo-v9-t-384-license-plate-end2end",
-                 ocr_model: str = "cct-xs-v2-global-model"):
+                 ocr_model: str = DEFAULT_OCR_MODEL):
         self._alpr = None
         self._available = False
         paths = explicit_ocr_paths()
+        use_openvino_gpu = configured_plate_backend() == OPENVINO_PLATE_BACKEND
+        plate_detector = None
+        if use_openvino_gpu:
+            root = Path(os.environ.get("ULYTAU_MODELS", "models")).resolve()
+            plate_detector = OpenVINOPlateDetector(root)
+            if paths is None:
+                if ocr_model != DEFAULT_OCR_MODEL:
+                    raise ValueError("OpenVINO GPU mode requires local OCR files for a custom OCR model")
+                cache = root / "fast-plate-ocr" / DEFAULT_OCR_MODEL
+                paths = _readable_ocr_paths(cache / "cct_xs_v2_global.onnx",
+                                            cache / "cct_xs_v2_global_plate_config.yaml")
         self._identity = {
             "source": "explicit_local" if paths else "model_hub",
             "ocr_model": paths[0].name if paths else ocr_model,
-            "plate_detector": detector_model,
+            "plate_detector": OPENVINO_PLATE_BACKEND if use_openvino_gpu else detector_model,
         }
+        if use_openvino_gpu:
+            self._identity.update(plate_detector_sha256=RTDETR_SHA256, plate_detector_device="GPU")
         if paths:
             self._identity.update(ocr_model_sha256=_sha256(paths[0]),
                                   ocr_config_sha256=_sha256(paths[1]))
@@ -48,6 +66,9 @@ class PlateRecognizer:
             sessions.add_session_config_entry("session.intra_op.allow_spinning", "0")
             options = {"detector_model": detector_model, "ocr_model": ocr_model,
                        "detector_sess_options": sessions, "ocr_sess_options": sessions}
+            if plate_detector is not None:
+                options["detector"] = plate_detector
+                options["ocr_providers"] = ["CPUExecutionProvider"]
             if paths:
                 # FastALPR 0.4.0 forwards these to LicensePlateRecognizer.
                 # None explicitly disables the model-hub selection.
@@ -57,6 +78,8 @@ class PlateRecognizer:
             self._available = True
             self._engine = "fast-alpr"
         except Exception:
+            if use_openvino_gpu:
+                raise RuntimeError("RT-DETR OpenVINO GPU mode could not load the local OCR model") from None
             if paths:
                 # A deployment explicitly selected this artifact. Falling back
                 # would silently run different, unevaluated weights.
@@ -156,7 +179,11 @@ def explicit_ocr_paths() -> tuple[Path, Path] | None:
         return None
     if not model or not config:
         raise ValueError("Set both ULYTAU_OCR_MODEL_PATH and ULYTAU_OCR_CONFIG_PATH")
-    paths = (Path(model).expanduser().resolve(), Path(config).expanduser().resolve())
+    return _readable_ocr_paths(Path(model).expanduser().resolve(), Path(config).expanduser().resolve())
+
+
+def _readable_ocr_paths(model: Path, config: Path) -> tuple[Path, Path]:
+    paths = (model, config)
     try:
         for path in paths:
             if not path.is_file() or path.stat().st_size == 0:

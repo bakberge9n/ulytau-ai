@@ -193,6 +193,32 @@ $env:YOLO_AUTOINSTALL='false'
 Проверка SHA-256 относится к штатной модели. Для выбранного вручную OCR
 используйте инструкцию его установки и подтвердите работу на целевом ракурсе.
 
+### Пилотный режим RT-DETR на GPU
+
+Режим проверен в нативном запуске Windows на Intel UHD с драйвером
+`32.0.101.6129`. В среду с установленными CV-зависимостями добавьте OpenVINO,
+затем подготовьте веса в каталоге из `ULYTAU_MODELS`.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-openvino.txt
+.\.venv\Scripts\python.exe scripts\prepare_cv_models.py --directory models --plate-detector rtdetr-openvino-gpu
+.\.venv\Scripts\python.exe scripts\prepare_cv_models.py --directory models --plate-detector rtdetr-openvino-gpu --check-only
+```
+
+Укажите `ULYTAU_PLATE_DETECTOR=rtdetr-openvino-gpu` в закрытом `.env` и выполните
+`run_service.py --env-file .env preflight --cv`. Проверка сверяет веса RT-DETR,
+запускает пробный тензор на GPU, загружает локальный CCT OCR и проверяет наличие
+локальных весов детектора транспорта. Успешный результат
+разрешает пробный запуск worker на согласованном видео. При сбое загрузки
+worker завершится с ошибкой модели. Для возврата к штатному детектору установите
+`ULYTAU_PLATE_DETECTOR=yolov9`, проверьте штатный кэш и перезапустите worker.
+
+Режим меняет детектор таблички. Для оценки на площадке нужны дневные и ночные
+записи, заданная зона и замер при одновременной работе камер. Условия передачи
+компонентов указаны в [реестре моделей](MODELS_AND_LICENSES.md). Проверка
+штатного запуска на двух записях описана в
+[протоколе для Windows](reports/RT_DETR_PILOT_ENTRYPOINT_WINDOWS_2026-12-01.json).
+
 ### Получить первый кадр и сохранить зоны
 
 Оставьте API работающим. Во втором терминале запустите только предпросмотр:

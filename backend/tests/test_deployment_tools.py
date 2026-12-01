@@ -503,6 +503,23 @@ def test_defense_preflight_requires_enabled_route_for_violation_topic(app_state,
     assert next(item for item in result['checks'] if item['check'] == 'violation_notifications')['ok']
 
 
+def test_preflight_does_not_accept_unavailable_explicit_gpu_detector(tmp_path, monkeypatch):
+    from backend.app.pipeline import alpr
+    from scripts import preflight
+
+    monkeypatch.setenv("ULYTAU_RUNTIME", str(tmp_path / "runtime"))
+    monkeypatch.setenv("ULYTAU_PLATE_DETECTOR", "rtdetr-openvino-gpu")
+
+    def unavailable():
+        raise RuntimeError("RT-DETR did not initialize on the OpenVINO GPU")
+
+    monkeypatch.setattr(alpr, "PlateRecognizer", unavailable)
+    result = preflight.inspect(cv=True)
+    check = next(item for item in result["checks"] if item["check"] == "plate_detector_configuration")
+    assert not result["ok"] and not check["ok"]
+    assert "OpenVINO GPU" in check["detail"]
+
+
 def test_initialization_preserves_existing_restored_accounts(tmp_path, backup_accounts_store):
     from scripts import init_instance
     target = tmp_path / 'restored'
