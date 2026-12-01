@@ -74,9 +74,9 @@ def inspect(*, camera_id: str | None = None, cv: bool = False, require_live: boo
     if require_public_url:
         from backend.app.notify.outbox import public_base_url
 
-        url = public_base_url(remote=True)
-        check('operator_url', bool(url) and not urlsplit(url).path,
-              'Set ULYTAU_PUBLIC_URL to the operator-facing origin; verify reachability on the phone separately')
+        origin = urlsplit(public_base_url(remote=True))
+        check('operator_url', origin.scheme == 'https' and not origin.path,
+              'Set ULYTAU_PUBLIC_URL to the operator-facing HTTPS origin. Verify reachability on the phone separately.')
     if camera_id:
         try:
             from backend.worker import resolve_camera, _is_live_source
@@ -112,11 +112,15 @@ def inspect(*, camera_id: str | None = None, cv: bool = False, require_live: boo
             check('sqlite', False, 'Cannot read/check existing SQLite database')
     else:
         check('sqlite', True, 'No database yet; API creates its schema on first start')
-    try:
-        free_mb = shutil.disk_usage(paths['database_directory']).free // (1024 * 1024)
-        check('free_disk', free_mb >= 1024, f'{free_mb} MiB available; retention sizing is still required')
-    except OSError:
-        check('free_disk', False, 'Cannot inspect disk availability')
+    for name, directory, label in (
+        ('free_disk', paths['database_directory'], 'SQLite'),
+        ('free_disk:frames', paths['frames_directory'], 'Evidence frames'),
+    ):
+        try:
+            free_mib = shutil.disk_usage(directory.resolve()).free // (1024 * 1024)
+            check(name, free_mib >= 1024, f'{label}: {free_mib} MiB available, 1024 MiB required')
+        except OSError:
+            check(name, False, f'Cannot inspect disk availability for {label}')
     return {'ok': all(item['ok'] for item in checks), 'checks': checks,
             'real_cv_verified': False, 'camera_connection_tested': False,
             'notifications_sent': False}

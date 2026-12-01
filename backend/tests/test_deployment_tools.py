@@ -2,6 +2,7 @@
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -450,6 +451,7 @@ def test_preflight_matches_live_worker_and_first_frame_modes(app_state, tmp_path
 
 
 @pytest.mark.parametrize('url, expected', [('http://127.0.0.1:8000', False),
+                                           ('http://guard.example/', False),
                                            ('https://guard.example/guard', False),
                                            ('https://guard.example/', True)])
 def test_defense_preflight_requires_operator_origin(app_state, tmp_path, monkeypatch, url, expected):
@@ -459,6 +461,29 @@ def test_defense_preflight_requires_operator_origin(app_state, tmp_path, monkeyp
     monkeypatch.setenv('ULYTAU_PUBLIC_URL', url)
     result = inspect(require_public_url=True)
     assert next(item for item in result['checks'] if item['check'] == 'operator_url')['ok'] is expected
+
+
+@pytest.mark.parametrize('evidence_free_mib, expected', [(1024, True), (1023, False), (None, False)])
+def test_preflight_checks_evidence_disk_separately_from_database(app_state, tmp_path, monkeypatch,
+                                                               evidence_free_mib, expected):
+    from scripts import preflight
+
+    monkeypatch.setenv('ULYTAU_RUNTIME', str(tmp_path / 'runtime'))
+
+    def disk_usage(path):
+        if path == app_state.frames.resolve():
+            if evidence_free_mib is None:
+                raise OSError('Could not inspect evidence volume')
+            return SimpleNamespace(free=evidence_free_mib * 1024 * 1024)
+        assert path == app_state.db_path.parent.resolve()
+        return SimpleNamespace(free=2048 * 1024 * 1024)
+
+    monkeypatch.setattr(preflight, 'shutil', SimpleNamespace(disk_usage=disk_usage))
+    result = preflight.inspect()
+    assert result['ok'] is expected
+    checks = {item['check']: item for item in result['checks']}
+    assert checks['free_disk']['ok']
+    assert checks['free_disk:frames']['ok'] is expected
 
 
 def test_defense_preflight_requires_enabled_route_for_violation_topic(app_state, tmp_path, monkeypatch):
