@@ -1,0 +1,190 @@
+{
+  "scope": "Single Windows host, two Edge virtual phone publishers and protected viewers, loopback Caddy HTTPS, authenticated UDP TURN, MediaMTX and real CV workers via RTSP",
+  "baseline_product_commit": "07cd49d45cf560dfcdc6ecb60c2c3f64b06bfc29",
+  "source_lf_sha256": {
+    "backend/worker.py": "d3535009ca5890dd594b429a9ccc2411f612cdcbac2ea3c328e80158842fe1d7",
+    "backend/tests/test_worker_lifecycle.py": "b6a9ba67e99dc966d49cf1f06b59c29bc1b99280c2808ee146d193a406bf104d",
+    "scripts/check_phone_camera_e2e.py": "fd67dee2991fa9a67c184ded3ce1e24fb784d1ca344b75f8c05039a16da3e761"
+  },
+  "earlier_attempt_at_one_fps": "Both workers rejected stale frames after detections. The test did not establish the cause of the latency.",
+  "opencv_ffmpeg_file_probe": {
+    "opencv_version": "5.1.0",
+    "automatic_decoder_threads": 12,
+    "explicit_decoder_threads": 2,
+    "both_opened_and_read_a_frame": true
+  },
+  "quiet_baseline_before_decoder_limit": {
+    "source": "two Edge virtual phones via app HTTPS and loopback authenticated UDP TURN",
+    "configured_worker_fps": 1.0,
+    "publisher_stats": [
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 826178,
+        "received_bytes": 14057,
+        "ephemeral_turn_configured": true
+      },
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 713040,
+        "received_bytes": 10687,
+        "ephemeral_turn_configured": true
+      }
+    ],
+    "viewer_stats": [
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 3793,
+        "received_bytes": 444205,
+        "ephemeral_turn_configured": true
+      },
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 4228,
+        "received_bytes": 504166,
+        "ephemeral_turn_configured": true
+      }
+    ],
+    "same_source_rtsp_and_jpeg_confirmed": true,
+    "journal_counts": [
+      1,
+      1
+    ],
+    "anonymous_view_http": 401,
+    "external_notifications": false
+  },
+  "turn_run_with_decoder_limit": {
+    "source": "two Edge virtual phones via app HTTPS and loopback authenticated UDP TURN",
+    "configured_worker_fps": 1.0,
+    "publisher_stats": [
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 1614935,
+        "received_bytes": 23384,
+        "ephemeral_turn_configured": true
+      },
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 1199505,
+        "received_bytes": 19911,
+        "ephemeral_turn_configured": true
+      }
+    ],
+    "viewer_stats": [
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 10992,
+        "received_bytes": 1160409,
+        "ephemeral_turn_configured": true
+      },
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 10702,
+        "received_bytes": 1062186,
+        "ephemeral_turn_configured": true
+      }
+    ],
+    "same_source_rtsp_and_jpeg_confirmed": true,
+    "journal_counts": [
+      1,
+      1
+    ],
+    "anonymous_view_http": 401,
+    "external_notifications": false,
+    "sustained_sample": {
+      "seconds_minimum": 20,
+      "processed_frames": [
+        18,
+        18
+      ],
+      "same_worker_observation_epoch": true
+    }
+  },
+  "point_in_time_os_thread_counts": {
+    "baseline_workers": [
+      48,
+      48
+    ],
+    "bounded_workers": [
+      28,
+      28
+    ],
+    "scope": "Native worker processes during each run. Single samples, not a throughput or memory benchmark."
+  },
+  "backend_tests": {
+    "passed": 962,
+    "warnings": 1
+  },
+  "not_measured": [
+    "Physical phones",
+    "cross-network certificate and TURN reachability",
+    "sustained capacity on the customer host"
+  ],
+  "mjpeg_recovery_regression": {
+    "result": "passed",
+    "mode": "isolated loopback test pattern with actual MJPEG decoding",
+    "initial_incident_id": 1,
+    "incident_retained_after_monitor_restart": true,
+    "browser_api_interruption_created_no_outage": true,
+    "confirmed_recovery": true,
+    "repeated_outage_incident_id": 2,
+    "external_notifications": 0
+  },
+  "phone_policy_regression_with_decoder_limit": {
+    "source": "two Edge virtual phones over QR, WHIP, local MediaMTX and RTSP",
+    "https": "localhost via Caddy with isolated local CA exception",
+    "policy": [
+      120,
+      60
+    ],
+    "configured_sample_fps": 2,
+    "episodes": [
+      {
+        "source": "synthetic marked parked scene (repeating 10 seconds)",
+        "status": "fixed",
+        "detection_from_first_observed_seconds": 120.297,
+        "fix_after_detection_seconds": 60.281,
+        "departure_after_detection_seconds": null,
+        "valid_plate": true,
+        "expected_synthetic_plate": true,
+        "evidence": [
+          {
+            "sha256": "a66731e111fb94424b9fcd9c58fc01d18b6f29d0b8bb8dda3d030f7e6f9ca7e5",
+            "width": 640
+          },
+          {
+            "sha256": "0a945934252d44fbea896ae834e2e856c4cd47972c7d506121243a12fc43cb58",
+            "width": 640
+          }
+        ]
+      },
+      {
+        "source": "continuous MEVA G328 recording at 1x",
+        "status": "cured",
+        "detection_from_first_observed_seconds": 120.437,
+        "fix_after_detection_seconds": null,
+        "departure_after_detection_seconds": 25.829,
+        "valid_plate": false,
+        "expected_synthetic_plate": null,
+        "evidence": [
+          {
+            "sha256": "0dae13cd34fbc352132197bfa607d9712d3ee1a21c9de37e0b6db06918c215b6",
+            "width": 648
+          }
+        ]
+      }
+    ],
+    "natural_video_sha256": "72de54c28779ea84165d4eefef026653837d47719ee526c43dff1895d2db7167",
+    "natural_preroll": "blank frames shown while both workers start; no vehicles before the recording",
+    "anonymous_view_http": 401,
+    "notification_jobs": 0,
+    "natural_departure_visit_linked": true
+  }
+}

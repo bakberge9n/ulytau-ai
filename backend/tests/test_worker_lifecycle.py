@@ -72,6 +72,29 @@ def test_live_interruption_fails_for_supervisor_and_invalidates(fake_run):
     assert 'stream_interrupted' in fake_run.engine.invalidations
 
 
+@pytest.mark.parametrize('supports_decoder_threads', [False, True])
+def test_live_ffmpeg_open_options(fake_run, monkeypatch, supports_decoder_threads):
+    cv2 = sys.modules['cv2']
+    cv2.CAP_FFMPEG, cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, cv2.CAP_PROP_READ_TIMEOUT_MSEC = 100, 101, 102
+    if supports_decoder_threads:
+        cv2.CAP_PROP_N_THREADS = 103
+    calls = []
+
+    def open_capture(source, backend, options):
+        calls.append((backend, options))
+        return fake_run.cap
+
+    monkeypatch.setattr(cv2, 'VideoCapture', open_capture)
+    with pytest.raises(SystemExit) as exc:
+        worker.run('CAM-01')
+    assert exc.value.code == 5
+    timeout = worker.LIVE_CAPTURE_IO_TIMEOUT_SEC * 1000
+    expected = [101, timeout, 102, timeout]
+    if supports_decoder_threads:
+        expected.extend((103, 2))
+    assert calls == [(100, expected)]
+
+
 def test_worker_can_read_source_and_role_from_camera_config(fake_run, caplog):
     with pytest.raises(SystemExit) as exc:
         worker.run('CAM-01')

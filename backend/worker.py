@@ -243,10 +243,14 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
                     raise SystemExit(6)
         if live and all(hasattr(cv2, attr) for attr in (
                 "CAP_FFMPEG", "CAP_PROP_OPEN_TIMEOUT_MSEC", "CAP_PROP_READ_TIMEOUT_MSEC")):
-            cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG, [
+            capture_options = [
                 cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, LIVE_CAPTURE_IO_TIMEOUT_SEC * 1000,
                 cv2.CAP_PROP_READ_TIMEOUT_MSEC, LIVE_CAPTURE_IO_TIMEOUT_SEC * 1000,
-            ])
+            ]
+            if hasattr(cv2, "CAP_PROP_N_THREADS"):
+                # Leave CPU capacity for inference when several cameras decode in parallel.
+                capture_options.extend((cv2.CAP_PROP_N_THREADS, 2))
+            cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG, capture_options)
         else:
             cap = cv2.VideoCapture(source)
         if not cap.isOpened():

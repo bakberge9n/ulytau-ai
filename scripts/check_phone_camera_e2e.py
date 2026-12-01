@@ -461,7 +461,7 @@ def run(args):
                 raw["cameras"] = [camera for camera in raw["cameras"] if camera["id"] in ids]
                 thresholds = [120, 60] if natural else [3, 3]
                 raw["yellow_line"].update(threshold_n_sec=thresholds[0], cure_sec=thresholds[1])
-                processing_fps = 0.5 if turn_port else (2 if natural else 1)
+                processing_fps = args.turn_worker_fps if turn_port else (2 if natural else 1)
                 for camera in raw["cameras"]:
                     camera["fps_process"] = processing_fps
                     if args.monitor_outage:
@@ -533,6 +533,20 @@ def run(args):
                     assert table and all(row["camera_id"] == cid for row in table)
                     displayed.append(len(table))
                 if turn_port:
+                    sustained_frames = []
+                    if processing_fps == 1:
+                        before = [worker(cid) for cid in ids]
+                        assert all(r.get("state") == "running" and r.get("stream_observed_since") for r in before), before
+                        deadline = time.monotonic() + 20
+                        while time.monotonic() < deadline:
+                            time.sleep(1)
+                            after = [worker(cid) for cid in ids]
+                            for start, current in zip(before, after, strict=True):
+                                assert current.get("state") == "running", current
+                                assert current.get("stream_observed_since") == start["stream_observed_since"], current
+                        sustained_frames = [end["frames"] - start["frames"]
+                                            for start, end in zip(before, after, strict=True)]
+                        assert min(sustained_frames) >= 14, sustained_frames
                     publishers, viewers = assert_relay_path(phones, page)
                     assert all(entry["sent_bytes"] > 10000 for entry in publishers)
                     assert all(entry["received_bytes"] > 10000 for entry in viewers)
@@ -541,6 +555,9 @@ def run(args):
                              "publisher_stats": publishers, "viewer_stats": viewers,
                              "same_source_rtsp_and_jpeg_confirmed": True, "journal_counts": displayed,
                              "anonymous_view_http": denied.status, "external_notifications": False}
+                    if sustained_frames:
+                        proof["sustained_sample"] = {"seconds_minimum": 20, "processed_frames": sustained_frames,
+                                                     "same_worker_observation_epoch": True}
                     args.report.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
                     print(json.dumps(proof), flush=True)
                     return
@@ -622,6 +639,8 @@ def main():
                       help="Verify default outage and recovery intervals with two decoded phone streams")
     mode.add_argument("--turn-relay", type=lambda value: Path(value).resolve(),
                       help="Run browsers with relay-only ICE through a loopback TURN fixture executable")
+    parser.add_argument("--turn-worker-fps", type=float, choices=(0.5, 1.0), default=0.5,
+                        help="Set the real CV sampling rate for a TURN performance check")
     run(parser.parse_args())
 
 
