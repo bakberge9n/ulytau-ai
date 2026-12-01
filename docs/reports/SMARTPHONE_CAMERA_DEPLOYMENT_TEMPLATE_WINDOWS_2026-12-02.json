@@ -1,0 +1,107 @@
+{
+  "product_commit": "8e395a3a4d686a3a2b921ca597d65be981f9f80d",
+  "source_lf_sha256": {
+    "scripts/check_phone_camera_e2e.py": "27d2a0af3b9c0aa8f49c8f47651241cc5d7ebf184fa718066612a21983b64d66",
+    "scripts/mediamtx.phone.example.yml": "c4ef40e719ee645127b65802ea4c95a1fb28dc3d81b06b5f33d61c43b7a6fe50",
+    "scripts/Caddyfile.example": "eaa6900be9784de17da437a0848aa999689518a1196a5cf418676bb52cfea966"
+  },
+  "mediamtx_version": "1.21.4",
+  "mediamtx_template_validation_passed": true,
+  "mediamtx_listeners_observed": {
+    "tcp_rtsp": "loopback",
+    "tcp_webrtc_signaling": "loopback",
+    "udp_ice": "loopback"
+  },
+  "caddy_version": "2.11.9",
+  "caddy_template_adapted": {
+    "host": "guard.example.org",
+    "upstream": "127.0.0.1:8000"
+  },
+  "turn": {
+    "source": "two Edge virtual phones via app HTTPS and loopback authenticated UDP TURN",
+    "broker_configuration": "scripts/mediamtx.phone.example.yml",
+    "configured_worker_fps": 1.0,
+    "publisher_stats": [
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 1551278,
+        "received_bytes": 23872,
+        "ephemeral_turn_configured": true
+      },
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 1259818,
+        "received_bytes": 20460,
+        "ephemeral_turn_configured": true
+      }
+    ],
+    "viewer_stats": [
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 11914,
+        "received_bytes": 1124521,
+        "ephemeral_turn_configured": true
+      },
+      {
+        "browser_policy": "relay",
+        "selected_candidate_type": "relay",
+        "sent_bytes": 11694,
+        "received_bytes": 1215755,
+        "ephemeral_turn_configured": true
+      }
+    ],
+    "same_source_rtsp_and_jpeg_confirmed": true,
+    "journal_counts": [
+      1,
+      1
+    ],
+    "anonymous_view_http": 401,
+    "external_notifications": false,
+    "sustained_sample": {
+      "seconds_minimum": 20,
+      "processed_frames": [
+        23,
+        18
+      ],
+      "same_worker_observation_epoch": true
+    }
+  },
+  "direct": {
+    "browser": "Edge, two browser-injected virtual cameras from marked synthetic recording",
+    "broker_configuration": "scripts/mediamtx.phone.example.yml",
+    "https": "localhost through Caddy",
+    "local_ca_certificate_bypassed_in_client": true,
+    "rtsp": "loopback TCP",
+    "configured_test_seconds": [
+      3,
+      3
+    ],
+    "camera_count": 2,
+    "journal_counts": [
+      1,
+      1
+    ],
+    "frames_per_camera": [
+      2,
+      2
+    ],
+    "camera_marks_identify_their_own_jpeg": true,
+    "both_qr_codes_decoded": true,
+    "both_protected_views": true,
+    "anonymous_view_status": 401,
+    "journal_ui_selected_second_camera": true,
+    "first_recovered_publication_and_view": true,
+    "first_worker_observed_fresh_frames_after_reconnect": true,
+    "second_view_session_survived": true,
+    "first_revoked_while_live": true,
+    "external_notifications": false
+  },
+  "not_measured": [
+    "Trusted site HTTPS from physical phones",
+    "ICE reachability across physical networks",
+    "Customer equipment"
+  ]
+}

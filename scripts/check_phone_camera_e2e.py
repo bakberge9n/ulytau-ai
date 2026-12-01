@@ -279,22 +279,23 @@ def run(args):
         # Keep the licensed clip contiguous at its original speed and size.
         subprocess.run([str(args.ffmpeg), "-hide_banner", "-loglevel", "error", "-i", str(args.natural_video),
                         "-an", "-c:v", "copy", str(work / "natural-camera.mp4")], check=True, timeout=30)
-    data = {
-        "logLevel": "info", "rtsp": True, "rtspAddress": f"127.0.0.1:{rtsp}", "rtspTransports": ["tcp"],
-        "webrtc": True, "webrtcAddress": f"127.0.0.1:{signal_port}",
-        "webrtcLocalUDPAddress": f"127.0.0.1:{udp}", "webrtcIPsFromInterfaces": False,
-        "webrtcAdditionalHosts": ["127.0.0.1"], "rtmp": False, "hls": False, "srt": False,
-        "moq": False, "api": False, "pathDefaults": {"record": False, "overridePublisher": False},
-        "paths": {"~^PHONE-[A-Za-z0-9_-]{16}$": {"source": "publisher"}},
+    broker_env = {
+        "MTX_RTSPADDRESS": f"127.0.0.1:{rtsp}",
+        "MTX_WEBRTCADDRESS": f"127.0.0.1:{signal_port}",
+        "MTX_WEBRTCLOCALUDPADDRESS": f"127.0.0.1:{udp}",
+        "MTX_WEBRTCADDITIONALHOSTS": "127.0.0.1",
     }
     turn_port = port(socket.SOCK_DGRAM) if args.turn_relay else None
     if turn_port:
         assert turn_port != udp
         turn_secret = token_urlsafe(32)
-        data["webrtcICEServers2"] = [{"url": f"turn:127.0.0.1:{turn_port}?transport=udp",
-                                      "username": "AUTH_SECRET", "password": turn_secret, "clientOnly": True}]
-    broker_config = work / "mediamtx.json"
-    broker_config.write_text(json.dumps(data), encoding="utf-8")
+        broker_env.update(
+            MTX_WEBRTCICESERVERS2_0_URL=f"turn:127.0.0.1:{turn_port}?transport=udp",
+            MTX_WEBRTCICESERVERS2_0_USERNAME="AUTH_SECRET",
+            MTX_WEBRTCICESERVERS2_0_PASSWORD=turn_secret,
+            MTX_WEBRTCICESERVERS2_0_CLIENTONLY="yes",
+        )
+    broker_config = ROOT / "scripts/mediamtx.phone.example.yml"
     config_file = work / "Caddyfile"
     config_file.write_text(f"{{\n admin off\n auto_https disable_redirects\n skip_install_trust\n}}\n"
                            f"{origin} {{\n bind 127.0.0.1\n tls internal\n"
@@ -303,7 +304,7 @@ def run(args):
                            f" handle {{\n reverse_proxy 127.0.0.1:{http}\n }}\n}}\n",
                            encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(
-        ("ULYTAU_", "TELEGRAM_", "SMTP_", "GMAIL_", "WHATSAPP_", "PYTHONPATH", "YOLO_"))}
+        ("ULYTAU_", "TELEGRAM_", "SMTP_", "GMAIL_", "WHATSAPP_", "PYTHONPATH", "YOLO_", "MTX_"))}
     env.update(PYTHONUTF8="1", PYTHONUNBUFFERED="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
                YOLO_CONFIG_DIR=str(work / "ultralytics"), XDG_DATA_HOME=str(work / "caddy-data"),
                XDG_CONFIG_HOME=str(work / "caddy-config"))
@@ -349,7 +350,7 @@ def run(args):
                                                        "YLG_TEST_TURN_SECRET": turn_secret})
             wait_until(lambda: relay.poll() is None and "Loopback TURN fixture ready" in
                        (work / "turn.log").read_text(encoding="utf-8"), 10, "Loopback TURN relay did not start")
-        broker = launch("broker", [args.mediamtx, broker_config])
+        broker = launch("broker", [args.mediamtx, broker_config], broker_env)
         proxy = launch("proxy", [args.caddy, "run", "--config", config_file, "--adapter", "caddyfile"])
         app = launch("api", [sys.executable, *entry, "api", "--port", str(http)])
 
@@ -551,6 +552,7 @@ def run(args):
                     assert all(entry["sent_bytes"] > 10000 for entry in publishers)
                     assert all(entry["received_bytes"] > 10000 for entry in viewers)
                     proof = {"source": "two Edge virtual phones via app HTTPS and loopback authenticated UDP TURN",
+                             "broker_configuration": broker_config.relative_to(ROOT).as_posix(),
                              "configured_worker_fps": processing_fps,
                              "publisher_stats": publishers, "viewer_stats": viewers,
                              "same_source_rtsp_and_jpeg_confirmed": True, "journal_counts": displayed,
@@ -610,6 +612,7 @@ def run(args):
                 second.get_by_role("button", name="Журнал камеры").click()
                 expect(page.locator("#cameraFilter")).to_have_value(ids[1])
                 proof = {"browser": "Edge, two browser-injected virtual cameras from marked synthetic recording",
+                         "broker_configuration": broker_config.relative_to(ROOT).as_posix(),
                          "https": "localhost through Caddy",
                          "local_ca_certificate_bypassed_in_client": True, "rtsp": "loopback TCP",
                          "configured_test_seconds": [3, 3], "camera_count": len(ids), "journal_counts": displayed,
