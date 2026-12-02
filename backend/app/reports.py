@@ -54,7 +54,7 @@ def title(table):
 
 
 def metadata(table, rows, filters):
-    return [("Отчёт", title(table)), ("Создан UTC", utc(datetime.now(timezone.utc).timestamp())),
+    entries = [("Отчёт", title(table)), ("Создан UTC", utc(datetime.now(timezone.utc).timestamp())),
             ("Начало UTC (включительно)", utc(filters.get("from_t")) or "Без ограничения"),
             ("Конец UTC (исключительно)", utc(filters.get("to_t")) or "Без ограничения"),
             ("Камера", filters.get("camera_id") or "Все"), ("Поиск номера", filters.get("q") or "—"),
@@ -62,6 +62,9 @@ def metadata(table, rows, filters):
             ("Записей", len(rows)),
             ("Сумма завершённых парковок, ₸", sum((r.get("amount") or 0) for r in rows if r.get("status") == "completed") if table == "parkings" else "—"),
             ("Примечание", "Материалы для проверки сотрудником. Система не выносит штраф. При entry_not_observed время означает первое наблюдение, не подтверждённый въезд.")]
+    if filters.get("confirmed_only"):
+        entries.append(("Проверка", "Только события, подтверждённые сотрудником"))
+    return entries
 
 
 def violation_totals(rows):

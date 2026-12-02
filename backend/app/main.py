@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import accounts, auth, cases, config, db, evidence, monitoring, reports, runtime, team
+from . import accounts, assistant, auth, cases, config, db, evidence, monitoring, reports, runtime, team
 from .learning import active_learning
 from .notify import outbox
 from .notify import telegram_binding
@@ -314,8 +314,12 @@ def plate_search(q: str) -> str:
     return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
+HUMAN_CONFIRMED_SQL = ("EXISTS (SELECT 1 FROM violation_reviews r WHERE r.violation_id=violations.id "
+                       "AND r.state IN ('confirmed','resolved'))")
+
+
 def journal_page(table: Literal['violations', 'parkings'], time_column: str, filters: ReportFilters,
-                 q: str, status: str, page_size: int | None, before: int | None):
+                 q: str, status: str, page_size: int | None, before: int | None, *, confirmed_only=False):
     where, params = filters.where(time_column)
     if q:
         where += " AND plate LIKE ? ESCAPE '\\'"
@@ -323,6 +327,8 @@ def journal_page(table: Literal['violations', 'parkings'], time_column: str, fil
     if status:
         where += " AND status=?"
         params.append(status)
+    if table == "violations" and confirmed_only:
+        where += " AND " + HUMAN_CONFIRMED_SQL
     if before is not None:
         if page_size is None:
             raise HTTPException(422, 'Курсор требует размера страницы')
@@ -508,6 +514,7 @@ def analytics(filters: ReportFilters = Depends(report_filters), user=Depends(req
 @app.get("/api/reports/{table}.{format}")
 def export_report(table: Literal["violations", "parkings"], format: Literal["xlsx", "pdf"],
                   q: str = Query(default="", max_length=100), status: str = "",
+                  confirmed_only: bool = False,
                   filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
     where, params = filters.where("detected_t" if table == "violations" else "enter_t")
     if q:
@@ -519,16 +526,129 @@ def export_report(table: Literal["violations", "parkings"], format: Literal["xls
             raise HTTPException(422, "Неизвестный статус")
         where += " AND status=?"
         params.append(status)
+    if confirmed_only:
+        if table != "violations":
+            raise HTTPException(422, "Фильтр проверки доступен только для нарушений")
+        where += " AND " + HUMAN_CONFIRMED_SQL
     rows = db.query(f"SELECT * FROM {table} WHERE {where} ORDER BY id DESC LIMIT ?", [*params, reports.MAX_ROWS + 1])
     if len(rows) > reports.MAX_ROWS:
         raise HTTPException(413, "Отчёт содержит более 10000 записей. Уменьшите период или выберите камеру")
-    meta = {"from_t": filters.from_t, "to_t": filters.to_t, "camera_id": filters.camera_id, "q": q, "status": status}
+    meta = {"from_t": filters.from_t, "to_t": filters.to_t, "camera_id": filters.camera_id, "q": q, "status": status,
+            "confirmed_only": confirmed_only}
     try:
         data = reports.xlsx(table, rows, meta) if format == "xlsx" else reports.pdf(table, rows, meta)
     except ValueError as exc:
         raise HTTPException(503, str(exc)) from None
     media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" if format == "xlsx" else "application/pdf"
     return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{table}.{format}"'})
+
+
+@app.get("/api/assistant")
+def assistant_status(user=Depends(require_user)):
+    return {"model_available": assistant.provider_config() is not None}
+
+
+@app.get("/api/operator-overview")
+def operator_overview(user=Depends(require_user)):
+    items = build_camera_inventory(limit=None)["items"]
+    now = time.time()
+    connected = offline = disabled = analyzing = 0
+    for camera in items:
+        phone = camera.get("phone_status") or {}
+        healthy = camera["health"]["state"]
+        video_online = phone.get("video_online", healthy == "healthy")
+        connected += bool(video_online)
+        offline += not video_online and healthy == "offline"
+        disabled += healthy == "disabled"
+        last_analysis = camera["worker"].get("last_analyzed_at")
+        analysis_is_fresh = last_analysis is not None and 0 <= now - last_analysis <= 3 * runtime.WORKER_STATUS_INTERVAL_SEC
+        analyzing += (phone.get("analysis_state") == "active" if camera.get("phone") else
+                      video_online and camera["worker"]["state"] == "running" and analysis_is_fresh)
+    events = db.query("SELECT COALESCE(SUM(r.state='confirmed'),0) confirmed,"
+                      "COALESCE(SUM(v.status IN ('fixed','review') AND r.violation_id IS NULL),0) pending "
+                      "FROM violations v LEFT JOIN violation_reviews r ON r.violation_id=v.id")[0]
+    latest = db.query("SELECT id,camera_id,status,detected_t,fixed_t FROM violations "
+                      "ORDER BY detected_t DESC,id DESC LIMIT 5")
+    return {"cameras": len(items), "online": connected, "offline": offline, "disabled": disabled,
+            "analyzing": analyzing, **events, "latest": latest}
+
+
+@app.post("/api/assistant")
+def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
+    plan = assistant.local_plan(payload.question)
+    mode = "local"
+    if plan is None and payload.use_model:
+        try:
+            plan = assistant.provider_plan(payload.question, user["sub"])
+            mode = "openai"
+        except assistant.ProviderUnavailable:
+            raise HTTPException(503, "Модель недоступна. Попробуйте одну из быстрых команд.") from None
+        except assistant.ProviderLimit:
+            raise HTTPException(429, "Лимит запросов к модели исчерпан. Быстрые команды доступны.") from None
+    if plan is None or plan.action == "help":
+        return {"mode": mode, "message": "Попробуйте открыть карту, найти нарушения за сегодня или подготовить PDF. Помощник читает данные и открывает разделы."}
+
+    result = {"mode": mode}
+    if plan.action == "navigate":
+        if plan.section in ("timing", "add_camera"):
+            require_admin(user)
+        if not plan.section:
+            raise HTTPException(422, "Укажите раздел")
+        return {**result, "message": "Можно перейти к нужному разделу.", "section": plan.section}
+
+    camera_id = ""
+    if plan.camera_query:
+        query = plan.camera_query
+        cameras = config.public_settings().get("cameras", [])
+        exact = [camera for camera in cameras if camera["id"].casefold() == query.casefold()]
+        if not exact and query.isascii() and query.isdecimal():
+            exact = [camera for camera in cameras
+                     if camera["id"].casefold().startswith("cam-") and
+                     camera["id"][4:].lstrip("0") == query.lstrip("0")]
+        matches = exact or [camera for camera in cameras if query.casefold() in
+                            (camera["id"] + " " + camera.get("address", "")).casefold()]
+        if not matches:
+            return {**result, "message": "Камера не найдена. Уточните её ID или адрес."}
+        if len(matches) > 1 and plan.action != "cameras":
+            return {**result, "message": "Найдено несколько камер. Укажите точный ID."}
+        if len(matches) == 1:
+            camera_id = matches[0]["id"]
+    if plan.action == "cameras":
+        inventory = build_camera_inventory(limit=8, state=plan.camera_state,
+                                           q=camera_id or plan.camera_query or "")
+        items = [{"id": row["id"], "address": row["address"], "state": row["health"]["state"]}
+                 for row in inventory["items"] if not camera_id or row["id"] == camera_id]
+        return {**result, "message": "Камеры по запросу." if items else "Камер по запросу нет.",
+                "section": "cameras", "cameras": items,
+                "more": not camera_id and inventory["total"] > len(items)}
+
+    start, end = assistant.period_bounds(plan.period)
+    filters = ReportFilters(start, end, camera_id)
+    if plan.action == "card":
+        vid = plan.event_id
+        if vid is None:
+            rows = db.query("SELECT id FROM violations WHERE status='fixed' ORDER BY fixed_t DESC,id DESC LIMIT 1")
+            if not rows:
+                return {**result, "message": "Зафиксированных событий пока нет."}
+            vid = rows[0]["id"]
+        row = get_record("violations", vid)
+        return {**result, "message": f"Карточка события №{vid}.",
+                "events": [assistant_event(row)], "pdf": {"event_id": vid}}
+    if plan.action == "report":
+        if start is None and not camera_id:
+            raise HTTPException(422, "Укажите период или камеру для отчёта")
+        return {**result, "message": "PDF будет сформирован по выбранным фильтрам при скачивании.",
+                "pdf": {"period": plan.period, "from_t": start, "to_t": end,
+                        "camera_id": camera_id, "status": plan.event_status, "confirmed_only": plan.confirmed_only}}
+
+    page = journal_page("violations", "detected_t", filters, "", plan.event_status, 8, None,
+                        confirmed_only=plan.confirmed_only)
+    return {**result, "message": "События по запросу." if page["items"] else "Событий по запросу нет.",
+            "events": [assistant_event(row) for row in page["items"]], "more": page["next_before"] is not None}
+
+
+def assistant_event(row):
+    return {key: row.get(key) for key in ("id", "camera_id", "status", "detected_t", "fixed_t")}
 
 
 @app.get("/api/system")

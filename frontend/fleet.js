@@ -179,7 +179,7 @@
     for (const item of ['cases', 'cameras', 'team', 'users', 'settings']) $(item + 'View').hidden = item !== view;
     for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === view));
     errorBox('requestError', ''); errorBox('fleetError', '');
-    const titles = {cases: 'Все камеры', cameras: 'Камеры и карта', team: 'Команда', users: 'Пользователи системы', settings: 'Настройки системы'};
+    const titles = {cases: 'Проверка событий', cameras: 'Камеры и карта', team: 'Команда', users: 'Пользователи системы', settings: 'Настройки системы'};
     const descriptions = {cases: 'Актуальные материалы и отдельная история проверки каждого события. Объединение по точному подтверждённому ГРНЗ.', cameras: 'Доступность камер, адреса, время сбоя и восстановление. Состояние процесса не является измерением точности распознавания.', team: 'Контакты ответственных сотрудников и персональные правила уведомлений.', users: 'Личные учётные записи, роли и доступ сотрудников. Несколько пользователей каждой роли.', settings: 'Камеры, правила обработки и выбранные получатели. Доступно администратору.'};
     $('pageTitle').textContent = titles[view]; $('pageDescription').textContent = descriptions[view];
     for (const id of ['caseCamera', 'incidentCamera']) cameraOptions(id);

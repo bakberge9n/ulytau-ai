@@ -1,0 +1,295 @@
+/* global $, state, node, request, jsonRequest, openCard, downloadBlob */
+(() => {
+  const toggle = node('button', 'ИИ-помощник', 'btn secondary small');
+  toggle.type = 'button';
+  toggle.id = 'assistantToggle';
+  toggle.setAttribute('aria-controls', 'assistantPanel');
+  toggle.setAttribute('aria-expanded', 'false');
+  $('profileButton').before(toggle);
+
+  const panel = node('section', null, 'card assistant-panel');
+  panel.id = 'assistantPanel';
+  panel.hidden = true;
+  panel.setAttribute('aria-labelledby', 'assistantTitle');
+  panel.innerHTML = `
+    <div class="card-head">
+      <h2 id="assistantTitle">ИИ-помощник</h2>
+      <button id="assistantClose" class="btn secondary small" type="button">Закрыть</button>
+    </div>
+    <div class="card-body assistant-body">
+      <div id="assistantShortcuts" class="actions" aria-label="Быстрые команды"></div>
+      <div id="assistantHistory" role="log" aria-label="Текущий диалог"></div>
+      <form id="assistantForm">
+        <label for="assistantQuestion">Вопрос или команда</label>
+        <div class="assistant-input">
+          <input id="assistantQuestion" required maxlength="300" autocomplete="off" placeholder="Например, покажи нарушения за сегодня">
+          <button id="assistantSend" class="btn" type="submit">Спросить</button>
+        </div>
+        <label id="assistantModelOption" hidden><input type="checkbox" id="assistantModel"> Разрешить отправить текст запроса в OpenAI, если локальные команды его не распознают</label>
+      </form>
+      <p id="assistantStatus" class="muted small" role="status"></p>
+      <p id="assistantError" class="error-box" role="alert" hidden></p>
+    </div>`;
+  document.querySelector('.tabs').after(panel);
+
+  const commands = [
+    ['Камеры', 'Покажи камеры'], ['Карта', 'Открой карту'],
+    ['Нарушения за сегодня', 'Покажи нарушения за сегодня'], ['PDF за сегодня', 'Сделай PDF за сегодня']
+  ];
+  const sections = {
+    cameras: ['Камеры', 'tab-cameras', 'fleetCameraList'],
+    map: ['Карта', 'tab-cameras', 'regionalMapHost'],
+    violations: ['Журнал нарушений', 'tab-yellow', 'journalCard'],
+    reviews: ['Проверка событий', 'tab-cases', 'casesFilter'],
+    incidents: ['Сбои камер', 'tab-cameras', 'cameraIncidentsSection'],
+    reports: ['Экспорт отчётов', 'tab-yellow', 'exportPdf'],
+    timing: ['Время до фиксации', 'tab-settings', 'notificationsOpenTiming'],
+    add_camera: ['Управление камерами', 'tab-settings', 'newCamera']
+  };
+  const health = {healthy: 'работает', offline: 'нет связи', suspect: 'возможен сбой',
+    starting: 'запускается', recovering: 'восстанавливается', maintenance: 'обслуживание',
+    disabled: 'выключена', unmonitored: 'без мониторинга', unknown: 'статус неизвестен'};
+  const statuses = {detected: 'Обнаружено', fixed: 'Зафиксировано', review: 'На проверке',
+    cured: 'Устранено', dismissed: 'Отклонено'};
+  const date = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Qyzylorda'});
+  let pending = null;
+  let availability = null;
+  let overviewRequest = null;
+
+  function action(label, run) {
+    const button = node('button', label, 'btn secondary small');
+    button.type = 'button';
+    button.addEventListener('click', run);
+    return button;
+  }
+
+  function go(section, {cameraId = '', cameraState = '', reviewMode = ''} = {}) {
+    const destination = sections[section];
+    if (!destination || $(destination[1]).hidden) return;
+    setOpen(false);
+    hideOverview();
+    $(destination[1]).click();
+    if (cameraId || cameraState) {
+      $('cameraQuery').value = cameraId;
+      $('cameraHealth').value = cameraState || 'all';
+      $('camerasFilter').requestSubmit();
+    }
+    if (reviewMode) {
+      $('caseMode').value = reviewMode;
+      $('caseQuery').value = '';
+      $('caseCamera').value = '';
+      $('caseMode').dispatchEvent(new Event('change'));
+    }
+    $(destination[2])?.scrollIntoView({block: 'nearest'});
+    if (section === 'timing') $('notificationsOpenTiming')?.click();
+    if (section === 'reports') $('exportPdf').focus();
+  }
+
+  function openEvent(id) {
+    go('violations');
+    openCard(id);
+  }
+
+  const overviewToggle = action('Обзор', openOverview);
+  overviewToggle.setAttribute('aria-expanded', 'false');
+  overviewToggle.setAttribute('aria-controls', 'operatorOverview');
+  toggle.before(overviewToggle);
+  const overview = node('section', null, 'card assistant-panel');
+  overview.id = 'operatorOverview';
+  overview.hidden = true;
+  overview.setAttribute('aria-labelledby', 'overviewTitle');
+  const overviewHeader = node('div', null, 'card-head');
+  const overviewTitle = node('h2', 'Рабочее место оператора');
+  overviewTitle.id = 'overviewTitle';
+  const overviewControls = node('div', null, 'actions');
+  const overviewClose = action('Закрыть', () => {hideOverview(); overviewToggle.focus();});
+  overviewControls.append(action('Обновить', loadOverview), overviewClose);
+  overviewHeader.append(overviewTitle, overviewControls);
+  const overviewBody = node('div', null, 'card-body assistant-body');
+  overviewBody.setAttribute('aria-live', 'polite');
+  overview.append(overviewHeader, overviewBody);
+  panel.before(overview);
+
+  function openOverview() {
+    if (!overview.hidden) {
+      hideOverview();
+      return;
+    }
+    setOpen(false);
+    overview.hidden = false;
+    overviewToggle.setAttribute('aria-expanded', 'true');
+    loadOverview();
+  }
+
+  function hideOverview() {
+    overviewRequest?.abort();
+    overviewRequest = null;
+    overview.hidden = true;
+    overviewToggle.setAttribute('aria-expanded', 'false');
+    overviewBody.replaceChildren();
+  }
+
+  async function loadOverview() {
+    overviewRequest?.abort();
+    const controller = new AbortController();
+    overviewRequest = controller;
+    overviewBody.replaceChildren(node('p', 'Получаем данные камер и журнала…'));
+    try {
+      const data = await jsonRequest('/api/operator-overview', {signal: controller.signal});
+      if (overviewRequest !== controller) return;
+      const metrics = node('div', null, 'overview-metrics');
+      const links = [
+        ['Камер в системе', data.cameras, 'cameras'], ['Работают', data.online, 'cameras'],
+        ['Нет связи', data.offline, 'cameras', {cameraState: 'offline'}],
+        ['Отключены в настройках', data.disabled, 'cameras', {cameraState: 'disabled'}],
+        ['Анализируют видео', data.analyzing, 'cameras'],
+        ['Подтверждено сотрудником', data.confirmed, 'reviews', {reviewMode: 'confirmed'}],
+        ['Ожидают проверки', data.pending, 'reviews', {reviewMode: 'pending'}]
+      ];
+      for (const [label, value, target, filters] of links) {
+        metrics.append(action(`${value} · ${label}`, () => go(target, filters)));
+      }
+      const shortcuts = node('div', null, 'actions');
+      for (const [label, target] of [['Карта', 'map'], ['Нарушения', 'violations'], ['Отчёты', 'reports']]) {
+        shortcuts.append(action(label, () => go(target)));
+      }
+      overviewBody.replaceChildren(metrics, shortcuts, node('h3', 'Последние события'));
+      for (const event of data.latest) {
+        overviewBody.append(action(`№${event.id} · ${statuses[event.status] || 'Статус неизвестен'} · ${event.camera_id || 'Камера неизвестна'}`,
+          () => openEvent(event.id)));
+      }
+      if (!data.latest.length) overviewBody.append(node('p', 'В журнале пока нет событий.', 'muted small'));
+    } catch (error) {
+      if (overviewRequest === controller && error.name !== 'AbortError') {
+        overviewBody.replaceChildren(node('p', error.message, 'error-box'));
+      }
+    }
+  }
+
+  function showError(message) {
+    $('assistantError').textContent = message;
+    $('assistantError').hidden = !message;
+  }
+
+  async function savePdf(pdf, button) {
+    button.disabled = true;
+    showError('');
+    try {
+      const filters = new URLSearchParams();
+      for (const key of ['from_t', 'to_t', 'camera_id', 'status', 'confirmed_only']) {
+        if (pdf[key] !== null && pdf[key] !== undefined && pdf[key] !== '') filters.set(key, pdf[key]);
+      }
+      const card = Number.isSafeInteger(pdf.event_id) && pdf.event_id > 0;
+      const path = card ? `/api/violations/${pdf.event_id}/card.pdf` : '/api/reports/violations.pdf?' + filters;
+      const session = state.sessionId;
+      const response = await request(path);
+      const blob = await response.blob();
+      if (session !== state.sessionId) return;
+      if (blob.type !== 'application/pdf' || !blob.size) throw new Error('Сервер не вернул PDF.');
+      downloadBlob(blob, card ? `violation-${pdf.event_id}.pdf` : 'violations.pdf');
+    } catch (error) {
+      if (error.name !== 'AbortError' && state.token) showError(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function renderResult(question, data) {
+    const turn = node('article', null, 'assistant-turn');
+    turn.append(node('h3', question), node('p', data.message));
+    if (data.section && sections[data.section]) {
+      turn.append(action(sections[data.section][0], () => go(data.section)));
+    }
+    for (const event of data.events || []) {
+      const time = Number.isFinite(event.detected_t) ? ' · ' + date.format(event.detected_t * 1000) : '';
+      turn.append(action(`№${event.id} · ${statuses[event.status] || 'Статус неизвестен'} · ${event.camera_id || 'Камера неизвестна'}${time}`,
+        () => openEvent(event.id)));
+    }
+    for (const camera of data.cameras || []) {
+      turn.append(action([camera.id, camera.address, health[camera.state] || 'статус неизвестен'].filter(Boolean).join(' · '),
+        () => go('cameras', {cameraId: camera.id})));
+    }
+    if (data.more) turn.append(node('p', 'Показаны первые 8 результатов. Для уточнения добавьте период или ID камеры.', 'muted small'));
+    if (data.pdf) {
+      const pdf = data.pdf;
+      if (!pdf.event_id) {
+        const format = value => value !== null ? date.format(value * 1000) : '';
+        const period = pdf.from_t === null ? 'За весь период' : `${format(pdf.from_t)} — ${format(pdf.to_t)} UTC+5`;
+        const confirmation = pdf.confirmed_only ? 'Подтверждено сотрудником' : '';
+        turn.append(node('p', [period, pdf.camera_id, statuses[pdf.status], confirmation].filter(Boolean).join(' · '), 'muted small'));
+      }
+      const button = action('Скачать PDF', () => savePdf(pdf, button));
+      turn.append(button);
+    }
+    if (data.mode === 'openai') turn.append(node('p', 'Запрос распознан моделью OpenAI', 'muted small'));
+    const history = $('assistantHistory');
+    if (history.childElementCount >= 12) history.firstElementChild.remove();
+    history.append(turn);
+    history.scrollTop = history.scrollHeight;
+  }
+
+  async function ask(question) {
+    if (pending || !state.token) return;
+    const controller = new AbortController();
+    pending = controller;
+    showError('');
+    $('assistantStatus').textContent = 'Выполняется запрос…';
+    $('assistantSend').disabled = true;
+    const useModel = !$('assistantModelOption').hidden && $('assistantModel').checked;
+    $('assistantModel').checked = false;
+    try {
+      const data = await jsonRequest('/api/assistant', {method: 'POST', signal: controller.signal,
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question, use_model: useModel})});
+      if (pending !== controller) return;
+      renderResult(question, data);
+      $('assistantQuestion').value = '';
+    } catch (error) {
+      if (pending === controller && error.name !== 'AbortError') showError(error.message);
+    } finally {
+      if (pending === controller) {
+        pending = null;
+        $('assistantStatus').textContent = '';
+        $('assistantSend').disabled = false;
+      }
+    }
+  }
+
+  function setOpen(open) {
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    hideOverview();
+    $('assistantQuestion').focus();
+    if (availability) return;
+    const controller = new AbortController();
+    availability = controller;
+    jsonRequest('/api/assistant', {signal: controller.signal}).then(data => {
+      if (availability === controller) $('assistantModelOption').hidden = !data.model_available;
+    }).catch(() => {
+      if (availability === controller) availability = null;
+    });
+  }
+
+  for (const [label, question] of commands) $('assistantShortcuts').append(action(label, () => ask(question)));
+  toggle.addEventListener('click', () => setOpen(panel.hidden));
+  $('assistantClose').addEventListener('click', () => {setOpen(false); toggle.focus();});
+  $('assistantForm').addEventListener('submit', event => {
+    event.preventDefault();
+    const question = $('assistantQuestion').value.trim();
+    if (question) ask(question);
+  });
+  window.OperatorAssistant = {reset() {
+    pending?.abort();
+    availability?.abort();
+    pending = null;
+    availability = null;
+    setOpen(false);
+    hideOverview();
+    $('assistantForm').reset();
+    $('assistantModelOption').hidden = true;
+    $('assistantHistory').replaceChildren();
+    $('assistantSend').disabled = false;
+    $('assistantStatus').textContent = '';
+    showError('');
+  }};
+})();

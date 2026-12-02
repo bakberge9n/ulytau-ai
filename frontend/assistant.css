@@ -1,0 +1,45 @@
+.assistant-panel {
+  margin: 0 0 20px auto;
+  width: min(100%, 640px);
+}
+.assistant-body, .assistant-turn, #assistantHistory {
+  display: grid;
+  gap: 10px;
+}
+#assistantHistory {
+  max-height: min(38vh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.assistant-turn {
+  justify-items: start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.assistant-turn button {
+  max-width: 100%;
+  text-align: left;
+}
+.overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 8px;
+}
+.overview-metrics button {
+  text-align: left;
+}
+.assistant-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+#assistantModelOption {
+  margin-top: 10px;
+}
+#assistantModel {
+  width: auto;
+  min-height: initial;
+  accent-color: var(--teal);
+}
