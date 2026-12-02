@@ -155,7 +155,7 @@
       if (camera.health?.incident_id && callbacks.onIncident && !M.stale)
         row.append(button('Инцидент', () => callbacks.onIncident(camera.health.incident_id)));
       if (typeof callbacks.onCases === 'function') row.append(button('Материалы', () => callbacks.onCases(camera.id)));
-      if (typeof callbacks.onFrame === 'function') row.append(button('Кадр', () => callbacks.onFrame(camera.id)));
+      if (typeof callbacks.onFrame === 'function') row.append(button(camera.phone ? 'Смотреть трансляцию' : 'Кадр', () => callbacks.onFrame(camera.id)));
       if (canManage() && typeof callbacks.onEdit === 'function') {
         const edit = button('Изменить', () => callbacks.onEdit(camera.id)); edit.dataset.mapEdit = camera.id; row.append(edit);
       }
@@ -168,6 +168,7 @@
       if (M.stale) el.append(text('p', 'Данные устарели. Последнее состояние: ' + HEALTH[stateOf(camera)] + '.'));
       if (Number.isFinite(camera.health?.updated_t)) el.append(text('p', 'Проверено ' + timestamp(camera.health.updated_t * 1000)));
       if (camera.health?.reason_text) el.append(text('p', camera.health.reason_text));
+      if (camera.phone_status && !M.stale && window.PhoneConsole) el.append(text('p', PhoneConsole.statusLabel(camera.phone_status)));
       if (coordinates(camera)) el.append(text('p', camera.latitude.toFixed(6) + ', ' + camera.longitude.toFixed(6)));
       if (camera.event_counts) el.append(text('p', 'Подтверждено и не устранено: ' + integer(camera.event_counts.confirmed_open) + '. Ожидает проверки: ' + integer(camera.event_counts.review_pending) + '.'));
       el.append(actions(camera)); return el;
@@ -187,6 +188,7 @@
         item.append(text('p', camera.address || 'Адрес не задан', 'rm-address'));
         const state = M.stale ? 'Ранее: ' + HEALTH[stateOf(camera)] : HEALTH[effectiveState(camera)];
         item.append(text('p', state + (coordinates(camera) ? '' : ' · Без координат'), 'rm-health'));
+        if (camera.phone_status && !M.stale && window.PhoneConsole) item.append(text('p', PhoneConsole.statusLabel(camera.phone_status), 'rm-health'));
         item.append(actions(camera, true)); list.append(item);
       }
       if (!cameras.length) list.append(text('p', M.loaded ? 'Камеры по этим условиям не найдены.' : 'Получаем список камер…', 'rm-item rm-note'));

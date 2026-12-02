@@ -1,0 +1,43 @@
+{
+  "browser": "Edge, two browser-injected virtual cameras from marked synthetic recording",
+  "broker_configuration": "scripts/mediamtx.phone.example.yml",
+  "https": "localhost through Caddy",
+  "local_ca_certificate_bypassed_in_client": true,
+  "rtsp": "loopback TCP",
+  "configured_test_seconds": [
+    3,
+    3
+  ],
+  "camera_count": 2,
+  "journal_counts": [
+    1,
+    1
+  ],
+  "phone_view_roles": [
+    "operator",
+    "admin",
+    "inspector"
+  ],
+  "analysis_frame_decoded": true,
+  "analysis_status_and_camera_navigation_from_map": true,
+  "admin_phone_source_is_qr_managed": true,
+  "whep_sessions_preserved_on_view_switch": true,
+  "frames_per_camera": [
+    2,
+    2
+  ],
+  "camera_marks_identify_their_own_jpeg": true,
+  "both_qr_codes_decoded": true,
+  "both_protected_views": true,
+  "anonymous_view_status": 401,
+  "both_cameras_selected_individually_and_grid_restored": true,
+  "event_card_opened_its_camera_stream": true,
+  "new_camera_journal_filter_survived_render": true,
+  "publisher_stop_removed_source_and_live_status": true,
+  "journal_ui_selected_second_camera": true,
+  "first_recovered_publication_and_view": true,
+  "first_worker_observed_fresh_frames_after_reconnect": true,
+  "second_view_session_survived": true,
+  "first_revoked_while_live": true,
+  "external_notifications": false
+}

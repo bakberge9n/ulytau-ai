@@ -390,6 +390,25 @@ class VisionEngine:
                                                observation_guard=observation_guard)
         return events
 
+    def draw_analysis(self, frame):
+        """Draw the tracks assessed on this frame and the configured contours."""
+        import cv2
+        import numpy as np
+
+        image = frame.copy()
+        height, width = image.shape[:2]
+        for zone in self.zoneset.for_camera(self.camera_id):
+            points = np.array([(round(x * (width - 1)), round(y * (height - 1)))
+                               for x, y in zone.polygon], dtype=np.int32)
+            cv2.polylines(image, [points], True, (0, 220, 255), 2, cv2.LINE_AA)
+        for track_id, box in self._boxes.items():
+            if self._last_seen.get(track_id) != self._last_process_t:
+                continue
+            x1, y1, x2, y2 = (round(value * extent) for value, extent in zip(
+                box, (width - 1, height - 1, width - 1, height - 1)))
+            cv2.rectangle(image, (x1, y1), (x2, y2), (50, 230, 65), 2, cv2.LINE_AA)
+        return image
+
     def _crop(self, frame, box):
         try:
             x1, y1, x2, y2 = (int(v) for v in box)

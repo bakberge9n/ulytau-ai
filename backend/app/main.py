@@ -24,7 +24,7 @@ from .notify import telegram_binding
 from .notify import settings as notification_routes
 from .notify.settings import NotificationSettings, WhatsAppSettings, export_admin_settings
 from .geometry import validate_polygon
-from . import phone_media
+from . import phone_media, phone_pairing
 from .phone_routes import build_router as build_phone_router
 
 
@@ -387,9 +387,7 @@ def release_guard(vid: int, data: ReviewIn, user=Depends(require_admin)):
     return public_record(row, "violations")
 
 
-@app.get("/api/violations/{vid}")
-def violation(vid: int, user=Depends(require_user)):
-    record = public_record(get_record("violations", vid), "violations")
+def with_phone_camera_link(record: dict) -> dict:
     if os.environ.get("ULYTAU_PHONE_ENABLED") == "1" and phone_media.CAMERA_ID.fullmatch(record["camera_id"] or ""):
         try:
             if phone_media.settings() is not None and phone_media.camera_available(record["camera_id"]):
@@ -398,6 +396,11 @@ def violation(vid: int, user=Depends(require_user)):
             # A camera configuration problem must not hide historical evidence.
             pass
     return record
+
+
+@app.get("/api/violations/{vid}")
+def violation(vid: int, user=Depends(require_user)):
+    return with_phone_camera_link(public_record(get_record("violations", vid), "violations"))
 
 
 @app.get("/api/violations/{vid}/evidence/{kind}")
@@ -446,7 +449,7 @@ def parkings(q: str = Query(default="", max_length=100), status: str = "",
 
 @app.get("/api/parkings/{pid}")
 def parking(pid: int, user=Depends(require_user)):
-    return public_record(get_record("parkings", pid), "parkings")
+    return with_phone_camera_link(public_record(get_record("parkings", pid), "parkings"))
 
 
 @app.get("/api/parkings/{pid}/evidence/{kind}")
@@ -603,7 +606,9 @@ def build_camera_inventory(*, limit: int | None, offset: int = 0,
         # Ordinary polling reads only this page's runtime files/history.
         cameras = cameras[offset:offset + limit]
     workers = runtime.read_statuses(now=now, stale_after=policy["stale_after_sec"],
-                                     camera_ids=[camera["id"] for camera in cameras])
+                                     camera_ids=[camera["id"] for camera in cameras], include_revision=True)
+    paired_phones = (phone_pairing.paired_camera_ids()
+                     if phone_ids and os.environ.get("ULYTAU_PHONE_ENABLED") == "1" else set())
     if state == "all" and limit is not None:
         health = db.query("SELECT * FROM camera_health WHERE camera_id IN (" +
                           ','.join('?' for _ in cameras) + ")", [cam['id'] for cam in cameras]) if cameras else []
@@ -619,6 +624,11 @@ def build_camera_inventory(*, limit: int | None, offset: int = 0,
             continue
         item = {"enabled": True, "monitoring_enabled": False, "maintenance": False,
                 "latitude": None, "longitude": None, **camera}
+        if camera.get('phone'):
+            item['phone_status'] = (runtime.phone_status(camera, raw, worker, now)
+                                    if camera['id'] in paired_phones else
+                                    {'video_online': False, 'analysis_state': 'disabled'})
+        worker.pop('camera_revision', None)
         item.update(worker=worker, health=health)
         items.append(item)
     if state != "all" and limit is not None:
@@ -646,7 +656,7 @@ def build_camera_inventory(*, limit: int | None, offset: int = 0,
 def map_cameras(user=Depends(require_user)):
     fleet = build_camera_inventory(limit=None)
     fields = ('id', 'address', 'role', 'latitude', 'longitude', 'enabled',
-              'monitoring_enabled', 'maintenance', 'health', 'event_counts', 'phone')
+              'monitoring_enabled', 'maintenance', 'health', 'event_counts', 'phone', 'phone_status')
     items = [{key: camera.get(key) for key in fields} for camera in fleet['items']]
     return {'items': items, 'total': len(items),
             'located_count': sum(camera['latitude'] is not None and camera['longitude'] is not None
@@ -692,7 +702,7 @@ def camera_incident(incident_id: int, user=Depends(require_user)):
     row = get_record("camera_incidents", incident_id)
     reads = db.query("SELECT acknowledged_t FROM camera_incident_reads WHERE incident_id=? AND account_id=?",
                      (incident_id, _incident_reader_id(user)))
-    return public_incident(dict(row, acknowledged_t=reads[0]["acknowledged_t"] if reads else None))
+    return with_phone_camera_link(public_incident(dict(row, acknowledged_t=reads[0]["acknowledged_t"] if reads else None)))
 
 
 @app.put("/api/camera-incidents/{incident_id}/read")

@@ -195,6 +195,9 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
     previous_received = None
     started_revision = runtime.camera_config_revision(camera_id) if started_revision is None else started_revision
     status_revision = started_revision if configured_source else None
+    phone_source = configured_source and live and not preview_only and any(
+        camera['id'] == camera_id and camera.get('phone') is True
+        for camera in config.raw_settings().get('cameras', []))
     runtime.write_status(camera_id, "initializing", camera_revision=status_revision)
 
     def capture_status():
@@ -377,6 +380,11 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
                 if preview_only and not saved:
                     logger.error("[%s] Не удалось сохранить настоящий кадр предпросмотра", camera_id)
                     raise SystemExit(7)
+                if phone_source:
+                    try:
+                        runtime.write_preview(camera_id, engine.draw_analysis(frame), annotated=True)
+                    except Exception:
+                        logger.warning("[%s] Не удалось наложить разметку на кадр анализа", camera_id)
                 if preview_once:
                     state, reason = "completed", "preview_completed"
                     break

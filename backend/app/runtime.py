@@ -118,6 +118,35 @@ def camera_config_revision(camera_id: str, *, raw: dict | None = None) -> str:
                                     separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
 
+def camera_has_analysis_zone(camera: dict, raw: dict) -> bool:
+    kind = 'forbidden' if camera.get('role') == 'yellow_line' else 'paid'
+    return any(zone.get('camera_id') == camera['id'] and zone.get('kind') == kind
+               for zone in raw.get('zones', []))
+
+
+def phone_status(camera: dict, raw: dict, worker: dict, now: float) -> dict:
+    enabled = camera.get('enabled', True) and not camera.get('maintenance', False)
+    current = worker.get('camera_revision') == camera_config_revision(camera['id'], raw=raw)
+    age, limit = worker['reported_frame_age_seconds'], worker['max_frame_age_seconds']
+    received, reported = worker['last_frame_received_at'], worker['updated_at']
+    video = (enabled and worker['state'] in {'running', 'preview'} and current and worker['source_kind'] == 'live'
+             and worker['capture_state'] == 'running' and age is not None and limit is not None
+             and age <= limit and received is not None and 0 <= now - received <= limit + WORKER_STATUS_INTERVAL_SEC
+             and received <= reported + 1)
+    last_analysis = worker['last_analyzed_at']
+    if not enabled or not camera_has_analysis_zone(camera, raw):
+        analysis = 'disabled'
+    elif (video and worker['state'] == 'running' and worker['detector_ready'] and last_analysis is not None
+          and 0 <= now - last_analysis <= 3 * WORKER_STATUS_INTERVAL_SEC):
+        analysis = 'active'
+    elif worker['state'] in {'not_started', 'initializing', 'config_changed', 'preview'} or (
+            worker['state'] == 'running' and not current):
+        analysis = 'waiting'
+    else:
+        analysis = 'error'
+    return {'video_online': bool(video), 'analysis_state': analysis}
+
+
 def write_status(camera_id: str, state: str, *, frames: int = 0,
                  detector_ready: bool = False, ocr_ready: bool = False,
                  error_code: str | None = None, now: float | None = None,
@@ -241,11 +270,11 @@ def camera_lock(camera_id: str):
         handle.close()
 
 
-def snapshot_path(camera_id: str) -> Path:
-    return config.frames_path() / 'previews' / (_name(camera_id) + '.jpg')
+def snapshot_path(camera_id: str, *, annotated: bool = False) -> Path:
+    return config.frames_path() / ('analysis-previews' if annotated else 'previews') / (_name(camera_id) + '.jpg')
 
 
-def write_preview(camera_id: str, frame) -> bool:
+def write_preview(camera_id: str, frame, *, annotated: bool = False) -> bool:
     """Save an actual last frame atomically; a failure never creates fake evidence."""
     temporary = None
     try:
@@ -256,7 +285,7 @@ def write_preview(camera_id: str, frame) -> bool:
         payload = encoded.tobytes()
         if not payload.startswith(b'\xff\xd8\xff') or not payload.endswith(b'\xff\xd9'):
             return False
-        destination = snapshot_path(camera_id)
+        destination = snapshot_path(camera_id, annotated=annotated)
         destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.preview-', delete=False) as handle:
             temporary = handle.name

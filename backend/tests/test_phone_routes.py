@@ -1,12 +1,14 @@
 from base64 import b64decode
+import os
+import time
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
 
-from backend.app import config, db, phone_media, runtime
+from backend.app import auth, config, db, phone_media, runtime
 from backend.app.main import app
-from backend.tests.test_api import violation_row
+from backend.tests.test_api import parking_row, violation_row
 
 
 @pytest.fixture
@@ -68,6 +70,8 @@ def test_phone_offers_are_scoped_and_removal_revokes_and_closes(phone_api):
     assert client.delete(watch.headers["location"], headers=admin).status_code == 404
     assert client.put(watch.headers["location"], headers=operator).status_code == 204
     etag = client.get("/api/settings", headers=admin).headers["etag"]
+    sources = client.get("/api/admin/camera-sources", headers=admin).json()["items"]
+    assert next(item for item in sources if item["id"] == first)["kind"] == "phone"
     source = client.put(f"/api/admin/camera-sources/{first}", headers=admin | {"If-Match": etag},
                         json={"source_env": "CAM01_SOURCE"})
     assert source.status_code == 422
@@ -97,17 +101,21 @@ def test_violation_detail_only_offers_current_phone_camera(phone_api):
     client, operator, _, _ = phone_api
     camera, _device = enroll(client, operator, "Телефон")
     phone_event = violation_row(camera_id=camera)
+    parking_event = parking_row(camera_id=camera)
     standard_event = violation_row()
     phone_url = f"/api/violations/{phone_event}"
 
     assert client.get(phone_url).status_code == 401
     assert client.get(phone_url, headers=operator).json()["phone_camera_available"] is True
+    parking_url = f"/api/parkings/{parking_event}"
+    assert client.get(parking_url, headers=operator).json()["phone_camera_available"] is True
     assert "phone_camera_available" not in client.get(f"/api/violations/{standard_event}", headers=operator).json()
 
     assert client.delete(f"/api/phone-cameras/{camera}/connection", headers=operator).status_code == 204
     historical = client.get(phone_url, headers=operator)
     assert historical.status_code == 200 and historical.json()["camera_id"] == camera
     assert "phone_camera_available" not in historical.json()
+    assert "phone_camera_available" not in client.get(parking_url, headers=operator).json()
 
 
 @pytest.mark.parametrize("origin", ["https://localhost", "https://10.0.0.8", "https://192.168.3.1",
@@ -138,3 +146,85 @@ def test_remote_phone_diagnostics_are_authorized_and_allowlisted(phone_api, monk
     assert data["camera_id"] == cid and data["received_frames"] == 18 and data["analysis_errors"] == 1
     assert data["analyzed_frames"] == 3 and data["input_fps"] == 15.0 and "private_field" not in data
     assert data["sampled_at"] >= data["updated_at"]
+
+
+def test_phone_roles_share_the_camera_but_only_its_issuer_and_admin_manage_it(phone_api, monkeypatch):
+    client, operator, admin, _ = phone_api
+    monkeypatch.setitem(auth.USERS, "inspector", "inspector-test")
+    login = client.post("/api/login", json={"username": "inspector", "password": "inspector-test"})
+    inspector = {"Authorization": "Bearer " + login.json()["token"]}
+    own, _ = enroll(client, operator, "Камера оператора")
+    other, _ = enroll(client, admin, "Камера администратора")
+    sdp = {"Content-Type": "application/sdp"}
+
+    for headers, manageable in ((operator, {own}), (inspector, set()), (admin, {own, other})):
+        phones = client.get("/api/phone-cameras", headers=headers).json()["items"]
+        assert {item["id"] for item in phones if item["can_view"]} == {own, other}
+        assert {item["id"] for item in phones if item["can_disconnect"]} == manageable
+        assert all("issued_by" not in item for item in phones)
+        assert client.get(f"/api/phone-cameras/{own}/diagnostics", headers=headers).status_code == 200
+        data = client.get("/api/map/cameras", headers=headers).json()
+        assert {item["id"] for item in data["items"] if item["phone"]} == {own, other}
+        watch = client.post(f"/api/phone-cameras/{own}/whep", headers=headers | sdp, content=b"v=0")
+        assert watch.status_code == 201
+        assert client.delete(watch.headers["location"], headers=headers).status_code == 204
+
+    assert client.post("/api/phone-cameras/invitations", headers=inspector, json={"name": "Запрещено"}).status_code == 403
+    assert client.delete(f"/api/phone-cameras/{own}/connection", headers=inspector).status_code == 403
+    assert client.delete(f"/api/phone-cameras/{other}/connection", headers=operator).status_code == 404
+    assert client.get("/api/admin/camera-sources", headers=operator).status_code == 403
+    assert client.get("/api/admin/camera-sources", headers=inspector).status_code == 403
+    assert client.get("/api/admin/camera-sources", headers=admin).status_code == 200
+
+
+def test_phone_diagnostics_and_analysis_frame_require_fresh_current_worker(phone_api):
+    from PIL import Image
+
+    client, operator, _, _ = phone_api
+    camera, _ = enroll(client, operator, "Камера")
+    path = f"/api/phone-cameras/{camera}"
+    now = time.time() - 1
+
+    def worker(state="running", **fields):
+        values = dict(now=now, source_kind="live", capture_state="running", detector_ready=True,
+                      last_frame_received_at=now, frame_age_seconds=0.1, max_frame_age_seconds=3.0,
+                      stream_observed_since=now - 1, camera_revision=runtime.camera_config_revision(camera),
+                      diagnostics={"last_analyzed_at": now, "analyzed_frames": 1})
+        runtime.write_status(camera, state, **(values | fields))
+
+    worker("preview", detector_ready=False, diagnostics={})
+    preview = client.get(path + "/diagnostics", headers=operator).json()
+    assert preview["video_online"] is True and preview["analysis_state"] == "disabled"
+    assert client.get(path + "/analysis-frame", headers=operator).status_code == 404
+
+    _, token = config.raw_settings_snapshot()
+    config.mutate_raw_settings(lambda raw: raw["zones"].append({
+        "id": "phone-zone", "name": "Phone zone", "kind": "forbidden", "camera_id": camera,
+        "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
+    }), token)
+    pending = client.get(path + "/diagnostics", headers=operator).json()
+    assert pending["video_online"] is False and pending["analysis_state"] == "waiting"
+
+    worker()
+    active = client.get(path + "/diagnostics", headers=operator).json()
+    assert active["video_online"] is True and active["analysis_state"] == "active"
+    assert "camera_revision" not in active
+    map_camera = next(item for item in client.get("/api/map/cameras", headers=operator).json()["items"]
+                      if item["id"] == camera)
+    assert map_camera["phone_status"] == {"video_online": True, "analysis_state": "active"}
+    frame = runtime.snapshot_path(camera, annotated=True)
+    frame.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (32, 24), "blue").save(frame)
+    assert client.get(path + "/analysis-frame").status_code == 401
+    response = client.get(path + "/analysis-frame", headers=operator)
+    assert response.status_code == 200 and response.content == frame.read_bytes()
+    assert response.headers["cache-control"] == "private, no-store"
+    os.utime(frame, (now - 2, now - 2))
+    assert client.get(path + "/analysis-frame", headers=operator).status_code == 404
+
+    worker(last_frame_received_at=now - 15)
+    inactive = client.get(path + "/diagnostics", headers=operator).json()
+    assert inactive["video_online"] is False and inactive["analysis_state"] == "error"
+    worker("error", capture_state="interrupted", error_code="processing_failed")
+    failed = client.get(path + "/diagnostics", headers=operator).json()
+    assert failed["video_online"] is False and failed["error_code"] == "processing_failed"

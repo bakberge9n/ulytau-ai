@@ -12,6 +12,9 @@
 .phone-console .phone-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:16px}
 .phone-console .phone-stream{min-width:0;border:1px solid #aeb9c6;padding:10px;border-radius:8px}
 .phone-console .phone-stream h3{overflow-wrap:anywhere}
+.phone-console .phone-stream small{display:block;margin-block:.35rem;overflow-wrap:anywhere}
+.phone-console .phone-analysis-frame{max-width:100%;margin-block:.5rem}
+.phone-console .phone-stream small[hidden],.phone-console .phone-analysis-frame[hidden]{display:none}
 .phone-console .phone-invite{display:grid;gap:8px;margin:12px 0}
 .phone-console [hidden]{display:none}
 .phone-console input{min-width:0;max-width:100%}

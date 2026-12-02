@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const views = new Map();
+  const cards = new Map();
   const dialog = document.createElement('dialog');
   dialog.className = 'phone-console';
   dialog.innerHTML = `
@@ -15,8 +16,16 @@
     <div data-streams class="phone-grid"></div>`;
   document.body.append(dialog);
   const get = key => dialog.querySelector('[data-' + key + ']');
-  let generation = 0, selected = null, items = [], journal = null, expiry;
+  let generation = 0, refreshId = 0, selected = null, items = [], journal = null, expiry;
   const say = message => {get('status').textContent = message;};
+  function statusLabel(worker) {
+    const analysis = {active: 'Аналитика работает', error: 'Ошибка аналитики',
+      disabled: 'AI выключен', waiting: 'Ожидаем аналитику'};
+    const video = worker.video_online == null ? 'Состояние видео на сервере неизвестно' :
+      worker.video_online ? 'Видео на сервере: онлайн' : 'Видео на сервере: офлайн';
+    return [video,
+      analysis[worker.analysis_state]].filter(Boolean).join(' · ');
+  }
   function button(text, action) {
     const element = document.createElement('button');
     element.type = 'button';
@@ -33,12 +42,29 @@
       view.session?.close().catch(() => {});
     }
     views.clear();
+    for (const {abort, timer, clearFrame} of cards.values()) {
+      clearInterval(timer);
+      abort.abort();
+      clearFrame();
+    }
+    cards.clear();
+  }
+  function select(id, play = false) {
+    selected = id;
+    for (const [cameraId, {card, watch, enlarge}] of cards) {
+      card.hidden = Boolean(id && id !== cameraId);
+      enlarge.hidden = Boolean(id);
+      if (play && !card.hidden && !watch.disabled) watch.click();
+    }
   }
   async function render(play = false) {
     const sequence = ++generation;
+    const watching = new Set(views.keys());
     stopViews();
     get('streams').replaceChildren();
-    for (const item of items.filter(item => !selected || item.id === selected)) {
+    for (const item of items) {
+      const canView = item.can_view ?? item.paired;
+      const canDisconnect = item.can_disconnect ?? ['admin', 'operator'].includes(state.role);
       const card = document.createElement('article');
       card.className = 'phone-stream';
       const title = document.createElement('h3');
@@ -49,11 +75,73 @@
       video.playsInline = true;
       video.setAttribute('aria-label', 'Поток ' + item.name);
       const status = document.createElement('p');
-      status.textContent = item.paired ? 'Просмотр выключен' : 'Ожидаем подключения телефона';
-      video.onplaying = () => {status.textContent = 'LIVE · ' + item.id;};
+      status.textContent = canView ? 'Просмотр выключен' : item.paired ?
+        'Камера отключена или на обслуживании' : 'Ожидаем подключения телефона';
       const diagnostics = document.createElement('small');
+      diagnostics.dataset.phoneDiagnostics = '';
+      diagnostics.textContent = canView ? 'Получаем состояние видео и AI…' : 'AI выключен';
+      const browserStats = document.createElement('small');
+      browserStats.className = 'phone-browser-stats';
+      const frame = document.createElement('img');
+      frame.className = 'phone-analysis-frame';
+      frame.alt = 'Последний проанализированный кадр камеры ' + item.name;
+      frame.hidden = true;
+      const frameTime = document.createElement('small');
+      frameTime.hidden = true;
+      let frameUrl;
+      function clearFrame() {
+        if (frameUrl) URL.revokeObjectURL(frameUrl);
+        frameUrl = undefined;
+        frame.removeAttribute('src');
+        frame.hidden = frameTime.hidden = true;
+      }
+      const number = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : '—';
+      const abort = new AbortController();
+      let reading = false;
+      async function readDiagnostics() {
+        if (card.hidden || reading || abort.signal.aborted) return;
+        reading = true;
+        try {
+          const worker = await jsonRequest('/api/phone-cameras/' + encodeURIComponent(item.id) + '/diagnostics',
+            {signal: AbortSignal.any([abort.signal, AbortSignal.timeout(4500)])});
+          if (abort.signal.aborted) return;
+          if (worker.analysis_state == null) {
+            const analysisAge = worker.sampled_at - (worker.last_analyzed_at ?? -Infinity);
+            worker.analysis_state = worker.state === 'preview' ? 'disabled' :
+              worker.state === 'error' ? 'error' :
+              worker.state === 'running' && analysisAge >= 0 && analysisAge <= 15 ? 'active' : 'waiting';
+          }
+          diagnostics.textContent = [statusLabel(worker),
+            worker.analysis_state === 'disabled' && 'Для анализа нужна зона', `вход ${number(worker.input_fps, 1)} кадр/с`,
+            `анализ ${number(worker.analysis_fps, 1)} кадр/с`, `получено ${number(worker.received_frames)}`,
+            `передано на анализ ${number(worker.submitted_frames)}`, `обработано ${number(worker.analyzed_frames)}`,
+            `последний анализ ${formatDate(worker.last_analyzed_at)}`,
+            `возраст кадра на сервере ${number(worker.frame_age_seconds, 1)} с`,
+            `длительность анализа ${number(worker.analysis_seconds == null ? undefined : worker.analysis_seconds * 1000)} мс`,
+            `ошибок анализа ${number(worker.analysis_errors)}`, worker.error_code && `состояние обработчика: ${worker.error_code}`,
+          ].filter(Boolean).join(' · ');
+        } catch (error) {
+          if (!abort.signal.aborted) diagnostics.textContent = 'Диагностика недоступна. ' + error.message;
+        } finally {reading = false;}
+      }
       const actions = document.createElement('div');
       actions.className = 'actions';
+      const showFrame = button('Кадр анализа', async () => {
+        showFrame.disabled = true;
+        clearFrame();
+        try {
+          const response = await request('/api/phone-cameras/' + encodeURIComponent(item.id) + '/analysis-frame',
+            {signal: AbortSignal.any([abort.signal, AbortSignal.timeout(4500)])});
+          const image = await response.blob();
+          if (abort.signal.aborted) return;
+          frameUrl = URL.createObjectURL(image);
+          frame.src = frameUrl;
+          frameTime.textContent = 'Кадр анализа · ' + formatDate(response.headers.get('X-Frame-Timestamp'));
+          frame.hidden = frameTime.hidden = false;
+        } catch (error) {
+          if (!abort.signal.aborted) say(error.message);
+        } finally {showFrame.disabled = false;}
+      });
       const watch = button('Смотреть', () => {
         if (views.has(item.id)) return;
         const handle = {abort: new AbortController()};
@@ -65,35 +153,18 @@
           if (!live()) return;
           clearInterval(handle.monitor);
           status.textContent = 'OFFLINE · Кадры не поступают. Переподключаем просмотр…';
-          diagnostics.textContent = '';
+          browserStats.textContent = '';
           handle.retry = setTimeout(attach, Math.min(10000, 900 * 2 ** Math.min(failures++, 4)));
         }
-        async function updateDiagnostics(session) {
-          const response = await request('/api/phone-cameras/' + encodeURIComponent(item.id) + '/diagnostics',
-            {signal: AbortSignal.any([handle.abort.signal, AbortSignal.timeout(4500)])});
-          const [worker, media] = await Promise.all([response.json(), session.diagnostics()]);
+        async function updatePlaybackStats(session) {
+          const media = await session.diagnostics();
           if (!live() || handle.session !== session || !status.textContent.startsWith('LIVE')) return;
-          const age = worker.last_analyzed_at == null ? Infinity : worker.sampled_at - worker.last_analyzed_at;
-          const result = worker.state === 'preview' ? 'Предпросмотр без анализа' :
-            worker.state === 'running' && age <= 15 ? 'Аналитика работает' :
-            ['initializing', 'config_changed'].includes(worker.state) ?
-              'Ожидаем аналитику' : 'ANALYTICS ERROR';
-          const number = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : '—';
-          diagnostics.textContent = [
-            result,
-            `получено кадров ${number(worker.received_frames)}`,
-            `передано на анализ ${number(worker.submitted_frames)}`,
-            `обработано ${number(worker.analyzed_frames)}`,
-            `ошибок анализа ${number(worker.analysis_errors)}`,
+          browserStats.textContent = [
             `принято в браузере ${number(media.framesReceived)}`,
             `декодировано в браузере ${number(media.framesDecoded)}`,
             `байт в браузере ${number(media.bytesReceived)}`,
             `ICE ${media.localCandidateType || '—'} / ${media.remoteCandidateType || '—'}`,
-            `RTT ${number(media.roundTripSeconds * 1000)} мс`,
-            `возраст кадра на сервере ${number(worker.frame_age_seconds, 1)} с`,
-            `длительность анализа ${number(worker.analysis_seconds == null ? undefined : worker.analysis_seconds * 1000)} мс`,
-            `вход ${number(worker.input_fps, 1)} кадр/с`,
-            `анализ ${number(worker.analysis_fps, 1)} кадр/с`,
+            `RTT ${number(media.roundTripSeconds == null ? undefined : media.roundTripSeconds * 1000)} мс`,
           ].join(' · ');
         }
         async function attach() {
@@ -109,7 +180,10 @@
               await handle.session.close();
               return;
             }
-            const receivedFrames = () => video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime;
+            const receivedFrames = () => {
+              const quality = video.getVideoPlaybackQuality?.();
+              return quality ? quality.totalVideoFrames - quality.droppedVideoFrames : video.currentTime;
+            };
             let current = receivedFrames();
             let lastFrame = performance.now();
             let nextDiagnostics = 0;
@@ -119,12 +193,17 @@
                 current = frames;
                 lastFrame = performance.now();
                 failures = 0;
+                status.textContent = 'LIVE · ' + item.id;
+              }
+              if (card.hidden && !interrupted) {
+                lastFrame = performance.now();
+                return;
               }
               if (interrupted || performance.now() - lastFrame >= 6000) {
                 retry();
               } else if (performance.now() >= nextDiagnostics) {
                 nextDiagnostics = performance.now() + 5000;
-                updateDiagnostics(handle.session).catch(() => {});
+                updatePlaybackStats(handle.session).catch(() => {});
               }
             }, 1000);
           } catch (error) {
@@ -142,32 +221,60 @@
         status.textContent = 'Подключаем поток…';
         attach();
       });
-      watch.disabled = !item.paired;
+      watch.disabled = !canView;
       actions.append(watch);
-      if (!selected) actions.append(button('Увеличить', () => {selected = item.id; render(true);}));
-      if (journal) actions.append(button('Журнал камеры', () => {dialog.close(); journal(item.id);}));
-      if (['admin', 'operator'].includes(state.role)) {
+      if (item.can_view) actions.append(showFrame);
+      const enlarge = button('Увеличить', () => select(item.id, true));
+      actions.append(enlarge);
+      if (canView && (document.fullscreenEnabled || video.webkitEnterFullscreen)) {
+        actions.append(button('На весь экран', async () => {
+          if (!video.videoWidth) {say('Полноэкранный режим доступен после начала просмотра.'); return;}
+          try {
+            if (document.fullscreenEnabled) await video.requestFullscreen();
+            else video.webkitEnterFullscreen();
+          } catch (error) {say(error.message);}
+        }));
+      }
+      if (journal) actions.append(button('Журнал камеры', () => {
+        dialog.close(); journal({id: item.id, address: item.name, role: item.role ?? 'yellow_line'});
+      }));
+      if (canDisconnect) {
         actions.append(button('Отозвать доступ', async () => {
           if (!confirm('Отозвать доступ телефона и завершить его трансляцию?')) return;
           try {await request('/api/phone-cameras/' + encodeURIComponent(item.id) + '/connection', {method: 'DELETE'}); await refresh();}
           catch (error) {say(error.message);}
         }));
       }
-      card.append(title, video, status, diagnostics, actions);
+      card.append(title, video, status, diagnostics, browserStats, actions, frame, frameTime);
       get('streams').append(card);
-      if (play && item.paired) watch.click();
+      cards.set(item.id, {card, watch, enlarge, abort, clearFrame,
+        timer: canView ? setInterval(readDiagnostics, 5000) : null});
+      card.hidden = Boolean(selected && item.id !== selected);
+      if (canView) {
+        readDiagnostics();
+        if (watching.has(item.id)) watch.click();
+      }
     }
+    select(selected, play);
   }
   async function refresh(play = false) {
+    const id = ++refreshId;
     try {
       const response = await request('/api/phone-cameras');
       const data = await response.json();
-      if (!dialog.open) return;
+      if (!dialog.open || id !== refreshId) return;
+      const unchanged = JSON.stringify(items) === JSON.stringify(data.items);
       items = data.items;
       get('invite').hidden = !data.enabled || !['operator', 'admin'].includes(state.role);
       say(data.enabled ? (items.length ? '' : 'Смартфоны ещё не подключены.') : 'Подключение смартфонов выключено в настройках сервера.');
-      await render(play);
-    } catch (error) {say(error.message);}
+      if (selected && !items.some(item => item.id === selected)) {
+        say('Выбранная камера недоступна.');
+        selected = null;
+        play = false;
+      }
+      if (!unchanged || cards.size !== items.length) await render(play);
+      else select(selected, play);
+    } catch (error) {if (dialog.open && id === refreshId) say(error.message);}
   }
   get('invite').onsubmit = async event => {
     event.preventDefault();
@@ -200,19 +307,27 @@
   };
   get('close').onclick = () => dialog.close();
   get('refresh').onclick = () => refresh();
-  get('grid').onclick = () => {selected = null; render(true);};
-  dialog.addEventListener('close', () => {
+  get('grid').onclick = () => select(null, true);
+  function resetConsole() {
     generation++;
+    refreshId++;
     stopViews();
+    get('streams').replaceChildren();
     clearTimeout(expiry);
     get('result').replaceChildren();
     get('result').hidden = true;
-  });
+  }
+  dialog.addEventListener('close', () => {if (!dialog.open) resetConsole();});
   window.PhoneConsole = {
+    statusLabel,
     open(id = null, onJournal = null) {
       selected = id;
       journal = onJournal;
-      if (!dialog.open) dialog.showModal();
+      if (!dialog.open) {
+        resetConsole();
+        say('Загружаем список камер…');
+        dialog.showModal();
+      } else select(id);
       refresh(Boolean(id));
     },
     close() {if (dialog.open) dialog.close();},

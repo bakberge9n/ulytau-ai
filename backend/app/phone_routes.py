@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from . import db, phone_media, phone_pairing, runtime
+from . import config, db, evidence, phone_media, phone_pairing, runtime
 
 
 class InviteInput(BaseModel):
@@ -33,7 +33,7 @@ def build_router(require_user, require_operator):
     @router.get("")
     def inventory(user=Depends(require_user)):
         enabled = _call(phone_media.settings) is not None
-        return {"enabled": enabled, "items": phone_media.inventory() if enabled else []}
+        return {"enabled": enabled, "items": phone_media.inventory(user) if enabled else []}
 
     @router.post("/invitations", status_code=201)
     def invite(payload: InviteInput, user=Depends(require_operator)):
@@ -71,7 +71,29 @@ def build_router(require_user, require_operator):
     def diagnostics(camera_id: str, user=Depends(require_user)):
         available(camera_id)
         now = time.time()
-        return {**runtime.read_statuses(now=now, camera_ids=[camera_id])[camera_id], "sampled_at": now}
+        raw = config.raw_settings()
+        camera = next((item for item in raw.get("cameras", []) if item["id"] == camera_id), None)
+        if camera is None or camera.get("phone") is not True:
+            raise HTTPException(404, "Камера недоступна")
+        worker = runtime.read_statuses(now=now, camera_ids=[camera_id], include_revision=True)[camera_id]
+        summary = runtime.phone_status(camera, raw, worker, now)
+        worker.pop("camera_revision", None)
+        return {**worker, **summary, "sampled_at": now}
+
+    @router.get("/{camera_id}/analysis-frame")
+    def analysis_frame(camera_id: str, user=Depends(require_user)):
+        worker = diagnostics(camera_id, user)
+        if worker["analysis_state"] != "active" or worker["stream_observed_since"] is None:
+            raise HTTPException(404, "Свежий кадр анализа ещё не получен")
+        try:
+            data, captured = evidence.read_jpeg_snapshot(str(runtime.snapshot_path(camera_id, annotated=True)))
+        except (OSError, ValueError, RuntimeError, TypeError, SyntaxError, Warning):
+            raise HTTPException(404, "Свежий кадр анализа ещё не получен") from None
+        if captured < worker["stream_observed_since"] or not -1 <= time.time() - captured <= 10:
+            raise HTTPException(404, "Свежий кадр анализа ещё не получен")
+        return Response(data, media_type="image/jpeg", headers={
+            "Cache-Control": "private, no-store", "X-Frame-Timestamp": str(captured),
+        })
 
     def ice(camera_id, kind):
         available(camera_id)

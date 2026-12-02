@@ -123,9 +123,7 @@ class FleetSupervisor:
                             paired_phones = phone_pairing.paired_camera_ids()
                         if identifier not in paired_phones:
                             continue
-                        kind = "forbidden" if camera.get("role") == "yellow_line" else "paid"
-                        preview_only = not any(zone.get("camera_id") == identifier and zone.get("kind") == kind
-                                               for zone in raw.get("zones", []))
+                        preview_only = not runtime.camera_has_analysis_zone(camera, raw)
                     desired[identifier] = runtime.camera_config_revision(identifier, raw=raw), preview_only
             if self.selected is not None and not set(self.selected).issubset(seen):
                 raise FleetConfigurationError()

@@ -254,8 +254,9 @@ def admin_source_snapshot() -> tuple[dict, str]:
         source = source if isinstance(source, str) else ''
         variable = source[4:] if source.startswith('ENV:') else None
         configured = bool(os.environ.get(variable)) if variable else bool(source and '@HOST' not in source)
-        items.append({'id': camera['id'], 'source_env': variable, 'configured': configured,
-                      'kind': 'environment' if variable else 'private' if configured else 'missing'})
+        kind = ('phone' if camera.get('phone') is True else 'environment' if variable
+                else 'private' if configured else 'missing')
+        items.append({'id': camera['id'], 'source_env': variable, 'configured': configured, 'kind': kind})
     return {'items': items}, hashlib.sha256(data).hexdigest()
 
 

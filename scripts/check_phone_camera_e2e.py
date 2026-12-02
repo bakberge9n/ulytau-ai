@@ -295,7 +295,8 @@ def run(args):
     origin = f"https://localhost:{tls}"
     private = initialize(work, origin)
     content = private.read_text(encoding="utf-8")
-    roles = dict(line.split("=", 1) for line in content.splitlines() if line.startswith("ULYTAU_OPERATOR_PW="))
+    roles = dict(line.split("=", 1) for line in content.splitlines() if line.startswith(
+        ("ULYTAU_OPERATOR_PW=", "ULYTAU_INSPECTOR_PW=", "ULYTAU_ADMIN_PW=")))
     private.write_text(content.replace("ULYTAU_MODELS=models", f"ULYTAU_MODELS={args.models}") + "\n"
                        f"ULYTAU_PHONE_ENABLED=1\nULYTAU_PHONE_WEBRTC_PORT={signal_port}\n"
                        f"ULYTAU_PHONE_RTSP_PORT={rtsp}\n", encoding="utf-8")
@@ -500,8 +501,9 @@ def run(args):
                 thresholds = [120, 60] if natural else [3, 3]
                 raw["yellow_line"].update(threshold_n_sec=thresholds[0], cure_sec=thresholds[1])
                 processing_fps = args.turn_worker_fps if turn_port else (2 if natural else 1)
-                for camera in raw["cameras"]:
+                for index, camera in enumerate(raw["cameras"]):
                     camera["fps_process"] = processing_fps
+                    camera.update(latitude=47.75 + index / 100, longitude=67.70)
                     if args.monitor_outage:
                         camera["monitoring_enabled"] = True
                 if args.monitor_outage:
@@ -616,13 +618,57 @@ def run(args):
                     args.report.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
                     print(json.dumps(proof), flush=True)
                     return
+                existing_views = {cid: media_session(cid, "whep") for cid in ids}
+                assert all(existing_views.values())
                 for index, cid in enumerate(ids):
                     streams = dialog.locator(".phone-stream")
                     streams.nth(index).get_by_role("button", name="Увеличить").click()
-                    expect(streams).to_have_count(1)
-                    expect(streams.locator("p")).to_contain_text("LIVE · " + cid, timeout=30000)
+                    visible = dialog.locator(".phone-stream:visible")
+                    expect(visible).to_have_count(1)
+                    expect(visible.locator("p")).to_contain_text("LIVE · " + cid, timeout=30000)
                     dialog.get_by_role("button", name="Все потоки").click()
-                    expect(streams.locator("p").filter(has_text="LIVE")).to_have_count(2, timeout=30000)
+                    expect(visible.locator("p").filter(has_text="LIVE")).to_have_count(2, timeout=30000)
+                    assert {current: media_session(current, "whep") for current in ids} == existing_views
+
+                expect(dialog.locator("[data-phone-diagnostics]").filter(has_text="Аналитика работает")).to_have_count(2)
+                first = dialog.locator(".phone-stream").first
+                first.get_by_role("button", name="Кадр анализа").click()
+                expect(first.locator(".phone-analysis-frame")).to_be_visible()
+                first.locator(".phone-analysis-frame").evaluate("image => image.decode()")
+                for role in ("admin", "inspector"):
+                    context = browser.new_context(ignore_https_errors=True)
+                    try:
+                        role_page = context.new_page()
+                        role_page.goto(origin + "/", timeout=30000)
+                        role_page.locator("#username").fill(role)
+                        role_page.locator("#password").fill(roles[f"ULYTAU_{role.upper()}_PW"])
+                        role_page.locator("#loginButton").click()
+                        role_page.locator("#tab-cameras").click()
+                        mapped = role_page.locator(f'#mapCameraList [data-map-camera="{ids[0]}"]')
+                        expect(mapped).to_contain_text("Аналитика работает", timeout=15000)
+                        role_page.locator("#openPhoneCameras").click()
+                        role_dialog = role_page.locator(".phone-console")
+                        expect(role_dialog.locator(".phone-stream")).to_have_count(2)
+                        expect(role_dialog.locator("[data-phone-diagnostics]").filter(has_text="Аналитика работает")).to_have_count(2)
+                        expect(role_dialog.get_by_role("button", name="Отозвать доступ")).to_have_count(
+                            2 if role == "admin" else 0)
+                        if role == "inspector":
+                            expect(role_dialog.get_by_role("button", name="Выдать QR-код")).not_to_be_visible()
+                        role_dialog.locator(".phone-stream").first.get_by_role("button", name="Смотреть", exact=True).click()
+                        expect(role_dialog.locator(".phone-stream").first.locator("p")).to_contain_text("LIVE · " + ids[0])
+                        role_dialog.get_by_role("button", name="Закрыть").click()
+                        mapped.get_by_role("button", name="Смотреть трансляцию").click()
+                        mapped_stream = role_dialog.locator(".phone-stream:visible")
+                        expect(mapped_stream).to_have_count(1)
+                        expect(mapped_stream.locator("p")).to_contain_text("LIVE · " + ids[0])
+                        role_dialog.get_by_role("button", name="Закрыть").click()
+                        if role == "admin":
+                            fleet_card = role_page.locator(f'#fleetCameraList [data-camera-id="{ids[0]}"]')
+                            fleet_card.get_by_role("button", name="Настроить камеру").click()
+                            expect(role_page.locator("#phoneCameraSource")).to_be_visible()
+                            expect(role_page.locator("#cameraSourceForm")).to_have_count(0)
+                    finally:
+                        context.close()
 
                 initial_publish = media_session(ids[0], "whip")
                 initial_view = media_session(ids[0], "whep")
@@ -681,20 +727,24 @@ def run(args):
                 expect(record.locator("#recordBody")).to_contain_text(ids[1])
                 record.get_by_role("button", name="Смотреть камеру события").click()
                 expect(record).not_to_be_visible()
-                expect(dialog.locator(".phone-stream")).to_have_count(1)
-                expect(dialog.locator(".phone-stream p")).to_contain_text("LIVE · " + ids[1], timeout=30000)
+                expect(dialog.locator(".phone-stream:visible")).to_have_count(1)
+                expect(dialog.locator(".phone-stream:visible p")).to_contain_text("LIVE · " + ids[1], timeout=30000)
                 expect(phones[1].locator("#phone-stop")).to_be_enabled()
                 phones[1].locator("#phone-stop").click()
                 expect(phones[1].locator("#phone-status")).to_have_text("Трансляция остановлена.")
                 expect(phones[1].locator("#phone-start")).to_be_disabled()
                 assert phones[1].locator("#phone-preview").evaluate("video => video.srcObject === null")
                 assert media_session(ids[1], "whip") is None
-                expect(dialog.locator(".phone-stream p")).not_to_contain_text("LIVE", timeout=18000)
+                expect(dialog.locator(".phone-stream:visible p")).not_to_contain_text("LIVE", timeout=18000)
                 proof = {"browser": "Edge, two browser-injected virtual cameras from marked synthetic recording",
                          "broker_configuration": broker_config.relative_to(ROOT).as_posix(),
                          "https": "localhost through Caddy",
                          "local_ca_certificate_bypassed_in_client": True, "rtsp": "loopback TCP",
                          "configured_test_seconds": [3, 3], "camera_count": len(ids), "journal_counts": displayed,
+                         "phone_view_roles": ["operator", "admin", "inspector"], "analysis_frame_decoded": True,
+                         "analysis_status_and_camera_navigation_from_map": True,
+                         "admin_phone_source_is_qr_managed": True,
+                         "whep_sessions_preserved_on_view_switch": True,
                          "frames_per_camera": [len(value) for value in evidence.values()],
                          "camera_marks_identify_their_own_jpeg": True,
                          "both_qr_codes_decoded": True, "both_protected_views": True, "anonymous_view_status": denied.status,

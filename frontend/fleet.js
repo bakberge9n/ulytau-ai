@@ -191,6 +191,7 @@
   function onLogin() {
     F.sessionVersion++;
     $('tab-users').hidden = state.role !== 'admin'; $('tab-settings').hidden = state.role !== 'admin'; $('tab-team').hidden = state.role !== 'admin'; $('roleSummary').textContent = ROLE_HELP[state.role] || '';
+    $('openPhoneCameras').textContent = state.role === 'inspector' ? 'Камеры смартфонов' : '+ Добавить камеру';
     onJournalSwitch(state.module);
     for (const id of ['caseCamera', 'incidentCamera']) cameraOptions(id);
   }
@@ -480,6 +481,7 @@
     card.append(top, node('p', camera.address || 'Адрес не задан', 'camera-address'), node('p', healthReason(camera), 'fleet-help'));
     const worker = camera.worker || {};
     card.append(node('p', 'Обработчик: ' + (workerNames[worker.state] || 'состояние неизвестно') + '. Обновление: ' + formatDate(worker.updated_at) + '.', 'camera-preview-state'));
+    if (camera.phone_status && window.PhoneConsole) card.append(node('p', PhoneConsole.statusLabel(camera.phone_status), 'camera-preview-state'));
     if (camera.health?.unhealthy_since) card.append(node('p', 'Нарушение работы наблюдается с: ' + formatDate(camera.health.unhealthy_since), 'camera-preview-state'));
     card.append(node('p', camera.role === 'parking' ? 'Назначение: Smart Parking' : 'Назначение: Yellow Line Guard', 'camera-preview-state'));
     const counts = camera.event_counts || {};
@@ -508,7 +510,7 @@
     applyFilters();
   }
   function openPhoneCameras(cameraId = null) {
-    window.PhoneConsole?.open(cameraId, id => cameraJournal({id, role: 'yellow_line'}));
+    window.PhoneConsole?.open(cameraId, cameraJournal);
   }
   function cameraCases(cameraId) {activate('cases'); $('caseMode').value = 'current'; $('caseQuery').value = ''; $('caseFrom').value = ''; $('caseTo').value = ''; $('caseCamera').value = cameraId; caseModeChanged();}
   function showCameraIncidents(cameraId) {
@@ -580,6 +582,9 @@
       mark.hidden = item.acknowledged_t != null;
       tools.append(mark, button('Кадр камеры', () => openCameraFrame(item.camera_id)),
         button('Материалы', () => cameraCases(item.camera_id)));
+      if (item.phone_camera_available) tools.append(button('Смотреть трансляцию', () => {
+        closeFleetDialog(); openPhoneCameras(item.camera_id);
+      }));
       dialogBody.append(dl, receipt, tools, node('p', 'Время сбоя отражает наблюдения системы. Точный момент физического отключения может отличаться. Закрытие по конфигурации или обслуживанию не считается восстановлением потока.', 'notice fleet-panel-note'), node('h3', 'Уведомления команде'));
       const jobs = item.notifications || [];
       if (!jobs.length) dialogBody.append(node('p', 'Заданий на отправку нет. Проверьте выбранные каналы и получателей, если уведомления требуются.', 'fleet-help'));
@@ -966,6 +971,13 @@
   }
   function renderSourceForm(box, cameraId) {
     const source = F.sources.find(item => item.id === cameraId) || {};
+    if (source.kind === 'phone') {
+      const info = node('section', null, 'form-result'); info.id = 'phoneCameraSource';
+      info.append(node('h3', 'Подключение смартфона'),
+        node('p', 'Источник привязан к QR-подключению этой камеры.', 'field-help'),
+        button('Смотреть трансляцию', () => openPhoneCameras(cameraId)));
+      box.append(info); return;
+    }
     const form = node('form'); form.id = 'cameraSourceForm'; form.append(node('h3', 'Подключение камеры'));
     const status = node('p', source.configured ? (source.kind === 'environment' ? 'Источник настроен через окружение сервера.' : 'Адрес сохранён в закрытых настройках. Чтобы заменить его, введите новый.') : 'Адрес видеопотока ещё не настроен.', 'notice source-status'); status.id = 'cameraSourceStatus'; form.append(status);
     const mode = selectField(form, 'Способ подключения', 'cameraSourceMode', [['direct', 'Ввести адрес камеры'], ['environment', 'Переменная сервера (для специалиста)']], source.source_env ? 'environment' : 'direct');
@@ -1048,7 +1060,7 @@
         actions.append(button('Зоны на реальном кадре', () => openZones(cameraId)));
         const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);
       }
-      if (!$('cameraSourceForm')) {$('newCameraHint')?.remove(); renderSourceForm($('cameraEditor'), cameraId);}
+      if (!$('cameraSourceForm') && !$('phoneCameraSource')) {$('newCameraHint')?.remove(); renderSourceForm($('cameraEditor'), cameraId);}
       captureCameraDraft();
       $('cameraEditResult').textContent = 'Камера ' + cameraId + ' сохранена. ' + restartAdvice(result); $('cameraEditResult').hidden = false;
     } catch (problem) {if (actionValid(action) && editorVersion === F.editorVersion && problem.name !== 'AbortError') errorBox('cameraEditError', errorText(problem) + ' Черновик остаётся на экране; при конфликте загрузите сохранённую конфигурацию.');}

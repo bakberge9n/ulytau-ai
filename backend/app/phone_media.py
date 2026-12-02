@@ -123,11 +123,16 @@ def camera_available(camera_id: str) -> bool:
                              (camera_id,)).fetchone() is not None
 
 
-def inventory() -> list[dict]:
+def inventory(user: dict) -> list[dict]:
     paired = {row["camera_id"]: row for row in db.query(
-        "SELECT camera_id,expires_t,claimed_t FROM phone_pairings WHERE revoked_t IS NULL")}
+        "SELECT camera_id,expires_t,claimed_t,issued_by FROM phone_pairings WHERE revoked_t IS NULL")}
     now = time.time()
-    return [{"id": key, "name": camera.get("address", key), "paired": paired[key]["claimed_t"] is not None}
+    return [{"id": key, "name": camera.get("address", key), "role": camera.get("role", "yellow_line"),
+             "paired": paired[key]["claimed_t"] is not None,
+             "can_view": bool(camera.get("enabled", True) and not camera.get("maintenance", False)
+                              and paired[key]["claimed_t"] is not None),
+             "can_disconnect": user["role"] == "admin" or (
+                 user["role"] == "operator" and paired[key]["issued_by"] == user["sub"])}
             for key, camera in phone_cameras().items()
             if key in paired and (paired[key]["claimed_t"] is not None or paired[key]["expires_t"] > now)]
 
