@@ -587,13 +587,18 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     assert next(camera for camera in stored["cameras"] if camera["id"] == "CAM-01")["stream_url"] == private_source
                     assert next(camera for camera in stored["cameras"] if camera["id"] == "CAM-NEW")["stream_url"] == "ENV:CAMERA_FIXTURE_SOURCE"
                     assert "never-show-private" not in page.locator("body").inner_text()
+                    page.locator("#notificationsOpenTiming").click()
+                    expect(page.locator("#settingThreshold")).to_be_focused()
                     page.locator("#settingThreshold").fill("121")
                     page.locator("#settingCure").fill("61")
+                    expect(page.locator("#processingTiming")).to_contain_text("121 + 61 = 182")
                     page.locator("#settingFailure").fill("20")
                     page.locator("#saveProcessing").click()
                     expect(page.locator("#processingResult")).to_be_visible()
                     stored = json.loads(cfg_path.read_text(encoding="utf-8"))
-                    assert stored["yellow_line"]["threshold_n_sec"] == 121 and stored["monitoring"]["failure_after_sec"] == 20
+                    assert stored["yellow_line"]["threshold_n_sec"] == 121
+                    assert stored["yellow_line"]["cure_sec"] == 61
+                    assert stored["monitoring"]["failure_after_sec"] == 20
                     # A newer config revision must protect a stale notification form.
                     page.locator('#notify-telegram-recipients [data-field="label"]').fill("Synthetic draft survives conflict")
                     page.locator("#saveNotifications").click()

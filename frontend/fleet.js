@@ -89,6 +89,7 @@
       <div id="settingsView" class="settings-layout" hidden>
         <section class="card full"><div class="card-head"><h2>Платформы уведомлений</h2><button id="reloadNotifications" class="btn secondary small" type="button">Загрузить сохранённое</button></div><div class="card-body">
           <div class="team-platform-link fleet-panel-note"><p class="fleet-help">Сотрудники, контакты и персональный выбор событий находятся в разделе «Команда».</p><button id="notificationsOpenTeam" class="btn secondary small" type="button">Открыть команду</button></div>
+          <div class="team-platform-link fleet-panel-note"><p class="fleet-help">Уведомление о нарушении ставится в очередь после фиксации.</p><button id="notificationsOpenTiming" class="btn secondary small" type="button">Настроить время до фиксации</button></div>
           <p class="notice fleet-panel-note">Здесь включаются общие подключения для всей команды. Сохранение не отправляет тестовое сообщение. Секреты задаются в окружении сервера; в браузере они не вводятся.</p>
           <div id="notificationError" class="error-box fleet-error" role="alert" hidden></div>
           <form id="notificationForm"><div id="notificationChannels" class="channel-grid"></div><p id="legacyEmailNotice" class="notice" hidden></p><div class="filter-footer"><p class="fleet-help">Заполненная конфигурация не подтверждает доставку. Состояние отправок доступно в карточках и журнале сбоев.</p><button id="saveNotifications" class="btn" type="submit" disabled>Сохранить платформы</button></div><p id="notificationResult" class="success-box form-result" role="status" hidden></p></form>
@@ -103,12 +104,12 @@
         <section class="card"><div class="card-head"><h2>Порог и сроки</h2></div><div class="card-body">
           <p class="fleet-help fleet-panel-note">Результат сохранения покажет, каким обработчикам нужно обновить конфигурацию. Супервизор применяет такие изменения автоматически; при ручном запуске нужен перезапуск указанных камер.</p>
           <form id="processingForm"><div class="fleet-controls cols-2">
-            <div><label for="settingThreshold">Порог остановки, с</label><input id="settingThreshold" type="number" min="1" step="1" required></div>
-            <div><label for="settingCure">На устранение, с</label><input id="settingCure" type="number" min="1" step="1" required></div>
+            <div><label for="settingThreshold">Порог остановки, с</label><input id="settingThreshold" type="number" min="1" max="86400" step="1" required aria-describedby="processingTiming"></div>
+            <div><label for="settingCure">На устранение, с</label><input id="settingCure" type="number" min="1" max="86400" step="1" required aria-describedby="processingTiming"></div>
             <div><label for="settingMotion">Порог движения, пиксели</label><input id="settingMotion" type="number" min="0.000001" step="any" required></div>
             <div><label for="settingFree">Бесплатная парковка, мин</label><input id="settingFree" type="number" min="0" step="1" required></div>
             <div><label for="settingTariff">Тариф парковки за час, ₸</label><input id="settingTariff" type="number" min="0" step="1" required></div>
-          </div><div id="processingError" class="error-box form-result" role="alert" hidden></div><div class="filter-footer"><button id="saveProcessing" class="btn" type="submit" disabled>Сохранить параметры</button></div><p id="processingResult" class="success-box form-result" role="status" hidden></p></form>
+          </div><p id="processingTiming" class="fleet-help form-result" aria-live="polite">Фиксация происходит после порога остановки и срока на устранение.</p><div id="processingError" class="error-box form-result" role="alert" hidden></div><div class="filter-footer"><button id="saveProcessing" class="btn" type="submit" disabled>Сохранить параметры</button></div><p id="processingResult" class="success-box form-result" role="status" hidden></p></form>
           <div class="notice" style="margin-top:22px"><h3>Разделение доступа</h3><p class="fleet-help" style="margin-top:8px">Оператор ведёт журнал, ищет автомобили и смотрит аналитику. Сотрудник, оформляющий штрафы, проверяет и закрывает материалы. Администратор настраивает камеры, зоны, интервалы и получателей.</p></div>
         </div></section>
         <details id="adminAudit" class="card full"><summary class="card-head"><strong>Журнал действий по событиям</strong></summary><div class="card-body">
@@ -994,6 +995,14 @@
       F.adminOffset + 10 < cameras.length ? () => {F.adminOffset += 10; renderAdminCameras();} : null);
     $('newCamera').disabled = !F.settingsRevision || F.settingsBusy;
   }
+  function renderProcessingTiming() {
+    const threshold = $('settingThreshold');
+    const cure = $('settingCure');
+    const validTiming = threshold.validity.valid && cure.validity.valid;
+    $('processingTiming').textContent = validTiming
+      ? `До фиксации при непрерывной остановке: ${threshold.valueAsNumber} + ${cure.valueAsNumber} = ${threshold.valueAsNumber + cure.valueAsNumber} с. Затем уведомление попадает в очередь доставки.`
+      : 'Введите порог остановки и срок на устранение от 1 до 86400 секунд.';
+  }
   function renderProcessing() {
     if (!F.settingsBase) return;
     const settings = F.settingsBase;
@@ -1003,6 +1012,7 @@
       settingFailure: settings.monitoring?.failure_after_sec ?? 15, settingGrace: settings.monitoring?.startup_grace_sec ?? 180,
       settingRecovery: settings.monitoring?.recovery_after_sec ?? 10};
     for (const [id, value] of Object.entries(values)) if ($(id)) $(id).value = value ?? '';
+    renderProcessingTiming();
     if ($('settingMonitoring')) $('settingMonitoring').checked = settings.monitoring?.enabled !== false;
     $('saveProcessing').disabled = !F.settingsRevision;
   }
@@ -1192,6 +1202,8 @@
     $('notificationForm').addEventListener('submit', saveNotificationSettings);
     $('legacyNotificationForm').addEventListener('submit', event => saveNotificationSettings(event, true));
     $('notificationsOpenTeam').addEventListener('click', () => activate('team'));
+    $('notificationsOpenTiming').addEventListener('click', () => $('settingThreshold').focus());
+    for (const id of ['settingThreshold', 'settingCure']) $(id).addEventListener('input', renderProcessingTiming);
     $('processingForm').addEventListener('submit', saveProcessing);
     $('reloadNotifications').addEventListener('click', reloadNotificationSettings);
     $('reloadCameraSettings').addEventListener('click', async () => {

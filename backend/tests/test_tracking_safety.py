@@ -1,9 +1,13 @@
 """Continuous synthetic observations, never real cameras or notifications."""
 import json
+from io import BytesIO
+
 import numpy as np
 import pytest
 
 from backend.app import db
+from backend.app.notify import channels, outbox
+from backend.app.notify.channels import send_telegram as real_send_telegram
 from backend.app.pipeline.alpr import PlateReading
 from backend.app.pipeline.detector import Detection
 from backend.app.pipeline.engine import VisionEngine
@@ -51,6 +55,41 @@ def test_stationary_observations_keep_separate_120_and_60_seconds(scene):
     assert [(e["type"], e.get("id")) for e in events] == [("detected", 1), ("fixed", 1)]
     row = db.query("SELECT detected_t, fixed_t FROM violations")[0]
     assert row == {"detected_t": 120.0, "fixed_t": 180.0}
+
+
+def test_shortened_timing_queues_one_telegram_photo_only_at_fixation(scene, app_state, monkeypatch):
+    app_state.settings["yellow_line"].update(threshold_n_sec=10, cure_sec=5)
+    app_state.settings["notifications"] = {
+        "telegram_enabled": True,
+        "telegram_bot_token": "123456789:" + "A" * 35,
+        "recipients": {"telegram": [
+            {"id": "fixture-route", "target": "421001", "topics": ["violations"], "enabled": True}
+        ]},
+    }
+    app_state.config_path.write_text(json.dumps(app_state.settings), encoding="utf-8")
+    monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://guard.example.org")
+    requests = []
+
+    def accept(request, timeout):
+        requests.append(request)
+        return BytesIO(b'{"ok":true,"result":{"message_id":1}}')
+
+    monkeypatch.setattr(channels.urllib.request, "urlopen", accept)
+    monkeypatch.setattr(channels, "send_telegram", real_send_telegram)
+
+    assert [event["type"] for event in observe(scene, 0, 14)] == ["detected"]
+    assert db.query("SELECT * FROM notification_jobs") == []
+    assert [event["type"] for event in observe(scene, 15, 18)] == ["fixed"]
+    assert db.query("SELECT detected_t, fixed_t FROM violations") == [{"detected_t": 10.0, "fixed_t": 15.0}]
+    assert db.query("SELECT status FROM notification_jobs") == [{"status": "pending"}]
+    assert outbox.process_due() == 1
+    assert outbox.process_due() == 0
+    assert db.query("SELECT status FROM notification_jobs") == [{"status": "delivered"}]
+    request, = requests
+    assert request.full_url.endswith("/sendPhoto")
+    assert "Материалы жёлтой линии".encode("utf-8") in request.data
+    assert b"https://guard.example.org/#/violations/1" in request.data
+    assert b"\xff\xd8" in request.data
 
 
 def test_driving_out_during_grace_records_cure_and_observed_departure(scene):
