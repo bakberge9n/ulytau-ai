@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import parse_qs, urlsplit
 import urllib.error
 import urllib.request
 
@@ -363,6 +364,15 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     with page.expect_download() as violations_report:
                         latest.get_by_role("button", name="Скачать PDF", exact=True).click()
                     assert violations_report.value.suggested_filename == "violations.pdf"
+                    page.locator("#assistantQuestion").fill("Нарушения за сегодня по камерам 1 и 2")
+                    with page.expect_response(lambda r: r.url.endswith("/api/assistant") and r.request.method == "POST") as grouped:
+                        page.locator("#assistantSend").click()
+                    assert grouped.value.json()["search_scope"]["camera_ids"] == ["CAM-01", "CAM-02"]
+                    page.locator("#assistantQuestion").fill("Сделай по ним PDF")
+                    page.locator("#assistantSend").click()
+                    with page.expect_request(lambda r: "/api/reports/violations.pdf?" in r.url) as requested:
+                        latest.get_by_role("button", name="Скачать PDF", exact=True).click()
+                    assert parse_qs(urlsplit(requested.value.url).query)["camera_ids"] == ["CAM-01", "CAM-02"]
                     page.locator("#assistantNew").click()
                     expect(page.locator("#assistantHistory article")).to_have_count(0)
                     checks.append("assistant_contextual_camera_diagnostics_and_outage_pdf")

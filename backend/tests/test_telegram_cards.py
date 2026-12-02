@@ -163,3 +163,55 @@ def test_weekly_telegram_request_prepares_this_calendar_week_without_enqueuing(a
         unsupported = client.post(ask, headers=operator, json={
             "question": "скинь в телеграм нарушения за 12 ноября", "use_model": True})
         assert unsupported.status_code == 200 and "pdf" not in unsupported.json()
+
+
+def test_camera_list_limits_search_download_and_telegram_pdf_to_exact_ids(app_state, monkeypatch):
+    import time
+    from backend.app import reports
+
+    setup_route(app_state)
+    sample = app_state.settings["cameras"][0]
+    app_state.settings["cameras"].append({**sample, "id": "CAM-07", "address": "Third camera"})
+    app_state.config_path.write_text(json.dumps(app_state.settings), encoding="utf-8")
+    rendered = []
+    render_pdf = reports.pdf
+
+    def capture(table, rows, filters):
+        rendered.append({row["camera_id"] for row in rows})
+        return render_pdf(table, rows, filters)
+
+    monkeypatch.setattr(reports, "pdf", capture)
+    with TestClient(app) as client:
+        headers = login(client)
+        camera_ids = ["CAM-01", "CAM-02", "CAM-07"]
+        for camera_id in camera_ids:
+            violation_row(camera_id=camera_id, detected_t=time.time())
+
+        def ask(question, dialogue=None):
+            result = client.post("/api/assistant", headers=headers, json={"question": question, "dialogue": dialogue})
+            assert result.status_code == 200
+            return result.json()
+
+        state = ask("Покажи камеры 2 и 7")
+        expected = ["CAM-02", "CAM-07"]
+        assert state["camera_ids"] == expected
+        assert [camera["id"] for camera in state["cameras"]] == expected
+        search = ask("Нарушения за сегодня по CAM-02 и CAM-07")
+        assert {event["camera_id"] for event in search["events"]} == set(expected)
+        export = ask("Сделай по ним PDF", search["dialogue"])["pdf"]
+        assert export["camera_ids"] == expected
+        pdf = client.get("/api/reports/violations.pdf", params=export, headers=headers)
+        assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+        share = ask("Скинь в Telegram нарушения за сегодня по камерам 2, 7")["pdf"]
+        payload = {key: value for key, value in share.items() if key != "period"}
+        assert client.post(BASE + "/reports", headers=headers, json={**payload, "recipient_id": "saved"}).status_code == 201
+        assert rendered == [set(expected), set(expected)]
+        assert db.query("SELECT id FROM notification_jobs") == []
+
+        all_result = ask("Нарушения за сегодня по всем камерам", search["dialogue"])
+        assert {event["camera_id"] for event in all_result["events"]} == set(camera_ids)
+        unknown = ask("Нарушения за сегодня по камерам 2 и 999", search["dialogue"])
+        assert "999" in unknown["message"] and "events" not in unknown and "search_scope" not in unknown
+        assert "pdf" not in ask("Сделай по ним PDF", search["dialogue"])
+        excluded = ask("Скинь в Telegram нарушения за сегодня по всем камерам кроме CAM-02")
+        assert "pdf" not in excluded

@@ -61,16 +61,17 @@ def title(table):
 
 
 def metadata(table, rows, filters):
+    camera_label = ", ".join(filters.get("camera_ids") or ()) or filters.get("camera_id") or "Все"
     if table == "camera_incidents":
         return [("Отчёт", title(table)), ("Источник", "Журнал мониторинга камер"),
                 ("Создан UTC", utc(datetime.now(timezone.utc).timestamp())),
                 ("Начало периода UTC", utc(filters.get("from_t")) or "Без ограничения"),
                 ("Конец периода UTC (исключительно)", utc(filters.get("to_t")) or "Без ограничения"),
-                ("Камера", filters.get("camera_id") or "Все"), ("Сбоев, начавшихся в периоде", len(rows))]
+                ("Камера", camera_label), ("Сбоев, начавшихся в периоде", len(rows))]
     entries = [("Отчёт", title(table)), ("Создан UTC", utc(datetime.now(timezone.utc).timestamp())),
             ("Начало UTC (включительно)", utc(filters.get("from_t")) or "Без ограничения"),
             ("Конец UTC (исключительно)", utc(filters.get("to_t")) or "Без ограничения"),
-            ("Камера", filters.get("camera_id") or "Все"), ("Поиск номера", filters.get("q") or "—"),
+            ("Камера", camera_label), ("Поиск номера", filters.get("q") or "—"),
             ("Статус", STATUS_NAMES.get(filters.get("status"), filters.get("status")) or "Все"),
             ("Записей", len(rows)),
             ("Сумма завершённых парковок, ₸", sum((r.get("amount") or 0) for r in rows if r.get("status") == "completed") if table == "parkings" else "—"),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sqlite3
 import time
 from datetime import datetime
@@ -227,6 +228,11 @@ class ReportFilters:
     from_t: float | None
     to_t: float | None
     camera_id: str
+    camera_ids: tuple[str, ...] = ()
+
+    @property
+    def has_cameras(self):
+        return bool(self.camera_id or self.camera_ids)
 
     def where(self, time_column: str) -> tuple[str, list]:
         # time_column is selected by server code, never supplied by a client.
@@ -237,7 +243,10 @@ class ReportFilters:
         if self.to_t is not None:
             clauses.append(f"{time_column} < ?")
             params.append(self.to_t)
-        if self.camera_id:
+        if self.camera_ids:
+            clauses.append("camera_id IN (" + ",".join("?" for _ in self.camera_ids) + ")")
+            params.extend(self.camera_ids)
+        elif self.camera_id:
             clauses.append("camera_id = ?")
             params.append(self.camera_id)
         return " AND ".join(clauses), params
@@ -247,11 +256,14 @@ def report_filters(
     from_t: float | None = Query(default=None, ge=0, le=253402300799, allow_inf_nan=False),
     to_t: float | None = Query(default=None, ge=0, le=253402300799, allow_inf_nan=False),
     camera_id: str = Query(default="", max_length=64),
+    camera_ids: list[str] | None = Query(default=None, max_length=assistant.MAX_CAMERA_SELECTION),
 ) -> ReportFilters:
     """Half-open interval [from_t, to_t), in Unix seconds."""
     if from_t is not None and to_t is not None and from_t >= to_t:
         raise HTTPException(422, "Начало периода должно быть раньше конца")
-    return ReportFilters(from_t, to_t, camera_id)
+    if camera_ids and (camera_id or any(not item.strip() or len(item) > 64 for item in camera_ids)):
+        raise HTTPException(422, "Передайте один ID или список ID камер")
+    return ReportFilters(from_t, to_t, camera_id, tuple(dict.fromkeys(camera_ids or ())))
 
 
 def public_record(row: dict, table: str) -> dict:
@@ -563,7 +575,7 @@ def export_camera_incidents(filters: ReportFilters = Depends(report_filters), us
 
 
 def build_incident_report(filters):
-    if not filters.camera_id and filters.from_t is None and filters.to_t is None:
+    if not filters.has_cameras and filters.from_t is None and filters.to_t is None:
         raise HTTPException(422, "Укажите период или камеру для отчёта о сбоях")
     where, params = filters.where("started_t")
     rows = db.query(f"SELECT id,camera_id,address,started_t,recovered_t,closed_t,reason FROM camera_incidents "
@@ -609,7 +621,8 @@ def build_journal_report(table, format, filters, *, q="", status="", confirmed_o
     rows = db.query(f"SELECT * FROM {table} WHERE {where} ORDER BY id DESC LIMIT ?", [*params, reports.MAX_ROWS + 1])
     if len(rows) > reports.MAX_ROWS:
         raise HTTPException(413, "Отчёт содержит более 10000 записей. Уменьшите период или выберите камеру")
-    meta = {"from_t": filters.from_t, "to_t": filters.to_t, "camera_id": filters.camera_id, "q": q, "status": status,
+    meta = {"from_t": filters.from_t, "to_t": filters.to_t, "camera_id": filters.camera_id,
+            "camera_ids": filters.camera_ids, "q": q, "status": status,
             "confirmed_only": confirmed_only}
     try:
         return reports.xlsx(table, rows, meta) if format == "xlsx" else reports.pdf(table, rows, meta)
@@ -622,14 +635,15 @@ class TelegramReportIn(TelegramCardIn):
     from_t: float | None = Field(default=None, ge=0, le=253402300799, allow_inf_nan=False)
     to_t: float | None = Field(default=None, ge=0, le=253402300799, allow_inf_nan=False)
     camera_id: str = Field(default="", max_length=64)
+    camera_ids: list[str] = Field(default_factory=list, max_length=assistant.MAX_CAMERA_SELECTION)
     status: Literal["", "fixed", "detected", "review", "cured", "dismissed"] = ""
     confirmed_only: StrictBool = False
 
 
 @app.post("/api/assistant/telegram-card/reports", status_code=201)
 def prepare_telegram_report(payload: TelegramReportIn, user=Depends(require_operator)):
-    filters = report_filters(payload.from_t, payload.to_t, payload.camera_id)
-    if not filters.camera_id and filters.from_t is None and filters.to_t is None:
+    filters = report_filters(payload.from_t, payload.to_t, payload.camera_id, payload.camera_ids)
+    if not filters.has_cameras and filters.from_t is None and filters.to_t is None:
         raise HTTPException(422, "Укажите период или камеру для отчёта")
     if payload.kind == "incidents":
         if payload.status or payload.confirmed_only:
@@ -707,7 +721,7 @@ def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
                 raise
             step = {"message": problem.detail}
         results.append(step)
-        context = assistant.remember(actor, dialogue, context, step)
+        context = assistant.remember(actor, dialogue, context, step, searched=plan.action == "violations")
     return {"dialogue": dialogue, "mode": mode, **(results[0] if len(results) == 1 else {"steps": results})}
 
 
@@ -733,7 +747,7 @@ def assistant_execute(plan, user, context):
             return {"message": "Проверьте последний подготовленный PDF и выберите получателя.",
                     "pdf": context.document, "share_only": True}
         scope = context.search if plan.reference == "search" else context.report or context.search
-        if not scope or (not scope["camera_id"] and scope["from_t"] is None):
+        if not scope or (not scope["camera_id"] and not scope.get("camera_ids") and scope["from_t"] is None):
             return {"message": "Сначала укажите, за какой период или по какой камере нужен отчёт."}
         message = ("Откройте подготовку отправки, чтобы выбрать контакт и посмотреть PDF."
                    if plan.action == "share_report" else "Отчёт использует фильтры предыдущего поиска.")
@@ -742,45 +756,55 @@ def assistant_execute(plan, user, context):
         if context.event is None or plan.action != "card":
             return {"message": "Уточните номер карточки события."}
         plan = plan.model_copy(update={"event_id": context.event})
-    if plan.reference == "camera" and not plan.camera_query:
+    if plan.reference == "camera" and not (plan.camera_query or plan.camera_queries or plan.all_cameras):
         camera = context.camera_at(plan.ordinal)
         if camera is None:
             return {"message": "Уточните, о какой камере речь. Можно указать ID или адрес."}
         plan = plan.model_copy(update={"camera_query": camera})
-    result = {}
+    result = {"all_cameras": True} if plan.all_cameras else {}
     if plan.action == "navigate":
         if plan.section in ("timing", "add_camera"):
             require_admin(user)
         if not plan.section:
             raise HTTPException(422, "Укажите раздел")
-        if plan.section != "map" or not plan.camera_query:
-            return {"message": "Можно перейти к нужному разделу.", "section": plan.section}
+        if plan.section != "map" or not (plan.camera_query or plan.camera_queries):
+            return {"message": "Можно перейти к нужному разделу.", "section": plan.section,
+                    **({"all_cameras": True} if plan.all_cameras else {})}
 
     camera_id = ""
-    if plan.camera_query:
-        query = plan.camera_query
+    camera_ids = []
+    queries = plan.camera_queries or ([plan.camera_query] if plan.camera_query else [])
+    if (plan.all_cameras and queries) or (plan.camera_query and plan.camera_queries):
+        return {"message": "Уточните выбор: все камеры или конкретный список."}
+    if queries:
         cameras = config.public_settings().get("cameras", [])
-        exact = [camera for camera in cameras if camera["id"].casefold() == query.casefold()]
-        if not exact and query.isascii() and query.isdecimal():
-            exact = [camera for camera in cameras
-                     if camera["id"].casefold().startswith("cam-") and
-                     camera["id"][4:].lstrip("0") == query.lstrip("0")]
-        matches = exact or [camera for camera in cameras if query.casefold() in
-                            (camera["id"] + " " + camera.get("address", "")).casefold()]
-        if not matches:
-            return {**result, "message": "Камера не найдена. Уточните её ID или адрес."}
-        if len(matches) > 1 and plan.action != "cameras":
-            return {**result, "message": "Найдено несколько камер. Укажите точный ID."}
-        if len(matches) == 1:
-            camera_id = matches[0]["id"]
+        matched = {}
+        for query in queries:
+            matches = assistant_camera_matches(cameras, query)
+            if not matches:
+                return {"message": f"Камера «{query[:64]}» не найдена. Проверьте ID или адрес."}
+            if len(matches) > 1 and (len(queries) > 1 or plan.action != "cameras"):
+                return {"message": f"По запросу «{query[:64]}» найдено несколько камер. Укажите точный ID."}
+            matched.update((camera["id"], camera) for camera in matches)
+        if len(matched) == 1:
+            camera_id = next(iter(matched))
             result["camera_id"] = camera_id
+        elif len(queries) > 1:
+            camera_ids = list(matched)
+            result["camera_ids"] = camera_ids
     if plan.action == "navigate":
-        camera = matches[0]
+        if camera_ids:
+            rows = build_camera_inventory(limit=None, camera_ids=camera_ids)["items"]
+            choices = [assistant_camera(row) for row in rows]
+            message = ("Выберите камеру, которую хотите открыть на карте." if any(item["on_map"] for item in choices)
+                       else "У выбранных камер нет координат на карте.")
+            return {**result, "message": message, "cameras": choices}
+        camera = matched[camera_id]
         if not camera_id or camera.get("latitude") is None or camera.get("longitude") is None:
             return {**result, "message": "Для этой камеры нет координат на карте.", "section": "cameras"}
         return {**result, "message": f"Камера {camera_id} на карте.", "section": "map"}
     if plan.action == "fleet":
-        items = build_camera_inventory(limit=None)["items"]
+        items = build_camera_inventory(limit=None, camera_ids=camera_ids or ([camera_id] if camera_id else ()))["items"]
         if plan.phones_only:
             items = [row for row in items if row.get("phone")]
         visible = [assistant_camera(row) for row in items]
@@ -789,15 +813,17 @@ def assistant_execute(plan, user, context):
         disabled = sum(row["state"] == "disabled" for row in visible)
         unknown = len(visible) - online - offline - disabled
         attention = [row for row in visible if row["state"] in ("offline", "disabled")]
-        choices = attention if attention or plan.camera_state == "offline" else visible
+        choices = attention if plan.camera_state == "offline" or (attention and not plan.all_cameras) else visible
         message = (f"Работают {online} из {len(visible)}. Сбой связи: {offline}. Отключены в настройках: {disabled}."
                    if visible else "По этому запросу камер нет.")
         if unknown:
             message += f" Для {unknown} состояние уточняется или мониторинг выключен."
-        return {"message": message, "section": "cameras", "cameras": choices[:8], "more": len(choices) > 8}
+        return {**result, "message": message, "section": "cameras", "cameras": choices[:8],
+                "all_cameras": plan.all_cameras, "more": len(choices) > 8}
     if plan.action == "cameras":
-        inventory = build_camera_inventory(limit=8, state=plan.camera_state,
-                                           q=camera_id or plan.camera_query or "")
+        inventory = build_camera_inventory(limit=len(camera_ids) or 8, state=plan.camera_state,
+                                           q="" if camera_ids else camera_id or plan.camera_query or "",
+                                           camera_ids=camera_ids)
         items = [assistant_camera(row)
                  for row in inventory["items"] if not camera_id or row["id"] == camera_id]
         message = "Камеры по запросу." if items else "Камер по запросу нет."
@@ -810,10 +836,12 @@ def assistant_execute(plan, user, context):
                 message = f"Камера {camera_id or items[0]['id']} последний раз была в сети {moment} (UTC+5)."
         return {**result, "message": message,
                 "section": "cameras", "cameras": items,
+                "show_last_online": plan.camera_detail == "last_online" and len(items) > 1,
                 "more": not camera_id and inventory["total"] > len(items)}
 
     start, end = assistant.period_bounds(plan.period)
-    filters = ReportFilters(start, end, camera_id)
+    filters = ReportFilters(start, end, camera_id, tuple(camera_ids))
+    camera_scope = {"camera_id": camera_id, **({"camera_ids": camera_ids} if camera_ids else {})}
     if plan.action == "card":
         vid = plan.event_id
         if vid is None:
@@ -833,11 +861,11 @@ def assistant_execute(plan, user, context):
         return {**result, "message": message,
                 "events": [assistant_event(row)], "pdf": {"event_id": vid}}
     if plan.action in ("report", "incident_report", "share_report"):
-        if start is None and not camera_id:
+        if start is None and not filters.has_cameras:
             raise HTTPException(422, "Укажите период или камеру для отчёта")
         incidents = plan.action == "incident_report"
         scope = {"kind": "incidents" if incidents else "violations", "period": plan.period, "from_t": start, "to_t": end,
-                 "camera_id": camera_id, "status": "" if incidents else plan.event_status,
+                 **camera_scope, "status": "" if incidents else plan.event_status,
                  "confirmed_only": False if incidents else plan.confirmed_only}
         message = ("Проверьте период. Затем выберите сохранённого получателя и откройте PDF для подтверждения отправки."
                    if plan.action == "share_report" else "PDF будет сформирован по выбранным фильтрам при скачивании.")
@@ -855,12 +883,29 @@ def assistant_execute(plan, user, context):
     total = db.query(f"SELECT COUNT(*) AS count FROM violations WHERE {where}", params)[0]["count"]
     return {**result, "message": f"Событий по этим условиям: {total}.",
             "search_scope": {"kind": "violations", "period": plan.period, "from_t": start, "to_t": end,
-                             "camera_id": camera_id, "status": plan.event_status, "confirmed_only": plan.confirmed_only},
+                             **camera_scope, "status": plan.event_status, "confirmed_only": plan.confirmed_only},
             "events": [assistant_event(row) for row in page["items"]], "more": page["next_before"] is not None}
 
 
 def assistant_event(row):
     return {key: row.get(key) for key in ("id", "camera_id", "status", "detected_t", "fixed_t", "plate", "plate_valid")}
+
+
+def assistant_camera_matches(cameras, query):
+    query = query.strip().casefold()
+    if not query or len(query) > 64:
+        return []
+    exact = [camera for camera in cameras if camera["id"].casefold() == query]
+    if exact:
+        return exact
+    number = re.fullmatch(r"(?:cam-)?([0-9]+)", query)
+    if number:
+        normalized = number[1].lstrip("0")
+        return [camera for camera in cameras if camera["id"].lower().startswith("cam-")
+                and camera["id"][4:].lstrip("0") == normalized]
+    if query.startswith(("cam-", "phone-")):
+        return []
+    return [camera for camera in cameras if query in (camera["id"] + " " + camera.get("address", "")).casefold()]
 
 
 def assistant_camera(row):
@@ -953,7 +998,7 @@ def camera_inventory(limit: int = Query(default=50, ge=1, le=200),
 
 
 def build_camera_inventory(*, limit: int | None, offset: int = 0,
-                           state: str = 'all', q: str = '') -> dict:
+                           state: str = 'all', q: str = '', camera_ids=()) -> dict:
     _, raw = config.load_snapshot()
     now = time.time()
     policy = monitoring.settings(raw)
@@ -964,7 +1009,8 @@ def build_camera_inventory(*, limit: int | None, offset: int = 0,
     cameras = sorted([dict(camera, configured_source_kind=kinds[camera["id"]],
                            **({"phone": True} if camera["id"] in phone_ids else {}))
                       for camera in config.public_settings(raw=raw).get("cameras", [])
-                      if not q or q.casefold() in (camera["id"] + " " + camera.get("address", "")).casefold()],
+                      if (not camera_ids or camera["id"] in camera_ids)
+                      and (not q or q.casefold() in (camera["id"] + " " + camera.get("address", "")).casefold())],
                      key=lambda camera: camera["id"])
     total = len(cameras)
     if state == "all" and limit is not None:

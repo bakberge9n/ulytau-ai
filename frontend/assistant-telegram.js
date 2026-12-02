@@ -109,7 +109,7 @@
       const pdf = view.document;
       const fields = {recipient_id: $('telegramCardRecipient').value};
       if (!pdf.event_id) {
-        for (const key of ['kind', 'from_t', 'to_t', 'camera_id', 'status', 'confirmed_only']) fields[key] = pdf[key];
+        for (const key of ['kind', 'from_t', 'to_t', 'camera_id', 'camera_ids', 'status', 'confirmed_only']) fields[key] = pdf[key];
       }
       const endpoint = pdf.event_id ? `/violations/${pdf.event_id}` : '/reports';
       const draft = await jsonRequest(base + endpoint, {

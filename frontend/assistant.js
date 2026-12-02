@@ -185,6 +185,7 @@
       for (const key of ['from_t', 'to_t', 'camera_id', 'status', 'confirmed_only']) {
         if (pdf[key] !== null && pdf[key] !== undefined && pdf[key] !== '') filters.set(key, pdf[key]);
       }
+      for (const cameraId of pdf.camera_ids || []) filters.append('camera_ids', cameraId);
       const card = Number.isSafeInteger(pdf.event_id) && pdf.event_id > 0;
       const kind = pdf.kind === 'incidents' ? 'camera-incidents' : 'violations';
       const path = card ? `/api/violations/${pdf.event_id}/card.pdf` : `/api/reports/${kind}.pdf?` + filters;
@@ -203,8 +204,15 @@
 
   function renderStep(turn, data) {
     turn.append(node('p', data.message));
-    if (data.section && sections[data.section]) {
-      turn.append(action(sections[data.section][0], () => go(data.section, {cameraId: data.camera_id})));
+    if (data.search_scope) {
+      const scope = data.search_scope;
+      const cameras = scope.camera_ids?.join(', ') || scope.camera_id || 'Все камеры';
+      turn.append(node('p', cameras, 'muted small'));
+    }
+    if (data.section && sections[data.section] && !data.camera_ids?.length) {
+      turn.append(action(sections[data.section][0], () => go(data.section, {
+        cameraId: data.camera_id, cameraState: data.all_cameras ? 'all' : ''
+      })));
     }
     for (const event of data.events || []) {
       const time = Number.isFinite(event.detected_t) ? ' · ' + date.format(event.detected_t * 1000) : '';
@@ -219,6 +227,9 @@
         waiting: 'ИИ ждёт кадры', error: 'Анализ сейчас недоступен'}[camera.analysis];
       const details = [camera.reason,
         Number.isFinite(camera.outage_t) ? 'Сбой с ' + date.format(camera.outage_t * 1000) : '',
+        data.show_last_online ? (Number.isFinite(camera.last_online_t)
+          ? 'Последняя связь ' + date.format(camera.last_online_t * 1000)
+          : 'Время последней связи неизвестно') : '',
         Number.isFinite(camera.last_frame_t) ? 'Последний кадр ' + date.format(camera.last_frame_t * 1000) : '',
         Number.isFinite(camera.last_analysis_t) ? 'Последний анализ ' + date.format(camera.last_analysis_t * 1000) : '',
         analysis].filter(Boolean);
@@ -232,7 +243,8 @@
         const format = value => value !== null ? date.format(value * 1000) : '';
         const period = pdf.from_t === null ? 'За весь период' : `${format(pdf.from_t)} — ${format(pdf.to_t)} UTC+5`;
         const confirmation = pdf.confirmed_only ? 'Подтверждено сотрудником' : '';
-        turn.append(node('p', [period, pdf.camera_id, statuses[pdf.status], confirmation].filter(Boolean).join(' · '), 'muted small'));
+        const cameras = pdf.camera_ids?.join(', ') || pdf.camera_id || 'Все камеры';
+        turn.append(node('p', [period, cameras, statuses[pdf.status], confirmation].filter(Boolean).join(' · '), 'muted small'));
       }
       if (!data.share_only) {
         const button = action(pdf.kind === 'incidents' ? 'Скачать PDF о сбоях' : 'Скачать PDF', () => savePdf(pdf, button));
