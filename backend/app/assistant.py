@@ -41,9 +41,10 @@ class Plan(BaseModel):
     camera_state: Literal["all", "offline", "disabled"] = "all"
     event_status: Literal["", "fixed", "detected", "review", "cured", "dismissed"] = ""
     confirmed_only: bool = False
-    reference: Literal["camera", "event", "report"] | None = None
+    reference: Literal["camera", "event", "report", "search", "document"] | None = None
     ordinal: int | None = Field(default=None, ge=1, le=8)
     phones_only: bool = False
+    camera_detail: Literal["last_online"] | None = None
 
 
 class Steps(BaseModel):
@@ -57,6 +58,8 @@ class Context:
     camera: str | None = None
     event: int | None = None
     report: dict | None = None
+    search: dict | None = None
+    document: dict | None = None
 
     def camera_at(self, ordinal):
         if ordinal is None:
@@ -64,8 +67,8 @@ class Context:
         numbered = [camera for camera in self.cameras
                     if re.fullmatch(rf"CAM-0*{ordinal}", camera, re.IGNORECASE)]
         positional = self.cameras[ordinal - 1] if ordinal <= len(self.cameras) else None
-        if numbered and positional and positional != numbered[0]:
-            return None
+        # An ordinal within the displayed list refers to its position. Allow
+        # an explicit numbered camera shown in a shorter list as a fallback.
         return positional or (numbered[0] if numbered else None)
 
 
@@ -91,10 +94,13 @@ def remember(actor, key, previous, result):
     with _dialogue_lock:
         now = time.monotonic()
         choices = previous.cameras if len(cameras) == 1 and cameras[0] in previous.cameras else cameras or previous.cameras
-        _dialogues[(actor, key)] = (now, Context(choices,
-                                               focus or (None if cameras else previous.camera),
-                                               event or (None if events else previous.event),
-                                               result.get("report_scope") or previous.report))
+        _dialogues[(actor, key)] = (now, Context(
+            cameras=choices, camera=focus or (None if cameras else previous.camera),
+            event=event or (None if events else previous.event),
+            report=result.get("report_scope") or previous.report,
+            search=result.get("search_scope") or previous.search,
+            document=result.get("pdf") or previous.document,
+        ))
         _dialogues.move_to_end((actor, key))
         while _dialogues and (len(_dialogues) > 512 or now - next(iter(_dialogues.values()))[0] >= CONTEXT_SECONDS):
             _dialogues.popitem(last=False)
@@ -135,7 +141,8 @@ ISSUE_TERM = r"сбо[ийя]|отключени|обрыв|просто[ийя]
 def local_plan(question: str) -> Plan | None:
     q = question.casefold().replace("пдф", "pdf").replace("нарушеня", "нарушения")
     ordinal = next((n for n, pattern in enumerate(ORDINALS, 1) if re.search(r"\b" + pattern + r"\b", q)), None)
-    camera_ref = "camera" if ordinal or re.search(r"\b(?:е[её]|она|той камере|по ней)\b", q) else None
+    camera_ref = "camera" if ordinal or re.search(r"\b(?:е[её]|она|с ней|той камере|по ней|у не[её])\b", q) else None
+    camera_detail = "last_online" if re.search(r"когда.*(?:работал|в сети|на связи)", q) else None
     card_match = re.search(r"(?:№\s*|(?:карточк[аиу]|нарушение)\s+(?:номер\s*)?)([1-9]\d{0,11})\b", q)
     telegram_report = False
     if re.search(r"отправ|подготов|скинь", q) and re.search(r"telegram|телеграм|телег[уа]", q):
@@ -148,6 +155,8 @@ def local_plan(question: str) -> Plan | None:
                 return Plan(action="card", event_id=values[number_word[1]])
             if "карточк" in q and camera_ref:
                 return Plan(action="card", reference="event")
+        if re.fullmatch(r"(?:отправь|скинь) (?:его|этот файл|этот документ) (?:в )?(?:telegram|телеграм|телегу)[.!?]?", q):
+            return Plan(action="share_report", reference="document")
         if re.search(r"отч[её]т|отправк|pdf", q) and not re.search(r"сегодня|вчера|\bза\b|камер|\d", q):
             if not re.search(r"недел|час", q):
                 return Plan(action="share_report", reference="report")
@@ -183,6 +192,8 @@ def local_plan(question: str) -> Plan | None:
             break
     camera = re.search(r"\b(?:камер(?:ой|[уыае])\s+(?:№\s*)?|по\s+(?=(?:cam|phone)-))(cam-[\w-]+|phone-[\w-]+|[0-9]{1,12})(?![\w-])", q)
     if not camera:
+        camera = re.search(r"(?<![\w-])(cam-[0-9]{1,8}|phone-[a-z0-9_-]+)(?![\w-])", q)
+    if not camera:
         camera = re.search(r"\bкамер[уе]\s+([^.!?]{1,64}?)(?=\s+(?:за|вчера|сегодня)\b|[.!?]|$)", q)
     camera_query = camera[1].strip() if camera else None
     remainder = q[:camera.start()] + q[camera.end():] if camera else q
@@ -202,27 +213,30 @@ def local_plan(question: str) -> Plan | None:
                     event_status=status, confirmed_only=confirmed_only)
     if re.search(r"\bpdf\b|отч[её]т|сводк", q):
         if period == "all" and not camera_query and not camera_ref:
+            if re.search(r"\b(?:по ним|из них|по этим (?:событиям|нарушениям))\b", q):
+                return Plan(action="report", reference="search")
             if re.fullmatch(r"(?:сделай|подготовь|скачай) pdf[.!?]?", q):
-                return Plan(action="report", reference="report")
+                return Plan(action="report", reference="search")
             return None
         return Plan(action="incident_report" if re.search(ISSUE_TERM, q) else "report",
                     period=period, camera_query=camera_query, reference=camera_ref if not camera_query else None, ordinal=ordinal,
                     event_status=status, confirmed_only=confirmed_only)
     if re.search(r"нарушен|бұзушылық|событи[яй] на проверке|что было вчера", q):
         return Plan(action="violations", period=period, camera_query=camera_query,
+                    reference=camera_ref if not camera_query else None, ordinal=ordinal,
                     event_status=status, confirmed_only=confirmed_only)
     if re.search(ISSUE_TERM, q) and not camera_query and not camera_ref:
         return Plan(action="navigate", section="incidents")
     if camera_query:
-        return Plan(action="cameras", camera_query=camera_query)
+        return Plan(action="cameras", camera_query=camera_query, camera_detail=camera_detail)
     if re.search(r"\b(?:ai|ии)\b|аналитик", q) and re.search(r"почему|не видит|не анализ|работ", q):
         return Plan(action="cameras", reference="camera")
-    if camera_ref and re.search(r"покажи|открой|работ|отключ|сбой|последн|что с|почему", q) and not re.search(r"сколько.*стоял", q):
-        return Plan(action="cameras", reference=camera_ref, ordinal=ordinal)
+    if camera_ref and re.search(r"покажи|открой|работ|отключ|сбой|последн|что с|почему|когда", q) and not re.search(r"сколько.*стоял", q):
+        return Plan(action="cameras", reference=camera_ref, ordinal=ordinal, camera_detail=camera_detail)
     if re.search(r"офлайн|offline|отключ[её]н|не работ|отвалил", q):
         return Plan(action="fleet", camera_state="offline")
     if ("camera status" in q or re.search(CAMERA_TERM, q)
-            and re.search(r"нормальн|что там|что у нас|есть проблемы|провери|сколько|\bбар ма\b", q)):
+            and re.search(r"нормальн|в порядке|что там|что у нас|есть проблемы|провер[ьи]|сколько|\bбар ма\b", q)):
         return Plan(action="fleet", phones_only="телефон" in q)
     if re.fullmatch(r"(?:покажи |открой )?камеры[.!]?", q):
         return Plan(action="navigate", section="cameras")
@@ -296,7 +310,8 @@ class NoRedirect(HTTPRedirectHandler):
 INSTRUCTIONS = (
     "Interpret operator requests in Russian, Kazakh or English. Call plan_actions with one to three steps. "
     "Use fleet for an overview or offline cameras, cameras for device details, incident_report for outage PDF. "
-    "Use reference camera/event/report for a prior entity and ordinal only for a numbered device reference. "
+    "Use reference camera/event/search/report/document for a prior entity. Ordinal means the camera's position in the shown list. "
+    "Use search for output derived from the last search (e.g. 'PDF по ним'), document for sharing the last PDF. "
     "Use share_report with reference report only to present a confirmation for the prepared report. "
     "Ask for clarification via help if filters or references are uncertain. Use help for secret access, "
     "deletions and changes. For sharing a single card, use card; it only opens preparation. "
@@ -319,6 +334,7 @@ LOCAL_MODEL_PROMPT = (
     "help — непонятный запрос или просьба изменить, удалить, раскрыть секреты. "
     "Для периода ставь period today (сегодня), yesterday (вчера), week (семь дней) или hour (час). "
     "Для предыдущей камеры ставь reference camera; если указана позиция в списке, ordinal — целое число. "
+    "Для PDF по найденным нарушениям ставь action report и reference search. Для последнего PDF используй reference document при share_report. "
     "Номер явно указанной камеры передавай строкой в camera_query. "
     'Примеры: «У нас картинка где-то пропала?» → {"steps":[{"action":"fleet","camera_state":"offline"}]}; '
     '«Где расположены камеры?» → {"steps":[{"action":"navigate","section":"map"}]}; '
@@ -335,7 +351,8 @@ def local_model_plan(question: str, context: Context) -> list[Plan]:
         raise ProviderLimit
     try:
         model, url, key = config
-        hints = f" Камер в последнем списке: {len(context.cameras)}. Камера выбрана: {bool(context.camera)}."
+        hints = (f" Камер в последнем списке: {len(context.cameras)}. Камера выбрана: {bool(context.camera)}. "
+                 f"Есть результат поиска: {context.search is not None}. Есть PDF: {context.document is not None}.")
         payload = {
             "model": model, "temperature": 0, "max_tokens": 320, "stream": False,
             "messages": [{"role": "system", "content": LOCAL_MODEL_PROMPT + hints},
@@ -373,7 +390,8 @@ def provider_plan(question: str, account: str, context: Context | None = None) -
             field.pop("default", None)
     context = context or Context()
     hints = {"camera_choices": len(context.cameras), "camera_focused": context.camera is not None,
-             "event_focused": context.event is not None, "report_available": context.report is not None}
+             "event_focused": context.event is not None, "report_available": context.report is not None,
+             "search_available": context.search is not None, "document_available": context.document is not None}
     payload = {
         "model": model, "store": False, "max_output_tokens": 650,
         "instructions": INSTRUCTIONS, "input": question,

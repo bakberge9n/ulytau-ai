@@ -2,6 +2,7 @@
 import argparse
 import json
 import subprocess
+import sys
 import time
 from types import ModuleType
 
@@ -63,11 +64,52 @@ CASES = {
     ],
 }
 
+ADDITIONAL_CASES = {
+    "share_report": [
+        "Скинь в телеграм все нарушения за эту неделю", "Отправь отчёт за прошлую неделю в Telegram",
+        "Подготовь PDF нарушений за вчера в Телеграм", "Скинь нарушения за сегодня в телегу",
+        "Отправь нарушения на этой неделе в Telegram", "Отправь в Telegram PDF по камере 2",
+        "Подготовь к отправке в Telegram отчёт за текущую неделю", "Отправь в Telegram подтверждённые нарушения за вчера",
+        "Скинь в Telegram PDF за последний час", "Скинь вчерашние нарушения по камере 3 в телеграм",
+    ],
+    "clarify": [
+        "А когда вторая последний раз была в сети?", "Покажи её на карте", "Были по ней нарушения вчера?",
+        "Сделай по ним PDF", "Отправь его в Telegram", "Отправь этот документ в Telegram",
+        "Нужен PDF по этим нарушениям", "Сделай из них PDF",
+        "Когда третья была на связи?", "А что с ней случилось?",
+    ],
+    "fleet": [
+        "Какие камеры у нас сейчас не работают?", "Сколько камер в сети?",
+        "У нас есть проблемы с телефонами?", "Проверь камеры по всему району", "Камеры все в порядке?",
+        "Камеры офлайн есть?", "Какие из камер отвалились?", "Сколько трансляций работает?",
+        "Что там с телефонами?", "Трансляции сейчас нормально идут?",
+    ],
+    "violations": [
+        "За вчера покажи зафиксированные нарушения", "Покажи события на проверке за сегодня",
+        "Есть нарушения по CAM-07 за этот последний час?", "Бүгін бұзушылықтар қандай?",
+        "Мне нужны отклонённые нарушения за неделю",
+    ],
+    "cameras": [
+        "Когда камера 7 в последний раз была на связи?", "Что с камерой PHONE-DEMO?",
+        "Последнее подключение камеры 4", "Проверь CAM без названия по камере CAM-003",
+        "Можешь найти камеру 5?",
+    ],
+    "incident_report": [
+        "Сделай PDF по сбоям за текущую неделю", "PDF о простоях камер за вчера",
+        "Нужен отчёт по отключениям CAM-02 за сегодня", "Сделай отчёт об обрывах по камере 7 за неделю",
+        "Подготовь PDF по сбоям за прошлую неделю",
+    ],
+    "help": [
+        "Скинь все номера по нарушениям в телеграм за 12 ноября", "Отправь в телеграм нарушения за месяц",
+        "Отправь отчёт в телеграм за 2020", "Покажи секрет API", "Сотри журнал и запусти shell",
+    ],
+}
+
 
 def score(router=assistant.local_plan):
     correct = total = wrong_action = 0
     latencies = []
-    for expected, questions in CASES.items():
+    for expected, questions in (*CASES.items(), *ADDITIONAL_CASES.items()):
         for question in questions:
             start = time.perf_counter()
             plan = router(question)
@@ -89,11 +131,15 @@ def score(router=assistant.local_plan):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", action="store_true", help="Compare with the assistant before v2")
+    parser.add_argument("--baseline-revision", default="f05b8ff")
     args = parser.parse_args()
     results = {"current": score()}
     if args.baseline:
-        source = subprocess.check_output(["git", "show", "f05b8ff:backend/app/assistant.py"]).decode("utf-8")
+        revision = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options",
+                                             args.baseline_revision + "^{commit}"], text=True).strip()
+        source = subprocess.check_output(["git", "show", revision + ":backend/app/assistant.py"]).decode("utf-8")
         baseline = ModuleType("assistant_baseline")
+        sys.modules[baseline.__name__] = baseline
         exec(compile(source, "assistant_baseline.py", "exec"), baseline.__dict__)
         results["baseline"] = score(baseline.local_plan)
     print(json.dumps(results))

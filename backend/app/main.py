@@ -4,6 +4,7 @@ import asyncio
 import logging
 import sqlite3
 import time
+from datetime import datetime
 import os
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -721,15 +722,22 @@ def assistant_execute(plan, user, context):
         return {"message": "Уточните цель запроса. Помощник читает данные и готовит документы. Отправка карточки доступна после отдельного подтверждения."}
     if plan.action == "share_report":
         require_operator(user)
-    if plan.reference == "report":
+    if plan.reference in ("report", "search", "document"):
         if plan.action not in ("report", "share_report"):
             return {"message": "Уточните действие с отчётом."}
-        scope = context.report
+        if plan.reference == "document":
+            if plan.action != "share_report":
+                return {"message": "Уточните действие с документом."}
+            if context.document is None:
+                return {"message": "Сначала подготовьте документ, который хотите отправить."}
+            return {"message": "Проверьте последний подготовленный PDF и выберите получателя.",
+                    "pdf": context.document, "share_only": True}
+        scope = context.search if plan.reference == "search" else context.report or context.search
         if not scope or (not scope["camera_id"] and scope["from_t"] is None):
             return {"message": "Сначала укажите, за какой период или по какой камере нужен отчёт."}
         message = ("Откройте подготовку отправки, чтобы выбрать контакт и посмотреть PDF."
                    if plan.action == "share_report" else "Отчёт использует фильтры предыдущего поиска.")
-        return {"message": message, "pdf": scope, "share_only": plan.action == "share_report"}
+        return {"message": message, "pdf": scope, "report_scope": scope, "share_only": plan.action == "share_report"}
     if plan.reference == "event":
         if context.event is None or plan.action != "card":
             return {"message": "Уточните номер карточки события."}
@@ -792,7 +800,15 @@ def assistant_execute(plan, user, context):
                                            q=camera_id or plan.camera_query or "")
         items = [assistant_camera(row)
                  for row in inventory["items"] if not camera_id or row["id"] == camera_id]
-        return {**result, "message": "Камеры по запросу." if items else "Камер по запросу нет.",
+        message = "Камеры по запросу." if items else "Камер по запросу нет."
+        if plan.camera_detail == "last_online" and len(items) == 1:
+            last_online = items[0]["last_online_t"]
+            if last_online is None:
+                message = f"Для камеры {camera_id or items[0]['id']} нет подтверждённого времени последней связи."
+            else:
+                moment = datetime.fromtimestamp(last_online, assistant.LOCAL_ZONE).strftime("%d.%m.%Y в %H:%M:%S")
+                message = f"Камера {camera_id or items[0]['id']} последний раз была в сети {moment} (UTC+5)."
+        return {**result, "message": message,
                 "section": "cameras", "cameras": items,
                 "more": not camera_id and inventory["total"] > len(items)}
 
@@ -838,7 +854,7 @@ def assistant_execute(plan, user, context):
         where += " AND " + HUMAN_CONFIRMED_SQL
     total = db.query(f"SELECT COUNT(*) AS count FROM violations WHERE {where}", params)[0]["count"]
     return {**result, "message": f"Событий по этим условиям: {total}.",
-            "report_scope": {"kind": "violations", "period": plan.period, "from_t": start, "to_t": end,
+            "search_scope": {"kind": "violations", "period": plan.period, "from_t": start, "to_t": end,
                              "camera_id": camera_id, "status": plan.event_status, "confirmed_only": plan.confirmed_only},
             "events": [assistant_event(row) for row in page["items"]], "more": page["next_before"] is not None}
 
@@ -857,7 +873,8 @@ def assistant_camera(row):
         state = "unknown"
     return {"id": row["id"], "address": row["address"], "state": state,
             "reason": health["reason_text"] if state != "healthy" else "",
-            "last_frame_t": worker.get("last_frame_received_at") or health.get("last_healthy_t"),
+            "last_frame_t": worker.get("last_frame_received_at"),
+            "last_online_t": health.get("last_healthy_t"),
             "outage_t": health["unhealthy_since"] if state == "offline" else None,
             "analysis": phone.get("analysis_state"), "last_analysis_t": worker.get("last_analyzed_at"),
             "on_map": row.get("latitude") is not None and row.get("longitude") is not None}

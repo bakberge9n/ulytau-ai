@@ -354,6 +354,15 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     with page.expect_download() as outage_report:
                         latest.get_by_role("button", name="Скачать PDF о сбоях").click()
                     assert outage_report.value.suggested_filename == "camera-incidents.pdf"
+                    page.locator("#assistantQuestion").fill("Были по ней нарушения вчера?")
+                    with page.expect_response(lambda r: r.url.endswith("/api/assistant") and r.request.method == "POST") as search:
+                        page.locator("#assistantSend").click()
+                    assert search.value.json()["search_scope"]["camera_id"] == "CAM-02"
+                    page.locator("#assistantQuestion").fill("Сделай по ним PDF")
+                    page.locator("#assistantSend").click()
+                    with page.expect_download() as violations_report:
+                        latest.get_by_role("button", name="Скачать PDF", exact=True).click()
+                    assert violations_report.value.suggested_filename == "violations.pdf"
                     page.locator("#assistantNew").click()
                     expect(page.locator("#assistantHistory article")).to_have_count(0)
                     checks.append("assistant_contextual_camera_diagnostics_and_outage_pdf")

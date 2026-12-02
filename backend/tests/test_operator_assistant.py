@@ -190,6 +190,55 @@ def test_local_model_handles_an_unrecognized_phrase_without_cloud(monkeypatch, t
         assert ask(client, operator, question, use_model=True).status_code == 503
 
 
+def test_five_turns_keep_second_displayed_camera_and_export_same_search(app_state, monkeypatch):
+    now = time.time()
+    cameras = app_state.settings["cameras"]
+    for camera, camera_id in zip(cameras, ("CAM-02", "CAM-07")):
+        camera.update(id=camera_id, monitoring_enabled=True, latitude=47.9, longitude=67.5)
+    app_state.config_path.write_text(json.dumps(app_state.settings), encoding="utf-8")
+    start, end = assistant.period_bounds("yesterday")
+    rendered = []
+    actual_pdf = reports.pdf
+
+    def capture(table, rows, filters):
+        rendered.extend(row["id"] for row in rows)
+        return actual_pdf(table, rows, filters)
+
+    monkeypatch.setattr(reports, "pdf", capture)
+    with TestClient(app) as client:
+        operator = login(client)
+        db.insert("service_heartbeats", {"name": "monitor", "updated_t": now, "state": "running"})
+        for camera in cameras:
+            db.insert("camera_health", {"camera_id": camera["id"], "state": "offline", "first_seen_t": now - 180,
+                       "last_healthy_t": now - 75, "unhealthy_since": now - 60,
+                       "reason": "stream_interrupted", "updated_t": now})
+        other = violation_row(camera_id="CAM-02", detected_t=start + 1)
+        event = violation_row(camera_id="CAM-07", detected_t=start + 1)
+        violation_row(camera_id="CAM-07", detected_t=end)
+
+        fleet = ask(client, operator, "Какие камеры у нас сейчас не работают?").json()
+        assert [camera["id"] for camera in fleet["cameras"]] == ["CAM-02", "CAM-07"]
+        key = fleet["dialogue"]
+        older_pdf = ask(client, operator, "PDF по камере CAM-02", dialogue=key).json()["pdf"]
+        assert older_pdf["camera_id"] == "CAM-02"
+        fleet = ask(client, operator, "Какие камеры у нас сейчас не работают?", dialogue=key).json()
+        camera = ask(client, operator, "А когда вторая последний раз была в сети?", dialogue=key).json()
+        selected, = camera.get("cameras", [])
+        assert selected["id"] == "CAM-07" and selected["last_online_t"] == now - 75
+        mapped = ask(client, operator, "Покажи её на карте.", dialogue=key).json()
+        assert (mapped["section"], mapped["camera_id"]) == ("map", "CAM-07")
+        search = ask(client, operator, "Были по ней нарушения вчера?", dialogue=key).json()
+        assert [row["id"] for row in search["events"]] == [event]
+        pdf = ask(client, operator, "Сделай по ним PDF.", dialogue=key).json()["pdf"]
+        assert (pdf["camera_id"], pdf["from_t"], pdf["to_t"]) == ("CAM-07", start, end)
+        sharing = ask(client, operator, "Отправь его в Telegram", dialogue=key).json()
+        assert sharing["share_only"] and sharing["pdf"] == pdf
+        exported = client.get("/api/reports/violations.pdf", params=pdf, headers=operator)
+        assert exported.status_code == 200 and exported.content.startswith(b"%PDF-")
+        assert rendered == [event] and other not in rendered
+        assert db.query("SELECT id FROM notification_jobs") == []
+
+
 def test_periods_use_kazakhstan_midnight():
     now = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)
     start, end = assistant.period_bounds("today", now)
