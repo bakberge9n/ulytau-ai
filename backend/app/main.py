@@ -643,6 +643,11 @@ def prepare_telegram_report(payload: TelegramReportIn, user=Depends(require_oper
 
 @app.get("/api/assistant")
 def assistant_status(user=Depends(require_user)):
+    try:
+        if assistant.local_model_config():
+            return {"model_available": True, "local_model": True}
+    except assistant.ProviderUnavailable:
+        return {"model_available": False}
     return {"model_available": assistant.provider_config() is not None}
 
 
@@ -677,10 +682,14 @@ def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
     dialogue, context = assistant.dialogue_context(actor, payload.dialogue)
     plans = assistant.local_steps(payload.question)
     mode = "local"
-    if not plans and payload.use_model:
+    if not plans:
         try:
-            plans = assistant.provider_plan(payload.question, actor, context)
-            mode = "openai"
+            if assistant.local_model_config():
+                plans = assistant.local_model_plan(payload.question, context)
+                mode = "local_model"
+            elif payload.use_model:
+                plans = assistant.provider_plan(payload.question, actor, context)
+                mode = "openai"
         except assistant.ProviderUnavailable:
             raise HTTPException(503, "Модель недоступна. Попробуйте одну из быстрых команд.") from None
         except assistant.ProviderLimit:

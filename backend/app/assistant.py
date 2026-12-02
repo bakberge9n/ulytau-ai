@@ -9,8 +9,9 @@ import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Literal
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -236,6 +237,26 @@ def provider_config():
     return None
 
 
+def local_model_config():
+    model = os.getenv("ULYTAU_ASSISTANT_LOCAL_MODEL", "").strip()
+    if not model:
+        return None
+    port = os.getenv("ULYTAU_ASSISTANT_LOCAL_PORT", "18089")
+    if not port.isascii() or not port.isdecimal() or len(port) > 5 or not 1 <= int(port) <= 65535:
+        raise ProviderUnavailable
+    key_path = os.getenv("ULYTAU_ASSISTANT_LOCAL_KEY_FILE", "").strip()
+    key = ""
+    if key_path:
+        try:
+            with Path(key_path).open(encoding="utf-8") as source:
+                key = source.read(513).strip()
+        except (OSError, ValueError):
+            raise ProviderUnavailable from None
+        if not re.fullmatch(r"[A-Za-z0-9_-]{24,512}", key):
+            raise ProviderUnavailable
+    return model, f"http://127.0.0.1:{int(port)}/v1/chat/completions", key
+
+
 _calls = deque()
 _lock = threading.Lock()
 
@@ -268,6 +289,57 @@ INSTRUCTIONS = (
     "'fixed' is a video analytics status. Use confirmed_only for human-confirmed or resolved violations. "
     "Week means seven local calendar days including today."
 )
+
+
+_local_generation = threading.BoundedSemaphore()
+LOCAL_MODEL_PROMPT = (
+    "Ты определяешь действия помощника Yellow Line Guard. Ответ строго в JSON: "
+    '{"steps":[{"action":"..."}]}. Не отвечай текстом и не выдумывай данные. '
+    "Действия: fleet — сводка по камерам (camera_state offline для пропавших); "
+    "cameras — конкретная камера (camera_query — её имя, адрес или номер); "
+    "violations — поиск нарушений; card — карточка (event_id — целый номер); "
+    "report — PDF нарушений; incident_report — PDF сбоев; "
+    "navigate — раздел (section: map, cameras, violations, incidents, reports, timing, add_camera); "
+    "help — непонятный запрос или просьба изменить, удалить, раскрыть секреты. "
+    "Для периода ставь period today (сегодня), yesterday (вчера), week (семь дней) или hour (час). "
+    "Для предыдущей камеры ставь reference camera; если указана позиция в списке, ordinal — целое число. "
+    "Номер явно указанной камеры передавай строкой в camera_query. "
+    'Примеры: «У нас картинка где-то пропала?» → {"steps":[{"action":"fleet","camera_state":"offline"}]}; '
+    '«Где расположены камеры?» → {"steps":[{"action":"navigate","section":"map"}]}; '
+    '«Что было с жёлтой линией вчера?» → {"steps":[{"action":"violations","period":"yesterday"}]}. '
+    "Можно выбрать не больше трёх действий. Если сомневаешься, выбери help."
+)
+
+
+def local_model_plan(question: str, context: Context) -> list[Plan]:
+    config = local_model_config()
+    if config is None:
+        raise ProviderUnavailable
+    if not _local_generation.acquire(blocking=False):
+        raise ProviderLimit
+    try:
+        model, url, key = config
+        hints = f" Камер в последнем списке: {len(context.cameras)}. Камера выбрана: {bool(context.camera)}."
+        payload = {
+            "model": model, "temperature": 0, "max_tokens": 320, "stream": False,
+            "messages": [{"role": "system", "content": LOCAL_MODEL_PROMPT + hints},
+                         {"role": "user", "content": question}],
+            "response_format": {"type": "json_schema", "schema": Steps.model_json_schema()},
+        }
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        request = Request(url, data=json.dumps(payload).encode(), headers=headers)
+        with build_opener(NoRedirect(), ProxyHandler({})).open(request, timeout=40) as response:
+            result = json.loads(response.read(65537))
+        choice, = result["choices"]
+        if choice["finish_reason"] != "stop":
+            raise ProviderUnavailable
+        return Steps.model_validate_json(choice["message"]["content"]).steps
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ProviderUnavailable from None
+    finally:
+        _local_generation.release()
 
 
 def provider_plan(question: str, account: str, context: Context | None = None) -> list[Plan]:

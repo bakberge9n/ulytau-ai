@@ -260,6 +260,30 @@ Pages содержит инструкцию, не обрабатывает ви�
 запись в минуту, 12 вызовов в минуту и 100 за 24 часа суммарно. Для
 нескольких процессов учитывайте лимит проекта API отдельно.
 
+### Модель на том же компьютере
+
+Помощник может разбирать свободные формулировки через
+[llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+на Windows. В тестовом запуске использовалась
+[Qwen2.5-1.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF)
+на CPU. Запросы к модели идут через loopback. Доступ к системным данным,
+правила и подтверждение внешних действий обрабатывает backend приложения.
+
+Для повторного запуска с установленными в `data/local-assistant` файлами
+создайте локальный случайный ключ в `data/local-assistant/server.key`
+и запустите модель из корня проекта отдельным процессом:
+
+```powershell
+.\data\local-assistant\b12930\llama-server.exe --model data/local-assistant/qwen2.5-1.5b-instruct-q4_k_m.gguf --alias ylg-qwen --host 127.0.0.1 --port 18089 --ctx-size 3072 --parallel 1 --threads 4 --n-gpu-layers 0 --no-ui --api-key-file data/local-assistant/server.key --cors-origins http://127.0.0.1 --no-cors-credentials
+```
+
+В закрытом окружении API задайте `ULYTAU_ASSISTANT_LOCAL_MODEL=ylg-qwen`,
+`ULYTAU_ASSISTANT_LOCAL_PORT=18089` и
+`ULYTAU_ASSISTANT_LOCAL_KEY_FILE` с абсолютным путём к тому же файлу ключа.
+Перезапустите API. Если настроена локальная модель, она получает запросы,
+которые не разобрал встроенный маршрутизатор. При ошибке локальной модели
+приложение сообщает о сбое без переключения на облачный провайдер.
+
 ### PDF карточки в Telegram
 
 Оператор или администратор открывает карточку в помощнике, выбирает

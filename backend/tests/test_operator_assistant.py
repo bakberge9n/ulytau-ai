@@ -152,6 +152,44 @@ def test_event_follow_up_and_partial_success_keep_real_result():
         assert combined["steps"][1] == {"message": "Только для администратора"}
 
 
+def test_local_model_handles_an_unrecognized_phrase_without_cloud(monkeypatch, tmp_path):
+    key_file = tmp_path / "model.key"
+    key_file.write_text("synthetic-local-key-abcdefghijkl", encoding="ascii")
+    monkeypatch.setenv("ULYTAU_ASSISTANT_LOCAL_MODEL", "fixture-model")
+    monkeypatch.setenv("ULYTAU_ASSISTANT_LOCAL_PORT", "18089")
+    monkeypatch.setenv("ULYTAU_ASSISTANT_LOCAL_KEY_FILE", str(key_file))
+    question = "Мне бы взглянуть, где стоят точки наблюдения."
+    assert not assistant.local_steps(question)
+    calls = []
+
+    def no_cloud(*args):
+        raise AssertionError("The local assistant must never fall back to the cloud")
+
+    class LocalProvider:
+        def open(self, request, timeout):
+            assert request.full_url == "http://127.0.0.1:18089/v1/chat/completions"
+            assert request.get_header("Authorization") == "Bearer synthetic-local-key-abcdefghijkl"
+            body = json.loads(request.data)
+            assert body["messages"][-1]["content"] == question
+            assert body["response_format"]["type"] == "json_schema"
+            calls.append(request)
+            if len(calls) > 1:
+                raise OSError("local server unavailable")
+            content = json.dumps({"steps": [{"action": "navigate", "section": "map"}]})
+            return BytesIO(json.dumps({"choices": [{"finish_reason": "stop",
+                                                   "message": {"content": content}}]}).encode())
+
+    monkeypatch.setattr(assistant, "provider_plan", no_cloud)
+    monkeypatch.setattr(assistant, "build_opener", lambda *_: LocalProvider())
+    with TestClient(app) as client:
+        operator = login(client)
+        assert client.get("/api/assistant", headers=operator).json()["local_model"]
+        assert ask(client, {}, question).status_code == 401
+        result = ask(client, operator, question).json()
+        assert result["mode"] == "local_model" and result["section"] == "map"
+        assert ask(client, operator, question, use_model=True).status_code == 503
+
+
 def test_periods_use_kazakhstan_midnight():
     now = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)
     start, end = assistant.period_bounds("today", now)

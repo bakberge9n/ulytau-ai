@@ -31,6 +31,7 @@
         <label id="assistantModelOption" hidden><input type="checkbox" id="assistantModel"> Разрешить отправить текст запроса в OpenAI, если локальные команды его не распознают</label>
       </form>
       <p id="assistantStatus" class="muted small" role="status"></p>
+      <p id="assistantLocalModel" class="muted small" hidden>Свободные формулировки обрабатывает локальная модель.</p>
       <p id="assistantError" class="error-box" role="alert" hidden></p>
     </div>`;
   document.querySelector('.tabs').after(panel);
@@ -248,6 +249,7 @@
     turn.append(node('h3', question));
     for (const step of data.steps || [data]) renderStep(turn, step);
     if (data.mode === 'openai') turn.append(node('p', 'Запрос распознан моделью OpenAI', 'muted small'));
+    if (data.mode === 'local_model') turn.append(node('p', 'Запрос распознан локальной моделью', 'muted small'));
     const history = $('assistantHistory');
     if (history.childElementCount >= 12) history.firstElementChild.remove();
     history.append(turn);
@@ -264,7 +266,7 @@
     const useModel = !$('assistantModelOption').hidden && $('assistantModel').checked;
     $('assistantModel').checked = false;
     try {
-      const data = await jsonRequest('/api/assistant', {method: 'POST', signal: controller.signal,
+      const data = await jsonRequest('/api/assistant', {method: 'POST', signal: controller.signal, timeoutMs: 45000,
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question, use_model: useModel, dialogue})});
       if (pending !== controller) return;
       dialogue = data.dialogue || null;
@@ -291,7 +293,10 @@
     const controller = new AbortController();
     availability = controller;
     jsonRequest('/api/assistant', {signal: controller.signal}).then(data => {
-      if (availability === controller) $('assistantModelOption').hidden = !data.model_available;
+      if (availability === controller) {
+        $('assistantModelOption').hidden = !data.model_available || !!data.local_model;
+        $('assistantLocalModel').hidden = !data.local_model;
+      }
     }).catch(() => {
       if (availability === controller) availability = null;
     });
@@ -330,5 +335,6 @@
     setOpen(false);
     hideOverview();
     $('assistantModelOption').hidden = true;
+    $('assistantLocalModel').hidden = true;
   }};
 })();
