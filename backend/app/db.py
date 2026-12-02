@@ -6,7 +6,7 @@ from pathlib import Path
 _DB_PATH = Path(os.environ.get("ULYTAU_DB",
                Path(__file__).resolve().parents[2] / "data" / "ulytau.db"))
 _local = threading.local()
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 NOTIFICATION_TABLE = """
 CREATE TABLE IF NOT EXISTS notification_jobs(
@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS notification_jobs(
 """
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS revoked_web_sessions (
+  token_digest TEXT PRIMARY KEY,
+  expires_t INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_revoked_web_sessions_expiry ON revoked_web_sessions(expires_t);
 CREATE TABLE IF NOT EXISTS violations(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   plate TEXT, plate_valid INTEGER, conf REAL, gate TEXT,

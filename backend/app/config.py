@@ -193,6 +193,7 @@ def save_public_settings(patch: dict, expected_revision: str | None = None,
             raise SettingsConflict("Настройки изменились в другой сессии. Обновите данные перед сохранением")
         raw = json.loads(original)
         original_ids = {cam['id'] for cam in raw.get('cameras', [])}
+        previous_zones = raw.get("zones", [])
         for section, value in patch.items():
             if section not in PUBLIC_FIELDS:
                 raise ValueError("Unsupported settings section")
@@ -200,7 +201,7 @@ def save_public_settings(patch: dict, expected_revision: str | None = None,
                 existing = {cam["id"]: cam for cam in raw.get("cameras", [])}
                 raw[section] = [dict(existing.get(cam["id"], {}), **cam) for cam in value]
             elif section == "zones":
-                raw[section] = value
+                raw[section] = [{**zone, "polygon": [list(point) for point in zone["polygon"]]} for zone in value]
             else:
                 raw.setdefault(section, {}).update(value)
         camera_ids = {cam["id"] for cam in raw.get("cameras", [])}
@@ -209,6 +210,16 @@ def save_public_settings(patch: dict, expected_revision: str | None = None,
             raise ValueError('ID удалённой камеры нельзя использовать повторно. Задайте новый ID, чтобы сохранить отдельную историю')
         if any(zone["camera_id"] not in camera_ids for zone in raw.get("zones", [])):
             raise ValueError("Зона ссылается на неизвестную камеру")
+        if "zones" in patch:
+            history = raw.setdefault("zone_history", {})
+            current_zones = raw["zones"]
+            for camera_id in sorted(camera_ids):
+                before = [zone for zone in previous_zones if zone["camera_id"] == camera_id]
+                after = [zone for zone in current_zones if zone["camera_id"] == camera_id]
+                if before != after:
+                    entries = history.setdefault(camera_id, [])
+                    entries.append({"saved_t": time.time(), "actor": actor, "zones": before})
+                    del entries[:-10]
         if (os.environ.get("ULYTAU_ENV", "development").strip().lower() == "production"
                 and raw.get("parking", {}).get("accelerated_time_factor", 1) != 1):
             raise ValueError("Ускорение парковочного времени запрещено в рабочем режиме")

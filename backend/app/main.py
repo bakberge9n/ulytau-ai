@@ -80,8 +80,9 @@ async def security_headers(request: Request, call_next):
 def require_user(authorization: str = Header(default="")):
     if not authorization.startswith("Bearer "):
         raise HTTPException(401, "Требуется авторизация")
-    user = auth.decode(authorization[7:].strip())
-    if not user:
+    token = authorization[7:].strip()
+    user = auth.decode(token)
+    if not user or auth.session_revoked(token):
         raise HTTPException(401, "Требуется авторизация")
     return user
 
@@ -350,6 +351,12 @@ def login(data: LoginIn, request: Request):
     if not identity or not claims or claims['role'] != identity['role']:
         raise HTTPException(401, 'Учётная запись изменилась. Войдите снова')
     return {"token": token, "role": identity['role'], "user": identity}
+
+
+@app.post("/api/logout", status_code=204)
+def end_session(authorization: str = Header(default=""), user=Depends(require_user)):
+    auth.revoke_session(authorization[7:].strip(), user["exp"])
+    return Response(status_code=204)
 
 
 def plate_search(q: str) -> str:
@@ -774,8 +781,11 @@ def assistant_execute(plan, user, context):
         return {"message": "Уточните цель запроса. Помощник читает данные и готовит документы. Отправка карточки доступна после отдельного подтверждения."}
     if plan.action == "stop_sharing":
         return {"message": "Эта команда не ставит документы в очередь. Открытый черновик можно закрыть кнопкой «Отмена»."}
-    if plan.action == "share_report":
+    if plan.action in ("share_report", "share_card"):
         require_operator(user)
+    share_card = plan.action == "share_card"
+    if share_card:
+        plan = plan.model_copy(update={"action": "card", "reference": "event"})
     indexed_share = plan.action == "share_report" and plan.reference == "document" and plan.ordinal is not None
     if plan.action == "inspect_report" or indexed_share:
         scope = context.report
@@ -838,11 +848,21 @@ def assistant_execute(plan, user, context):
         plan = plan.model_copy(update={"camera_query": camera})
     result = {"all_cameras": True} if plan.all_cameras else {}
     if plan.action == "navigate":
-        if plan.section in ("timing", "add_camera"):
+        if plan.section in ("timing", "add_camera", "zones", "delete_camera"):
             require_admin(user)
+        if plan.section == "phone_pairing":
+            require_operator(user)
         if not plan.section:
             raise HTTPException(422, "Укажите раздел")
-        if plan.section != "map" or not (plan.camera_query or plan.camera_queries):
+        if plan.section in ("streams", "phone_pairing"):
+            try:
+                if phone_media.settings() is None:
+                    return {"message": "Телефонные камеры на этом стенде выключены."}
+            except phone_media.MediaError as error:
+                raise HTTPException(error.status, str(error)) from None
+        if plan.section == "delete_camera" and not plan.camera_query:
+            return {"message": "Укажите ID камеры. Удаление требует отдельного подтверждения."}
+        if plan.section not in ("map", "streams", "zones", "delete_camera") or not (plan.camera_query or plan.camera_queries):
             return {"message": "Можно перейти к нужному разделу.", "section": plan.section,
                     **({"all_cameras": True} if plan.all_cameras else {})}
 
@@ -875,6 +895,13 @@ def assistant_execute(plan, user, context):
             camera_ids = list(matched)
             result["camera_ids"] = camera_ids
     if plan.action == "navigate":
+        if plan.section in ("streams", "zones", "delete_camera"):
+            if not camera_id:
+                return {"message": "Укажите одну камеру, чтобы открыть её действия."}
+            if plan.section == "streams" and not matched[camera_id].get("phone"):
+                return {**result, "message": "Для этой камеры доступен просмотр кадра в списке камер.", "section": "cameras"}
+            return {**result, "message": "Откройте нужное действие. Изменения требуют подтверждения в интерфейсе.",
+                    "section": plan.section}
         if camera_ids:
             rows = build_camera_inventory(limit=None, camera_ids=camera_ids)["items"]
             choices = [assistant_camera(row) for row in rows]
@@ -943,7 +970,7 @@ def assistant_execute(plan, user, context):
         elif plan.reference == "event":
             message += " Для расчёта длительности в карточке недостаточно наблюдений."
         return {**result, "message": message,
-                "events": [assistant_event(row)], "pdf": {"event_id": vid}}
+                "events": [assistant_event(row)], "pdf": {"event_id": vid}, **({"share_only": True} if share_card else {})}
     if plan.action in ("report", "incident_report", "share_report"):
         if start is None and not filters.has_cameras:
             raise HTTPException(422, "Укажите период или камеру для отчёта")
@@ -1276,6 +1303,18 @@ def get_settings(response: Response, user=Depends(require_user)):
     settings, revision = config.public_settings_snapshot()
     response.headers["ETag"] = f'"{revision}"'
     return settings
+
+
+@app.get("/api/admin/cameras/{camera_id}/zone-history")
+def get_zone_history(camera_id: str, user=Depends(require_admin)):
+    raw = config.raw_settings()
+    if camera_id not in {camera["id"] for camera in raw.get("cameras", [])}:
+        raise HTTPException(404, "Камера не найдена")
+    items = raw.get("zone_history", {}).get(camera_id, [])
+    keys = config.PUBLIC_FIELDS["zones"]
+    return {"items": [{"saved_t": item["saved_t"], "actor": item["actor"],
+                       "zones": [{key: zone[key] for key in keys} for zone in item["zones"]]}
+                      for item in reversed(items)]}
 
 
 @app.put("/api/settings")

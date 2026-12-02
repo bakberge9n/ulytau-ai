@@ -5,7 +5,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from backend.app import assistant, db, reports
+from backend.app import assistant, auth, db, reports
 from backend.app.main import app
 from backend.tests.test_api import login, violation_row
 
@@ -56,6 +56,59 @@ def test_roles_and_no_implicit_provider_call(monkeypatch):
         preview = ask(client, admin, f"Отправь карточку №{event} в Telegram", use_model=True).json()
         assert preview["mode"] == "local" and preview["pdf"]["event_id"] == event
         assert ask(client, operator, "Что тут доступно?").json()["mode"] == "local"
+
+
+def test_camera_tool_choices_use_server_rbac_and_never_mutate_settings(monkeypatch):
+    monkeypatch.setenv("ULYTAU_PHONE_ENABLED", "1")
+    monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://camera.example.test")
+    monkeypatch.setitem(auth.USERS, "inspector", "inspector-test")
+    with TestClient(app) as client:
+        operator = login(client)
+        admin = login(client, "admin")
+        inspector = login(client, "inspector")
+        before = client.get("/api/settings", headers=admin).headers["etag"]
+        assert ask(client, operator, "Открой все потоки").json()["section"] == "streams"
+        assert ask(client, operator, "Дай QR для новой камеры").json()["section"] == "phone_pairing"
+        assert ask(client, inspector, "Дай QR для новой камеры").status_code == 403
+        assert ask(client, operator, "Удали камеру CAM-01").status_code == 403
+        assert ask(client, inspector, "Где поменять жёлтую линию?").status_code == 403
+        assert client.delete("/api/admin/cameras/CAM-01", headers=operator).status_code == 403
+        prepared = ask(client, admin, "Удали камеру CAM-01").json()
+        assert (prepared["section"], prepared["camera_id"]) == ("delete_camera", "CAM-01")
+        assert ask(client, admin, "Где поменять жёлтую линию?").json()["section"] == "zones"
+        assert client.get("/api/settings", headers=admin).headers["etag"] == before
+        event = violation_row()
+        opened = ask(client, operator, f"Карточка №{event}").json()
+        preview = ask(client, operator, "Отправь карточку в Telegram", dialogue=opened["dialogue"]).json()
+        assert preview["share_only"] is True and preview["pdf"] == {"event_id": event}
+        assert ask(client, inspector, "Отправь карточку в Telegram").status_code == 403
+        assert db.query("SELECT id FROM notification_jobs") == []
+
+
+def test_monthly_pdf_bounds_are_fixed_in_local_calendar():
+    now = datetime(2026, 1, 5, 10, tzinfo=assistant.LOCAL_ZONE)
+    for question, expected_period, expected in [
+        ("Сделай PDF за месяц", "month", ((2025, 12, 7), (2026, 1, 6))),
+        ("Сделай отчёт за прошлый месяц", "previous_month", ((2025, 12, 1), (2026, 1, 1))),
+        ("Сделай PDF за текущий месяц", "calendar_month", ((2026, 1, 1), (2026, 2, 1))),
+    ]:
+        plan = assistant.local_plan(question)
+        assert plan.action == "report" and plan.period == expected_period
+        assert assistant.period_bounds(plan.period, now) == tuple(
+            datetime(*date, tzinfo=assistant.LOCAL_ZONE).timestamp() for date in expected
+        )
+
+
+def test_logout_revokes_one_session_for_api_ai_and_reports():
+    with TestClient(app) as client:
+        first, second = login(client), login(client)
+        assert first != second
+        assert client.post("/api/logout", headers=first).status_code == 204
+        assert client.post("/api/logout", headers=first).status_code == 401
+        assert client.get("/api/me", headers=first).status_code == 401
+        assert client.get("/api/reports/violations.pdf", headers=first).status_code == 401
+        assert ask(client, first, "Открой карту").status_code == 401
+        assert client.get("/api/me", headers=second).status_code == 200
 
 
 def test_provider_only_returns_validated_read_only_plans(monkeypatch):

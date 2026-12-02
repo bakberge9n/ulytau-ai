@@ -17,9 +17,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 Action = Literal["help", "navigate", "fleet", "cameras", "violations", "card", "report", "incident_report", "share_report",
-                 "inspect_report", "stop_sharing"]
-Section = Literal["cameras", "map", "violations", "incidents", "reports", "timing", "add_camera"]
-Period = Literal["all", "today", "yesterday", "week", "calendar_week", "previous_week", "hour"]
+                 "inspect_report", "stop_sharing", "share_card"]
+Section = Literal["cameras", "map", "violations", "incidents", "reports", "timing", "add_camera",
+                  "streams", "phone_pairing", "zones", "delete_camera"]
+Period = Literal["all", "today", "yesterday", "week", "calendar_week", "previous_week", "hour", "month",
+                 "calendar_month", "previous_month"]
 LOCAL_ZONE = timezone(timedelta(hours=5))
 MAX_CAMERA_SELECTION = 50
 
@@ -132,6 +134,14 @@ def period_bounds(period: Period, now: datetime | None = None):
         start, end = midnight - timedelta(days=1), midnight
     elif period == "week":
         start, end = midnight - timedelta(days=6), midnight + timedelta(days=1)
+    elif period == "month":
+        start, end = midnight - timedelta(days=29), midnight + timedelta(days=1)
+    elif period in ("calendar_month", "previous_month"):
+        first = midnight.replace(day=1)
+        if period == "previous_month":
+            start, end = (first - timedelta(days=1)).replace(day=1), first
+        else:
+            start, end = first, (first + timedelta(days=32)).replace(day=1)
     elif period in ("calendar_week", "previous_week"):
         monday = midnight - timedelta(days=midnight.weekday())
         start = monday - (timedelta(days=7) if period == "previous_week" else timedelta())
@@ -159,6 +169,14 @@ def local_plan(question: str) -> Plan | None:
     camera_detail = "last_online" if re.search(r"когда.*(?:работал|в сети|на связи)", q) else None
     card_match = re.search(r"(?:№\s*|(?:карточк[аиу]|нарушение)\s+(?:номер\s*)?)([1-9]\d{0,11})\b", q)
     all_cameras = bool(re.search(r"\b(?:все камеры|всех камер(?:ах)?|всем камерам|all cameras)\b", q))
+    if re.fullmatch(r"(?:open (?:the )?map|картаны (?:аш|көрсет))[.!?]?", q):
+        return Plan(action="navigate", section="map")
+    if re.fullmatch(r"(?:show (?:offline cameras|camera outages)|істемейтін камераларды көрсет)[.!?]?", q):
+        return Plan(action="fleet", camera_state="offline")
+    if re.fullmatch(r"(?:open all streams|барлық трансляцияны аш)[.!?]?", q):
+        return Plan(action="navigate", section="streams", all_cameras=True)
+    if re.fullmatch(r"(?:pdf for (?:the )?last month|соңғы айдың есебін pdf қыл)[.!?]?", q):
+        return Plan(action="report", period="month")
     if re.fullmatch(r"(?:а\s+)?теперь\s+(?:сделай\s+)?по всем(?: камерам)?[.!?]?", q):
         return Plan(action="report", reference="rescope_report", all_cameras=True)
     if len(ordinals) == 1 and re.fullmatch(
@@ -167,6 +185,15 @@ def local_plan(question: str) -> Plan | None:
         return Plan(action="report", reference="rescope_report", ordinal=ordinal)
     if re.fullmatch(r"(?:стоп[,\s]+)?не отправляй[.!?]?", q):
         return Plan(action="stop_sharing")
+    if re.fullmatch(r"(?:отправь|скинь) (?:эту )?карточку (?:в )?(?:telegram|телеграм|телегу)[.!?]?", q):
+        return Plan(action="share_card", reference="event")
+    if re.fullmatch(r"(?:открой|покажи|запусти) (?:сетку |все )?(?:потоки|трансляции)[.!?]?", q):
+        return Plan(action="navigate", section="streams", all_cameras=True)
+    if re.fullmatch(r"(?:дай|выдай|создай|покажи) qr(?:[- ]код)? (?:для )?(?:новой )?камеры[.!?]?", q):
+        return Plan(action="navigate", section="phone_pairing")
+    delete_camera = re.fullmatch(r"(?:удали|подготовь удаление) камер[уы](?:\s+((?:cam|phone)-[a-z0-9_-]{1,58}|\d{1,12}))?[.!?]?", q)
+    if delete_camera:
+        return Plan(action="navigate", section="delete_camera", camera_query=delete_camera[1])
     if ordinal and re.fullmatch(r"(?:отправь|скинь) \S+(?: (?:отч[её]т|pdf))?[.!?]?", q):
         return Plan(action="share_report", reference="document", ordinal=ordinal)
     if (ordinal and re.fullmatch(r"(?:открой|покажи) \S+ (?:отч[её]т|pdf)[.!?]?", q)
@@ -195,6 +222,7 @@ def local_plan(question: str) -> Plan | None:
         return Plan(action="help")
     if re.search(r"настро|куда зайти|поменять|где", q) and re.search(r"стоян|порог|фиксац", q):
         return Plan(action="navigate", section="timing")
+    wants_zones = re.search(r"настро|измен|поменя|редактор", q) and re.search(r"ж[её]лт.{0,4} лини|(?:границ|редактор).*зон", q)
     if re.search(r"добав(ить|ь) (?:новую )?камер", q):
         return Plan(action="navigate", section="add_camera")
     wants_map = re.search(r"\bкарт[ауеы]\b|\bгде\s+(?:стоят|расположены|находятся)\s+(?:камеры|точки наблюдения)\b", q)
@@ -213,6 +241,9 @@ def local_plan(question: str) -> Plan | None:
     period = "all"
     for pattern, value in ((r"\b(?:эту неделю|этой неделе|текущую неделю|текущей неделе)\b", "calendar_week"),
                            (r"\b(?:прошлую неделю|прошлой неделе)\b", "previous_week"),
+                           (r"\b(?:прошлый месяц|прошлом месяце)\b", "previous_month"),
+                           (r"\b(?:этот месяц|этом месяце|текущий месяц)\b", "calendar_month"),
+                           (r"\bза\s+(?:последний\s+)?месяц\b", "month"),
                            (r"сегодня|бүгін", "today"), (r"вчера", "yesterday"),
                            (r"недел", "week"), (r"последний час", "hour")):
         if re.search(pattern, q):
@@ -243,7 +274,8 @@ def local_plan(question: str) -> Plan | None:
     selection = {"camera_query": camera_query, "camera_queries": camera_queries if len(camera_queries) > 1 else [],
                  "all_cameras": all_cameras}
     selected = bool(camera_query or camera_queries or all_cameras)
-    if re.search(r"\d|(?:cam|phone)-|позавчера|месяц|\bгод\b|\bс\s+\S+\s+по\b", remainder):
+    if (re.search(r"\d|(?:cam|phone)-|позавчера|\bгод\b|\bс\s+\S+\s+по\b", remainder)
+            or "месяц" in remainder and period not in ("month", "calendar_month", "previous_month")):
         return Plan(action="help") if telegram_report or selected else None
     if period == "all" and re.search(r"\bза\s+\S", remainder):
         return Plan(action="help") if telegram_report else None
@@ -251,6 +283,10 @@ def local_plan(question: str) -> Plan | None:
     statuses = {"зафиксирован": "fixed", "обнаружен": "detected", "на проверке": "review",
                 "устран[её]н": "cured", "отклон[её]н": "dismissed"}
     status = next((value for pattern, value in statuses.items() if re.search(pattern, q)), "")
+    if wants_zones:
+        return Plan(action="navigate", section="zones", **selection)
+    if selected and re.search(r"^(?:открой|покажи)\s+(?:поток|видео|трансляцию)\b", q):
+        return Plan(action="navigate", section="streams", **selection)
     if wants_map:
         return Plan(action="navigate", section="map", **selection,
                     reference=camera_ref if not selected else None, ordinal=ordinal)

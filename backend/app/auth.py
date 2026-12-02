@@ -7,6 +7,7 @@ import hmac
 import json
 import math
 import os
+import secrets
 import threading
 import time
 from collections import deque
@@ -102,7 +103,25 @@ def issue_token(username: str, *, password: str | None = None) -> str:
             raise ValueError("Credentials changed")
     now = int(time.time())
     return _sign({"sub": user["username"], "uid": user["id"], "role": user["role"], "iat": now,
-                  "exp": now + SESSION_SECONDS, "ver": user["session_version"]})
+                  "exp": now + SESSION_SECONDS, "ver": user["session_version"], "nonce": secrets.token_urlsafe(18)})
+
+
+def session_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+def session_revoked(token: str) -> bool:
+    from . import db
+    return db.conn().execute("SELECT 1 FROM revoked_web_sessions WHERE token_digest=?",
+                             (session_digest(token),)).fetchone() is not None
+
+
+def revoke_session(token: str, expires_t: int) -> None:
+    from . import db
+    with db.conn() as connection:
+        connection.execute("DELETE FROM revoked_web_sessions WHERE expires_t <= ?", (int(time.time()),))
+        connection.execute("INSERT OR IGNORE INTO revoked_web_sessions(token_digest,expires_t) VALUES(?,?)",
+                           (session_digest(token), expires_t))
 
 
 def verify(username: str, password: str) -> bool:
