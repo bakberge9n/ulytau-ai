@@ -122,3 +122,44 @@ def test_compound_violations_report_uses_search_scope_and_explicit_confirmation(
         assert client.post(draft + "/confirm", headers=headers).json() == {"status": "pending"}
         assert outbox.process_due() == 1 and len(calls) == 1
         assert b'filename="violations.pdf"' in calls[0].data and pdf in calls[0].data
+
+
+def test_weekly_telegram_request_prepares_this_calendar_week_without_enqueuing(app_state, monkeypatch):
+    from datetime import datetime, timedelta
+    from backend.app import assistant, reports
+
+    setup_route(app_state)
+    now = datetime(2026, 12, 3, 8, tzinfo=assistant.LOCAL_ZONE)
+    monday = datetime(2026, 11, 30, tzinfo=assistant.LOCAL_ZONE)
+    period_bounds = assistant.period_bounds
+    monkeypatch.setattr(assistant, "period_bounds", lambda period: period_bounds(period, now))
+    rendered = []
+    render_pdf = reports.pdf
+
+    def capture(table, rows, filters):
+        rendered.extend(row["id"] for row in rows)
+        return render_pdf(table, rows, filters)
+
+    monkeypatch.setattr(reports, "pdf", capture)
+    with TestClient(app) as client:
+        operator = login(client)
+        before = (monday - timedelta(seconds=1)).timestamp()
+        violation_row(detected_t=before)
+        event = violation_row(detected_t=monday.timestamp())
+        violation_row(detected_t=(monday + timedelta(days=7)).timestamp())
+        ask = "/api/assistant"
+        question = "скинь в телеграм все нарушения за эту неделю"
+        result = client.post(ask, headers=operator, json={"question": question}).json()
+        assert result["pdf"]["period"] == "calendar_week"
+        assert result["pdf"]["from_t"] == monday.timestamp()
+        assert result["pdf"]["to_t"] == (monday + timedelta(days=7)).timestamp()
+        payload = {key: value for key, value in result["pdf"].items() if key != "period"}
+        prepared = client.post(BASE + "/reports", headers=operator, json={**payload, "recipient_id": "saved"})
+        assert prepared.status_code == 201
+        path = BASE + "/drafts/" + prepared.json()["reference"]
+        assert client.get(path + "/document.pdf", headers=operator).content.startswith(b"%PDF-")
+        assert rendered == [event]
+        assert db.query("SELECT id FROM notification_jobs") == []
+        unsupported = client.post(ask, headers=operator, json={
+            "question": "скинь в телеграм нарушения за 12 ноября", "use_model": True})
+        assert unsupported.status_code == 200 and "pdf" not in unsupported.json()

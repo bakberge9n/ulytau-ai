@@ -719,11 +719,11 @@ def reset_assistant_dialogue(key: str, user=Depends(require_user)):
 def assistant_execute(plan, user, context):
     if plan.action == "help":
         return {"message": "Уточните цель запроса. Помощник читает данные и готовит документы. Отправка карточки доступна после отдельного подтверждения."}
-    if plan.action == "share_report" or plan.reference == "report":
+    if plan.action == "share_report":
+        require_operator(user)
+    if plan.reference == "report":
         if plan.action not in ("report", "share_report"):
             return {"message": "Уточните действие с отчётом."}
-        if plan.action == "share_report":
-            require_operator(user)
         scope = context.report
         if not scope or (not scope["camera_id"] and scope["from_t"] is None):
             return {"message": "Сначала укажите, за какой период или по какой камере нужен отчёт."}
@@ -816,14 +816,16 @@ def assistant_execute(plan, user, context):
             message += " Для расчёта длительности в карточке недостаточно наблюдений."
         return {**result, "message": message,
                 "events": [assistant_event(row)], "pdf": {"event_id": vid}}
-    if plan.action in ("report", "incident_report"):
+    if plan.action in ("report", "incident_report", "share_report"):
         if start is None and not camera_id:
             raise HTTPException(422, "Укажите период или камеру для отчёта")
         incidents = plan.action == "incident_report"
         scope = {"kind": "incidents" if incidents else "violations", "period": plan.period, "from_t": start, "to_t": end,
                  "camera_id": camera_id, "status": "" if incidents else plan.event_status,
                  "confirmed_only": False if incidents else plan.confirmed_only}
-        return {**result, "message": "PDF будет сформирован по выбранным фильтрам при скачивании.",
+        message = ("Проверьте период. Затем выберите сохранённого получателя и откройте PDF для подтверждения отправки."
+                   if plan.action == "share_report" else "PDF будет сформирован по выбранным фильтрам при скачивании.")
+        return {**result, "message": message,
                 "pdf": scope, "report_scope": scope}
 
     page = journal_page("violations", "detected_t", filters, "", plan.event_status, 8, None,

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Action = Literal["help", "navigate", "fleet", "cameras", "violations", "card", "report", "incident_report", "share_report"]
 Section = Literal["cameras", "map", "violations", "incidents", "reports", "timing", "add_camera"]
-Period = Literal["all", "today", "yesterday", "week", "hour"]
+Period = Literal["all", "today", "yesterday", "week", "calendar_week", "previous_week", "hour"]
 LOCAL_ZONE = timezone(timedelta(hours=5))
 
 
@@ -115,6 +115,10 @@ def period_bounds(period: Period, now: datetime | None = None):
         start, end = midnight - timedelta(days=1), midnight
     elif period == "week":
         start, end = midnight - timedelta(days=6), midnight + timedelta(days=1)
+    elif period in ("calendar_week", "previous_week"):
+        monday = midnight - timedelta(days=midnight.weekday())
+        start = monday - (timedelta(days=7) if period == "previous_week" else timedelta())
+        end = start + timedelta(days=7)
     elif period == "hour":
         start, end = now - timedelta(hours=1), now
     else:
@@ -133,6 +137,7 @@ def local_plan(question: str) -> Plan | None:
     ordinal = next((n for n, pattern in enumerate(ORDINALS, 1) if re.search(r"\b" + pattern + r"\b", q)), None)
     camera_ref = "camera" if ordinal or re.search(r"\b(?:е[её]|она|той камере|по ней)\b", q) else None
     card_match = re.search(r"(?:№\s*|(?:карточк[аиу]|нарушение)\s+(?:номер\s*)?)([1-9]\d{0,11})\b", q)
+    telegram_report = False
     if re.search(r"отправ|подготов|скинь", q) and re.search(r"telegram|телеграм|телег[уа]", q):
         if not re.search(r"отч[её]т|вс[её]|или|№\s*\d+.*№", q):
             if card_match:
@@ -144,9 +149,12 @@ def local_plan(question: str) -> Plan | None:
             if "карточк" in q and camera_ref:
                 return Plan(action="card", reference="event")
         if re.search(r"отч[её]т|отправк|pdf", q) and not re.search(r"сегодня|вчера|\bза\b|камер|\d", q):
-            return Plan(action="share_report", reference="report")
+            if not re.search(r"недел|час", q):
+                return Plan(action="share_report", reference="report")
+        telegram_report = bool(re.search(r"\bнарушен|\bpdf\b|отч[её]т", q)) and not re.search(r"карточк|или|сбо[ийя]|отключени|обрыв|просто[ийя]", q)
     # Local commands with unsupported filters must not silently broaden a PDF.
-    if re.search(r"отправ|telegram|телеграм|удали|подтверди|отклони|по номеру|штрафуй|исправь|\bshell\b|\bcmd\b|секрет|токен|поставь лимит", q):
+    if (re.search(r"удали|подтверди\b|отклони\b|по номеру|штрафуй|исправь|\bshell\b|\bcmd\b|секрет|токен|поставь лимит", q)
+            or not telegram_report and re.search(r"отправ|telegram|телеграм", q)):
         return Plan(action="help")
     if re.search(r"настро|куда зайти|поменять|где", q) and re.search(r"стоян|порог|фиксац", q):
         return Plan(action="navigate", section="timing")
@@ -166,7 +174,9 @@ def local_plan(question: str) -> Plan | None:
         return Plan(action="card", reference="event")
 
     period = "all"
-    for pattern, value in ((r"сегодня|бүгін", "today"), (r"вчера", "yesterday"),
+    for pattern, value in ((r"\b(?:эту неделю|этой неделе|текущую неделю|текущей неделе)\b", "calendar_week"),
+                           (r"\b(?:прошлую неделю|прошлой неделе)\b", "previous_week"),
+                           (r"сегодня|бүгін", "today"), (r"вчера", "yesterday"),
                            (r"недел", "week"), (r"последний час", "hour")):
         if re.search(pattern, q):
             period = value
@@ -177,13 +187,19 @@ def local_plan(question: str) -> Plan | None:
     camera_query = camera[1].strip() if camera else None
     remainder = q[:camera.start()] + q[camera.end():] if camera else q
     if re.search(r"\d|позавчера|месяц|\bгод\b|\bс\s+\S+\s+по\b", remainder):
-        return None
+        return Plan(action="help") if telegram_report else None
     if period == "all" and re.search(r"\bза\s+\S", remainder):
-        return None
+        return Plan(action="help") if telegram_report else None
     confirmed_only = bool(re.search(r"подтвержд[её]н", q))
     statuses = {"зафиксирован": "fixed", "обнаружен": "detected", "на проверке": "review",
                 "устран[её]н": "cured", "отклон[её]н": "dismissed"}
     status = next((value for pattern, value in statuses.items() if re.search(pattern, q)), "")
+    if telegram_report:
+        if period == "all" and not camera_query and not camera_ref:
+            return Plan(action="help")
+        return Plan(action="share_report", period=period, camera_query=camera_query,
+                    reference=camera_ref if not camera_query else None, ordinal=ordinal,
+                    event_status=status, confirmed_only=confirmed_only)
     if re.search(r"\bpdf\b|отч[её]т|сводк", q):
         if period == "all" and not camera_query and not camera_ref:
             if re.fullmatch(r"(?:сделай|подготовь|скачай) pdf[.!?]?", q):
