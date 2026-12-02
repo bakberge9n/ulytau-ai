@@ -202,7 +202,8 @@
     }
     for (const event of data.events || []) {
       const time = Number.isFinite(event.detected_t) ? ' · ' + date.format(event.detected_t * 1000) : '';
-      turn.append(action(`№${event.id} · ${statuses[event.status] || 'Статус неизвестен'} · ${event.camera_id || 'Камера неизвестна'}${time}`,
+      const plate = event.plate ? ' · ' + event.plate + (event.plate_valid === 1 ? '' : ' (OCR, требует проверки)') : '';
+      turn.append(action(`№${event.id}${plate} · ${statuses[event.status] || 'Статус неизвестен'} · ${event.camera_id || 'Камера неизвестна'}${time}`,
         () => openEvent(event.id)));
     }
     for (const camera of data.cameras || []) {

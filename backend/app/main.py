@@ -692,7 +692,7 @@ def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
 
 
 def assistant_event(row):
-    return {key: row.get(key) for key in ("id", "camera_id", "status", "detected_t", "fixed_t")}
+    return {key: row.get(key) for key in ("id", "camera_id", "status", "detected_t", "fixed_t", "plate", "plate_valid")}
 
 
 @app.get("/api/system")

@@ -113,6 +113,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     # The next polling cycle must discover real database rows without a button click.
                     expect(page.locator("#journalBody tr[data-record-id]")).to_have_count(2, timeout=12000)
                     checks.append("polling_reads_inserted_database_records")
+                    expect(page.locator('#journalBody tr[data-record-id="2"] .plate')).to_have_text("689 BAK 99")
                     expect(page.locator('#journalBody tr[data-record-id="2"]')).to_contain_text("Не подтверждён")
                     expect(page.locator("#cameraAnalytics")).to_contain_text("CAM-01")
                     expect(page.locator("#violationAlertList button")).to_have_count(1)

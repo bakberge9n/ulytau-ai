@@ -54,6 +54,31 @@ def test_pdf_is_real_document_with_cyrillic_and_empty_period():
         assert empty.status_code == 200 and empty.content.startswith(b"%PDF-")
 
 
+@pytest.mark.parametrize(("plate", "valid", "verified", "expected"), [
+    ("743BMT1", 0, None, "ГРНЗ по OCR: 743BMT1 (требует проверки)"),
+    ("743 BMT 10", 1, None, "ГРНЗ по OCR: 743 BMT 10"),
+    ("743BMT1", 0, "743 BMT 10", "ГРНЗ, проверенный сотрудником: 743 BMT 10"),
+    ("", 0, None, "ГРНЗ по OCR: Не распознан"),
+])
+def test_violation_pdf_displays_one_plate_with_its_verification_state(monkeypatch, plate, valid, verified, expected):
+    from reportlab import platypus
+    from backend.app import reports
+
+    plate_lines = []
+    paragraph = platypus.Paragraph
+
+    def capture(text, *args, **kwargs):
+        if text.startswith("ГРНЗ") or text.startswith("Кандидат OCR"):
+            plate_lines.append(text)
+        return paragraph(text, *args, **kwargs)
+
+    monkeypatch.setattr(platypus, "Paragraph", capture)
+    pdf = reports.violation_card_pdf({"id": 2, "status": "fixed", "plate": plate, "plate_valid": valid},
+                                     {}, confirmed_plate=verified)
+    assert pdf.startswith(b"%PDF-")
+    assert plate_lines == [expected]
+
+
 def test_violation_card_pdf_is_private_and_embeds_both_valid_frames(app_state):
     detected = app_state.frames / "detected.jpg"
     fixed = app_state.frames / "fixed.jpg"

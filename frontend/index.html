@@ -217,7 +217,13 @@ function headers(){return state.module==='yellow'?['№','ГРНЗ','Камер�
 function renderHead(){const row=node('tr');for(const label of headers())row.append(node('th',label));$('journalHead').replaceChildren(row);}
 function renderEmpty(title,description){renderHead();const row=node('tr'),cell=node('td',null,'empty');cell.colSpan=headers().length;cell.append(node('strong',title),node('span',description));row.append(cell);$('journalBody').replaceChildren(row);}
 function cell(row,text,className){const el=node('td',text,className);row.append(el);return el;}
-function plateCell(row,record){const el=cell(row,null);if(number(record.plate_valid)===1&&record.plate){el.append(node('span',record.plate,'plate'));return;}el.append(node('div','Не подтверждён','badge unknown'));el.append(node('div',record.plate?'Кандидат OCR: '+record.plate:'Номер не распознан','muted small'));}
+function plateCell(row,record){
+  const el=cell(row,null);
+  if(record.plate) el.append(node('div',record.plate,'plate'));
+  if(number(record.plate_valid)!==1||!record.plate){
+    el.append(node('div',record.plate?'Не подтверждён · OCR':'Номер не распознан','badge unknown'));
+  }
+}
 function renderJournal(){
   renderHead();const body=$('journalBody');body.replaceChildren();
   if(!state.records.length)renderEmpty('Событий по выбранным условиям нет','Журнал будет обновляться автоматически. Синтетические записи не создаются.');
@@ -300,7 +306,10 @@ async function openCard(id,{acknowledgeAlert=false}={}){
   $('recordTitle').textContent='Карточка №'+id;$('recordBody').append(node('p','Загрузка записи…','muted'));$('recordDialog').showModal();
   try{
     const record=await jsonRequest(base+'/'+encodeURIComponent(id),{signal:controller.signal});if(cardVersion!==state.cardId||!state.token)return;const body=$('recordBody');body.replaceChildren();const dl=node('dl',null,'details');
-    if(number(record.plate_valid)===1&&record.plate){detail(dl,'ГРНЗ',record.plate);detail(dl,'Формат','Соответствует поддерживаемому формату KZ. Сверьте номер с кадрами.');}else{detail(dl,'ГРНЗ','Не подтверждён');detail(dl,'Кандидат OCR',record.plate||'Номер не распознан');}detail(dl,'Камера',record.camera_id);detail(dl,'Зона',record.zone);if(record.address)detail(dl,'Адрес',record.address);
+    const plateFormatOk=number(record.plate_valid)===1&&record.plate;
+    detail(dl,plateFormatOk?'ГРНЗ':'ГРНЗ по OCR',record.plate||'Номер не распознан');
+    if(record.plate)detail(dl,'Проверка номера',plateFormatOk?'Формат KZ. Сверьте номер с кадрами.':'Требует проверки по кадру.');
+    detail(dl,'Камера',record.camera_id);detail(dl,'Зона',record.zone);if(record.address)detail(dl,'Адрес',record.address);
     if(selectedModule==='yellow'){detail(dl,'Статус',statusNames[record.status]||record.status);detail(dl,'Первое наблюдение в зоне',formatDate(record.first_in_zone_t));detail(dl,'Обнаружено',formatDate(record.detected_t));detail(dl,'Зафиксировано',formatDate(record.fixed_t));detail(dl,'Устранено',formatDate(record.cleared_t));detail(dl,'Замечен вне зоны',formatDate(record.departed_t));const duration=record.first_in_zone_t!=null&&record.departed_t!=null?record.departed_t-record.first_in_zone_t:null;detail(dl,'Наблюдаемая длительность в зоне',formatDuration(duration));}
     else{detail(dl,'Статус',statusNames[record.status]||'Не указан');detail(dl,record.review_reason==='entry_not_observed'?'Впервые замечен':'Въезд',formatDate(record.enter_t));detail(dl,'Выезд',formatDate(record.exit_t));detail(dl,'Длительность',formatDuration(record.duration_sec));detail(dl,'Начислено',record.amount===null||record.amount===undefined?'Не начислено':formatNumber(record.amount)+' ₸');}
     detail(dl,'Оценка OCR',record.conf===null||record.conf===undefined?'Не указана':Math.round(number(record.conf)*100)+'%');if(record.review_reason)detail(dl,'Причина проверки',reviewReason(record.review_reason));body.append(dl);if(selectedModule==='yellow')renderCardExport(body,record.id,controller.signal);renderRecordActions(body,record,selectedModule,cardVersion);renderNotifications(body,record,selectedModule,cardVersion);
@@ -375,7 +384,8 @@ function renderViolationAlerts(){
     const row=node('div',null,'camera-item'),button=node('button','Карточка №'+item.id,'btn secondary small');
     const pending=Number.isSafeInteger(unread)&&item.acknowledged_t==null;
     button.type='button';button.dataset.violationAlert=String(item.id);button.addEventListener('click',()=>openCard(item.id,{acknowledgeAlert:pending}));
-    row.append(node('p',item.plate_valid===1&&item.plate?item.plate:'Номер не распознан','service-title'),
+    const plate=item.plate?(item.plate+(item.plate_valid===1?'':' · OCR, требует проверки')):'Номер не распознан';
+    row.append(node('p',plate,'service-title'),
       node('p',[item.camera_id,item.address||item.zone,formatDate(item.fixed_t)].filter(Boolean).join(' · '),'service-note'),button);list.append(row);
     if(pending)row.append(node('span','Непрочитано','badge unknown'));
   }

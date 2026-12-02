@@ -20,11 +20,11 @@ def test_operator_searches_real_records_and_downloads_protected_pdfs():
         overview = client.get("/api/operator-overview", headers=headers).json()
         assert overview["cameras"] == 2 and overview["latest"] == []
         now = datetime.now(timezone.utc).timestamp()
-        event = violation_row(detected_t=now, plate="private-plate")
+        event = violation_row(detected_t=now, plate="743BMT1", plate_valid=0)
         violation_row(detected_t=now - 2 * 86400)
         events = ask(client, headers, "Покажи нарушения за сегодня").json()["events"]
         assert [item["id"] for item in events] == [event]
-        assert "plate" not in events[0]
+        assert events[0]["plate"] == "743BMT1" and events[0]["plate_valid"] == 0
         assert ask(client, headers, "Покажи подтверждённые нарушения").json()["events"] == []
         assert ask(client, headers, "Открой карту").json()["section"] == "map"
         assert ask(client, headers, "Покажи камеру 1").json()["cameras"][0]["id"] == "CAM-01"

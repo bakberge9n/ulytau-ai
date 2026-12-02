@@ -170,14 +170,14 @@ def violation_card_pdf(row, frames, *, confirmed_plate=None):
         return datetime.fromtimestamp(timestamp, local_tz).strftime("%Y-%m-%d %H:%M:%S") if timestamp is not None else "—"
 
     plate = row.get("plate")
-    confirmed_format = row.get("plate_valid") == 1 and plate
     plate_label = "ГРНЗ, проверенный сотрудником" if confirmed_plate else "ГРНЗ по OCR"
-    fields = [("Статус", value(row, "status")), (plate_label, confirmed_plate or (plate if confirmed_format else "Не распознан")),
+    plate_text = confirmed_plate or plate or "Не распознан"
+    if not confirmed_plate and plate and row.get("plate_valid") != 1:
+        plate_text += " (требует проверки)"
+    fields = [(plate_label, plate_text), ("Статус", value(row, "status")),
               ("Камера", row.get("camera_id")), ("Адрес", row.get("address")), ("Зона", row.get("zone")),
               ("Первое наблюдение в зоне", stamp("first_in_zone_t")), ("Обнаружено", stamp("detected_t")),
               ("Зафиксировано", stamp("fixed_t")), ("Замечен вне зоны", stamp("departed_t"))]
-    if plate and not confirmed_format:
-        fields.insert(2, ("Кандидат OCR", plate))
     if row.get("cleared_t") is not None:
         fields.append(("Устранено", stamp("cleared_t")))
     if row.get("review_reason"):
