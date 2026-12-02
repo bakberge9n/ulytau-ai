@@ -1,12 +1,13 @@
 from base64 import b64decode
 import os
+import sqlite3
 import time
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
 
-from backend.app import auth, config, db, phone_media, runtime
+from backend.app import auth, config, db, phone_media, phone_pairing, runtime
 from backend.app.main import app
 from backend.tests.test_api import parking_row, violation_row
 
@@ -95,6 +96,56 @@ def test_expired_media_session_is_closed(phone_api):
     phone_media.reap()
     assert calls[-1][0] == "DELETE"
     assert not db.query("SELECT id FROM phone_media_sessions")
+
+
+def test_conflicting_phone_deletion_does_not_revoke_existing_session(phone_api, monkeypatch):
+    client, operator, admin, calls = phone_api
+    camera, device = enroll(client, operator, 'Телефон')
+    session = client.post(f'/api/phone-cameras/{camera}/whip',
+                          headers=device | {'Content-Type': 'application/sdp'}, content=b'v=0')
+    assert session.status_code == 201
+
+    def conflicting_write(*args):
+        raise config.SettingsConflict('Другой администратор сохранил настройки')
+
+    monkeypatch.setattr(config, 'delete_camera', conflicting_write)
+    etag = client.get('/api/settings', headers=admin).headers['etag']
+    removed = client.delete(f'/api/admin/cameras/{camera}', headers=admin | {'If-Match': etag})
+    assert removed.status_code == 412
+    assert client.put(session.headers['location'], headers=device).status_code == 204
+    assert all(method != 'DELETE' for method, _ in calls)
+
+
+@pytest.mark.parametrize('failure', ['broker', 'database'])
+def test_phone_deletion_reports_committed_change_when_cleanup_is_pending(phone_api, monkeypatch, failure):
+    client, operator, admin, _ = phone_api
+    camera, device = enroll(client, operator, 'Телефон')
+    session = client.post(f'/api/phone-cameras/{camera}/whip',
+                          headers=device | {'Content-Type': 'application/sdp'}, content=b'v=0')
+    assert session.status_code == 201
+    exchange = phone_media._exchange
+
+    def broker(cfg, method, path, body=None):
+        return (503, None, None, b'') if method == 'DELETE' else exchange(cfg, method, path, body)
+
+    def locked_database(camera_id):
+        raise sqlite3.OperationalError('database is locked')
+
+    etag = client.get('/api/settings', headers=admin).headers['etag']
+    with monkeypatch.context() as fault:
+        if failure == 'broker':
+            fault.setattr(phone_media, '_exchange', broker)
+        else:
+            fault.setattr(phone_pairing, 'revoke', locked_database)
+        response = client.delete(f'/api/admin/cameras/{camera}', headers=admin | {'If-Match': etag})
+        assert response.status_code == 200 and response.json()['media_cleanup_pending'] is True
+    assert all(item['id'] != camera for item in client.get('/api/phone-cameras', headers=admin).json()['items'])
+    assert client.put(session.headers['location'], headers=device).status_code == (401 if failure == 'broker' else 404)
+    with db.conn() as connection:
+        connection.execute('UPDATE phone_media_sessions SET started_t=0')
+    phone_media.reap()
+    assert not db.query('SELECT id FROM phone_media_sessions')
+    assert client.put(session.headers['location'], headers=device).status_code == 401
 
 
 def test_violation_detail_only_offers_current_phone_camera(phone_api):

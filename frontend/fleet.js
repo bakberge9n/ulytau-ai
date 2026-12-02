@@ -16,6 +16,7 @@
     admin: 'Администратор · камеры, зоны, пороги, сроки устранения и получатели уведомлений; проверка материалов.'
   };
   const JOURNAL_DESCRIPTION = 'События, сохранённые обработчиком видео. Пустой журнал означает отсутствие записей, а не подтверждённое отсутствие нарушений.';
+  let auditRequest = null;
   const F = {sessionVersion: 0, view: 'journal', controller: null, sequence: 0, timer: null, dialogController: null, dialogSequence: 0,
     actions: new Set(), caseCursors: [''], casePage: 0, caseNext: null, caseOffset: 0, caseNextOffset: null, caseFilters: {},
     cameraOffset: 0, incidentOffset: 0, cameraTotal: 0, incidentTotal: 0, cameras: [],
@@ -77,10 +78,11 @@
           <form id="incidentsFilter"><div class="fleet-controls">
             <div><label for="incidentCamera">Камера</label><select id="incidentCamera"><option value="">Все камеры</option></select></div>
             <div><label for="incidentStatus">Инциденты</label><select id="incidentStatus"><option value="all">Все</option><option value="open">Открытые</option><option value="closed">Закрытые</option></select></div>
+            <div><label><input id="incidentUnreadOnly" type="checkbox"> Только непрочитанные</label></div>
             <div style="align-self:end"><button class="btn small" type="submit">Применить</button></div>
           </div></form>
           <div id="incidentError" class="error-box form-result" role="alert" hidden></div><p class="fleet-help" style="margin:15px 0">Время начала сбоя, время его обнаружения и последнее исправное наблюдение хранятся отдельно. Закрытие при обслуживании или смене настроек не равно подтверждённому восстановлению потока.</p>
-          <div id="incidentList" class="event-list"></div><div id="incidentPager" class="fleet-pager"></div>
+          <p id="incidentUnreadSummary" class="muted small" aria-live="polite"></p><div id="incidentList" class="event-list"></div><div id="incidentPager" class="fleet-pager"></div>
         </div></section>
       </div>
       <section id="usersView" hidden></section><div id="teamView" hidden></div>
@@ -109,6 +111,11 @@
           </div><div id="processingError" class="error-box form-result" role="alert" hidden></div><div class="filter-footer"><button id="saveProcessing" class="btn" type="submit" disabled>Сохранить параметры</button></div><p id="processingResult" class="success-box form-result" role="status" hidden></p></form>
           <div class="notice" style="margin-top:22px"><h3>Разделение доступа</h3><p class="fleet-help" style="margin-top:8px">Оператор ведёт журнал, ищет автомобили и смотрит аналитику. Сотрудник, оформляющий штрафы, проверяет и закрывает материалы. Администратор настраивает камеры, зоны, интервалы и получателей.</p></div>
         </div></section>
+        <details id="adminAudit" class="card full"><summary class="card-head"><strong>Журнал действий по событиям</strong></summary><div class="card-body">
+          <button id="reloadAudit" class="btn secondary small" type="button">Обновить журнал</button>
+          <p id="auditStatus" class="muted small" aria-live="polite"></p>
+          <div class="table-wrap"><table><thead><tr><th>Время</th><th>Сотрудник</th><th>Действие</th><th>Запись</th><th>Примечание</th></tr></thead><tbody id="auditRows"></tbody></table></div>
+          <div id="auditPager" class="fleet-pager"></div></div></details>
       </div><p id="fleetUpdated" class="fleet-updated" role="status"></p>`;
     // All markup above is a static template. Server/user strings use textContent.
     bind();
@@ -131,6 +138,10 @@
   function stop() {
     clearTimeout(F.timer); F.timer = null; F.controller?.abort(); F.controller = null; F.sequence++;
     for (const controller of F.actions) controller.abort(); F.actions.clear();
+    if (auditRequest) {
+      auditRequest.abort(); auditRequest = null;
+      $('reloadAudit').disabled = false; $('auditStatus').textContent = '';
+    }
   }
   function begin() {
     stop(); F.controller = new AbortController();
@@ -159,6 +170,7 @@
   }
   function activate(view, keepIncidentRoute = false) {
     if (!state.token || (['settings', 'team', 'users'].includes(view) && state.role !== 'admin')) return;
+    if (view !== 'settings') $('adminAudit').open = false;
     window.TeamUI?.onLeave(); window.AccountsUI?.onLeave();
     if ($('cameraSourceUrl')) $('cameraSourceUrl').value = '';
     stop(); cancelRequests(); closeCard(); closeFleetDialog(!keepIncidentRoute); closeZones();
@@ -180,6 +192,7 @@
   function onJournalSwitch(selected) {
     const resumed = F.view !== 'journal';
     window.TeamUI?.onLeave(); window.AccountsUI?.onLeave();
+    $('adminAudit').open = false;
     if ($('cameraSourceUrl')) $('cameraSourceUrl').value = '';
     stop(); closeFleetDialog(); F.view = 'journal'; panel.hidden = true; $('journalArea').hidden = false;
     for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === selected));
@@ -198,6 +211,9 @@
   function onLogout() {
     F.sessionVersion++;
     window.TeamUI?.onLogout(); window.AccountsUI?.onLogout();
+    $('adminAudit').open = false; $('auditRows').replaceChildren(); $('auditPager').replaceChildren();
+    $('auditStatus').textContent = ''; $('incidentUnreadSummary').textContent = '';
+    $('incidentUnreadOnly').checked = false;
     stop(); closeFleetDialog(false); F.regionMap?.destroy();
     Object.assign(F, {view: 'journal', regionMap: null, previewUrl: null, settingsBase: null, settingsRevision: null, notificationRevision: null, sourceRevision: null, notificationsStale: false, teamManaged: false,
       sources: [], cameras: [], editedCamera: null, caseCursors: [''], casePage: 0, caseOffset: 0,
@@ -223,7 +239,8 @@
     F.cameraOffset = 0; loadCameras();
   }
   function applyIncidentFilters() {
-    F.incidentApplied = {camera_id: $('incidentCamera').value, status: $('incidentStatus').value};
+    F.incidentApplied = {camera_id: $('incidentCamera').value, status: $('incidentStatus').value,
+      unread_only: $('incidentUnreadOnly').checked};
     F.incidentOffset = 0; loadCameras();
   }
   function caseModeChanged() {
@@ -238,6 +255,50 @@
     const prev = button('Назад', previous); prev.disabled = !previous; prev.dataset.page = 'previous';
     const forward = button('Далее', next); forward.disabled = !next; forward.dataset.page = 'next';
     actions.append(prev, forward); box.append(actions);
+  }
+  async function loadAudit(cursors = [null]) {
+    if (F.view !== 'settings' || state.role !== 'admin' || !$('adminAudit').open) return;
+    auditRequest?.abort();
+    const controller = new AbortController(); auditRequest = controller;
+    const before = cursors.at(-1);
+    $('reloadAudit').disabled = true; $('auditStatus').textContent = 'Загружаем журнал…';
+    for (const control of $('auditPager').querySelectorAll('button')) control.disabled = true;
+    try {
+      const result = await jsonRequest('/api/admin/audit' + (before ? `?before=${before}` : ''), {signal: controller.signal});
+      if (auditRequest !== controller || !$('adminAudit').open) return;
+      if (!Array.isArray(result.items)) throw new Error('API вернул некорректный журнал действий.');
+      const tables = {violations: 'Нарушение', notification_jobs: 'Отправка уведомления'};
+      const actions = {dismiss: 'Отклонено оператором', guard_release: 'Снята защита от дубля',
+        case_confirm: 'Нарушение подтверждено', case_reject: 'Нарушение отклонено',
+        case_resolve: 'Материал закрыт', case_evidence_relocated: 'Проверены перенесённые доказательства',
+        notification_retry: 'Повторная отправка', notification_test: 'Запрошена проверка канала'};
+      const rows = result.items.map(item => {
+        const row = node('tr');
+        row.append(node('td', formatDate(item.created_t)), node('td', item.actor),
+          node('td', actions[item.action] || item.action));
+        const source = node('td');
+        const label = `${tables[item.source_table] || item.source_table} №${item.source_id}`;
+        if (item.source_table === 'violations') {
+          source.append(button(label, () => {switchModule('yellow'); openCard(item.source_id);}));
+        } else {
+          source.textContent = label;
+        }
+        row.append(source, node('td', item.note || '—'));
+        return row;
+      });
+      $('auditRows').replaceChildren(...rows);
+      $('auditStatus').textContent = rows.length ? '' : 'Записей в журнале пока нет.';
+      pager('auditPager', `Страница ${cursors.length}`,
+        cursors.length > 1 ? () => loadAudit(cursors.slice(0, -1)) : null,
+        Number.isSafeInteger(result.next_before) && result.next_before > 0 ?
+          () => loadAudit([...cursors, result.next_before]) : null);
+    } catch (problem) {
+      if (auditRequest !== controller || problem.name === 'AbortError') return;
+      $('auditRows').replaceChildren(); $('auditPager').replaceChildren();
+      $('auditStatus').textContent = errorText(problem);
+    } finally {
+      if (auditRequest === controller) {auditRequest = null; $('reloadAudit').disabled = false;}
+    }
   }
   async function loadCases() {
     if (F.view !== 'cases' || !state.token) return;
@@ -460,12 +521,21 @@
     if (incidents.status === 'fulfilled' && Array.isArray(incidents.value?.items)) {
       incidentsLoaded = true;
       const data = incidents.value; F.incidentTotal = number(data.total); errorBox('incidentError', '');
+      $('incidentUnreadSummary').textContent = Number.isSafeInteger(data.unread_total) ?
+        `Непрочитано вами по выбранной камере и состоянию: ${data.unread_total}.` : '';
+      if (!data.items.length && F.incidentOffset > 0 && F.incidentOffset >= F.incidentTotal) {
+        F.incidentOffset = Math.max(0, Math.floor((F.incidentTotal - 1) / 20) * 20);
+        return loadCameras();
+      }
       $('incidentList').replaceChildren(...data.items.map(renderIncident));
       if (!data.items.length) $('incidentList').append(empty('Инцидентов по условиям нет', 'Отсутствие записей при выключенном или недоступном мониторинге не подтверждает отсутствие сбоев.'));
       pager('incidentPager', `Инциденты ${data.items.length ? F.incidentOffset + 1 : 0}–${F.incidentOffset + data.items.length} из ${number(data.total)}`,
         F.incidentOffset ? () => {F.incidentOffset = Math.max(0, F.incidentOffset - 20); loadCameras();} : null,
         F.incidentOffset + data.items.length < number(data.total) ? () => {F.incidentOffset += 20; loadCameras();} : null);
-    } else failure(ctx, 'incidentError', incidents.status === 'rejected' ? incidents.reason : new Error('API вернул некорректный список инцидентов.'));
+    } else {
+      $('incidentUnreadSummary').textContent = '';
+      failure(ctx, 'incidentError', incidents.status === 'rejected' ? incidents.reason : new Error('API вернул некорректный список инцидентов.'));
+    }
     if (mapData.status === 'fulfilled' && Array.isArray(mapData.value?.items)) {
       F.regionMap?.update(mapData.value);
       if (F.pendingIncidentCamera && F.regionMap?.showCamera(F.pendingIncidentCamera)) F.pendingIncidentCamera = null;
@@ -517,6 +587,7 @@
     if (dialog.open) closeFleetDialog();
     $('incidentCamera').value = cameraId;
     $('incidentStatus').value = 'all';
+    $('incidentUnreadOnly').checked = false;
     applyIncidentFilters();
     $('cameraIncidentsSection').scrollIntoView({behavior: 'smooth', block: 'start'});
   }
@@ -1010,7 +1081,7 @@
     if (state.role !== 'admin' || F.settingsBusy || !F.settingsRevision) return;
     const action = startAction(), unlock = lockSettings(action); $('confirmDeleteCamera').disabled = true; let removed = false;
     try {
-      await jsonRequest('/api/admin/cameras/' + encodeURIComponent(cameraId), {method: 'DELETE', headers: {'If-Match': F.settingsRevision}, signal: action.controller.signal});
+      const result = await jsonRequest('/api/admin/cameras/' + encodeURIComponent(cameraId), {method: 'DELETE', headers: {'If-Match': F.settingsRevision}, signal: action.controller.signal});
       if (!actionValid(action)) return;
       removed = true;
       F.cameraDrafts.delete(cameraId); F.editedCamera = null; F.editorKey = null; F.editorVersion++;
@@ -1023,6 +1094,7 @@
       F.sourceRevision = sourcesResponse.headers.get('ETag'); F.sources = sources.items || [];
       $('cameraSettingsError').hidden = true;
       $('fleetUpdated').textContent = 'Камера ' + cameraId + ' удалена из активной сети. История сохранена; супервизор остановит обработчик.';
+      if (result.media_cleanup_pending) $('fleetUpdated').textContent += ' Закрытие старых видеосессий ожидает фоновой очистки.';
     } catch (problem) {
       if (actionValid(action) && problem.name !== 'AbortError') {errorBox($('deleteCameraError') ? 'deleteCameraError' : 'cameraSettingsError', (removed ? 'Камера удалена, но список не обновился. ' : '') + errorText(problem) + ' Загрузите сохранённый список перед следующими действиями.'); F.settingsRevision = null;}
     } finally {F.actions.delete(action.controller); unlock('cameraSettingsError');}
@@ -1111,6 +1183,8 @@
       $(link.getAttribute('href').slice(1))?.scrollIntoView({behavior: 'smooth', block: 'start'});
     });
     $('incidentsFilter').addEventListener('submit', event => {event.preventDefault(); applyIncidentFilters();});
+    $('adminAudit').addEventListener('toggle', () => {if ($('adminAudit').open) loadAudit();});
+    $('reloadAudit').addEventListener('click', () => loadAudit());
     $('camerasRefresh').addEventListener('click', loadCameras);
     $('openPhoneCameras').addEventListener('click', () => openPhoneCameras());
     $('adminCameraFilter').addEventListener('submit', event => {event.preventDefault(); F.adminQuery = $('adminCameraQuery').value.trim().toLocaleLowerCase('ru-RU'); F.adminOffset = 0; renderAdminCameras();});

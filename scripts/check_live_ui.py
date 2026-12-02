@@ -116,7 +116,9 @@ def run(chromium: str | None, screenshots: Path | None):
                     expect(page.locator('#journalBody tr[data-record-id="2"]')).to_contain_text("Не подтверждён")
                     expect(page.locator("#cameraAnalytics")).to_contain_text("CAM-01")
                     expect(page.locator("#violationAlertList button")).to_have_count(1)
+                    expect(page.locator('#violationUnread')).to_have_text('Непрочитано в ленте: 1')
                     page.locator('button[data-violation-alert="1"]').click()
+                    expect(page.locator('#violationUnread')).to_have_text('Непрочитано в ленте: 0')
                     expect(page.locator("#evidence-detected")).to_be_visible()
                     expect(page.locator('figure[data-evidence="fixed"] .placeholder[data-state="missing"]')).to_be_visible()
                     expect(page.locator("#recordBody")).to_contain_text('<img src=x onerror="window.uiInjected=1">')
@@ -202,6 +204,29 @@ def run(chromium: str | None, screenshots: Path | None):
                     expect(page.locator("#cameraFilter")).to_be_disabled()
                     expect(page.locator("#settingsSummary dd")).to_have_text("Недоступны")
                     checks.append("unavailable_configuration_stays_unknown_after_module_switch")
+                    page.locator('#tab-yellow').click()
+                    page.locator('#resetFilters').click()
+                    with closing(sqlite3.connect(work / 'test.sqlite3')) as connection, connection:
+                        connection.executemany(sql, [(
+                            'PAGING', 0, 0.2, 'reject', 'detected', 'CAM-01', 'Test zone', '',
+                            start + 900, None, None, 0, start + 900,
+                        )] * 51)
+                    page.locator('#plateFilter').fill('PAGING')
+                    page.locator('#applyFilters').click()
+                    expect(page.locator('#journalBody tr[data-record-id]')).to_have_count(50)
+                    page.locator('#journalNext').click()
+                    expect(page.locator('#journalPageLabel')).to_have_text('Страница 2')
+                    expect(page.locator('#journalBody tr[data-record-id]')).to_have_count(1)
+                    page.locator('#journalPrevious').click()
+                    expect(page.locator('#journalBody tr[data-record-id]')).to_have_count(50)
+                    checks.append('journal_cursor_navigation_keeps_applied_filter')
+                    page.locator('#journalBody [data-open-record]').first.click()
+                    expect(page.locator('#recordDialog')).to_be_visible()
+                    page.locator('#closeCardButton').click()
+                    page.locator('#logoutButton').click()
+                    expect(page.locator('#plateFilter')).to_have_value('')
+                    expect(page.locator('#journalPager')).to_be_hidden()
+                    checks.append('manual_logout_clears_search_and_page_state')
                     assert not errors, errors
                     browser.close()
             except Exception:

@@ -228,6 +228,11 @@ def touch(camera_id: str, session: str, owner: str, kind: str) -> bool:
 
 
 def reap() -> None:
+    retired = config.raw_settings().get('camera_registry', {}).get('retired', {})
+    if retired:
+        for row in db.query('SELECT camera_id FROM phone_pairings WHERE revoked_t IS NULL'):
+            if row['camera_id'] in retired:
+                phone_pairing.revoke(row['camera_id'])
     _close_rows(db.query("SELECT id,upstream FROM phone_media_sessions WHERE started_t <= ?",
                          (time.time() - SESSION_TTL,)))
 

@@ -39,6 +39,87 @@ def parking_row(**changes):
     return db.insert("parkings", row)
 
 
+@pytest.mark.parametrize(('table', 'insert'), [('violations', violation_row), ('parkings', parking_row)])
+def test_journal_pages_reach_older_rows_and_treat_plate_search_as_literal(client, table, insert):
+    headers = login(client)
+    url = f'/api/{table}'
+    oldest = insert(plate='TEST%_PLATE', camera_id='CAM-01')
+    for _ in range(504):
+        insert(plate='TESTXPLATE', camera_id='CAM-01')
+    insert(camera_id='CAM-02')
+    filters = {'camera_id': 'CAM-01', 'from_t': 100, 'to_t': 101}
+    legacy = client.get(url, params=filters, headers=headers).json()
+    assert len(legacy) == 500 and all(row['id'] != oldest for row in legacy)
+    seen = []
+    cursor = None
+    for _ in range(6):
+        params = dict(filters, page_size=100)
+        if cursor is not None:
+            params['before'] = cursor
+        page = client.get(url, params=params, headers=headers).json()
+        seen.extend(item['id'] for item in page['items'])
+        cursor = page['next_before']
+        if len(seen) == 100:
+            insert(plate='NEW', camera_id='CAM-01')
+    assert len(seen) == len(set(seen)) == 505 and seen[-1] == oldest and cursor is None
+    literal = client.get(url, params={**filters, 'q': '%_', 'page_size': 100}, headers=headers).json()
+    assert [item['id'] for item in literal['items']] == [oldest]
+    assert client.get(url, params={'before': oldest}, headers=headers).status_code == 422
+
+
+def test_admin_audit_is_protected_paged_and_returns_actual_actions(client, monkeypatch):
+    monkeypatch.setitem(auth.USERS, 'inspector', 'inspector-test')
+    admin, operator, inspector = (login(client, role) for role in ('admin', 'operator', 'inspector'))
+    url = '/api/admin/audit'
+    assert client.get(url).status_code == 401
+    for headers in (operator, inspector):
+        assert client.get(url, headers=headers).status_code == 403
+    ids = [db.insert('audit_log', {'actor': 'operator', 'action': 'dismissed', 'source_table': 'violations',
+                                  'source_id': index, 'note': 'Осмотрено', 'created_t': 1.0})
+           for index in (10, 11)]
+    first = client.get(url, params={'limit': 1}, headers=admin).json()
+    assert first['next_before'] == ids[1] and first['items'][0]['source_id'] == 11
+    second = client.get(url, params={'limit': 1, 'before': first['next_before']}, headers=admin).json()
+    assert second['next_before'] is None and second['items'][0]['id'] == ids[0]
+
+
+def test_unread_incidents_follow_account_and_applied_filters(client, monkeypatch):
+    monkeypatch.setitem(auth.USERS, 'inspector', 'inspector-test')
+    operator, inspector = (login(client, role) for role in ('operator', 'inspector'))
+    incident = [db.insert('camera_incidents', {'camera_id': camera, 'started_t': float(i),
+                'detected_t': float(i), 'reason': 'stream_interrupted', 'closed_t': None if i != 2 else 3.0})
+                for i, camera in enumerate(('CAM-01', 'CAM-02', 'CAM-01'))]
+    url = '/api/camera-incidents'
+    filters = {'camera_id': 'CAM-01', 'status': 'open', 'unread_only': 'true'}
+    assert client.get(url, params=filters, headers=operator).json()['unread_total'] == 1
+    first = client.put(f'{url}/{incident[0]}/read', headers=operator).json()
+    assert client.put(f'{url}/{incident[0]}/read', headers=operator).json() == first
+    operator_data = client.get(url, params=filters, headers=operator).json()
+    assert operator_data['items'] == [] and operator_data['total'] == operator_data['unread_total'] == 0
+    inspector_data = client.get(url, params=filters, headers=inspector).json()
+    assert inspector_data['total'] == inspector_data['unread_total'] == 1
+    assert inspector_data['items'][0]['id'] == incident[0]
+    all_items = client.get(url, headers=operator).json()
+    assert all_items['total'] == 3 and all_items['unread_total'] == 2
+
+
+def test_violation_alert_read_receipt_is_private_idempotent_and_requires_a_fixation(client):
+    operator, admin = (login(client, role) for role in ('operator', 'admin'))
+    fixed = violation_row()
+    detected = violation_row(status='detected', fixed_t=None)
+    url = f'/api/violation-alerts/{fixed}/read'
+    assert client.put(url).status_code == 401
+    assert client.put(f'/api/violation-alerts/{detected}/read', headers=operator).status_code == 404
+    assert client.get('/api/system', headers=operator).json()['violation_alert_unread'] == 1
+    receipt = client.put(url, headers=operator).json()
+    assert receipt['acknowledged_t'] > 0
+    assert client.put(url, headers=operator).json() == receipt
+    operator_data = client.get('/api/system', headers=operator).json()
+    assert operator_data['violation_alert_unread'] == 0
+    assert operator_data['violation_alerts'][0]['acknowledged_t'] == receipt['acknowledged_t']
+    assert client.get('/api/system', headers=admin).json()['violation_alert_unread'] == 1
+
+
 @pytest.mark.parametrize("url", [
     "/api/violations", "/api/violations/1", "/api/violations/1/evidence/detected",
     "/api/parkings", "/api/parkings/1", "/api/parkings/1/evidence/enter",

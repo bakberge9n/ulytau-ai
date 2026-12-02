@@ -310,20 +310,40 @@ def login(data: LoginIn, request: Request):
     return {"token": token, "role": identity['role'], "user": identity}
 
 
-@app.get("/api/violations")
-def violations(q: str = Query(default="", max_length=100), status: str = "",
-               filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
-    where, params = filters.where("detected_t")
+def plate_search(q: str) -> str:
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def journal_page(table: Literal['violations', 'parkings'], time_column: str, filters: ReportFilters,
+                 q: str, status: str, page_size: int | None, before: int | None):
+    where, params = filters.where(time_column)
     if q:
-        where += " AND plate LIKE ?"
-        params.append(f"%{q}%")
+        where += " AND plate LIKE ? ESCAPE '\\'"
+        params.append(plate_search(q))
     if status:
-        if status not in ("detected", "cured", "fixed", "review", "dismissed"):
-            raise HTTPException(422, "Неизвестный статус")
         where += " AND status=?"
         params.append(status)
-    rows = db.query(f"SELECT * FROM violations WHERE {where} ORDER BY id DESC LIMIT 500", params)
-    return [public_record(row, "violations") for row in rows]
+    if before is not None:
+        if page_size is None:
+            raise HTTPException(422, 'Курсор требует размера страницы')
+        where += ' AND id < ?'
+        params.append(before)
+    rows = db.query(f'SELECT * FROM {table} WHERE {where} ORDER BY id DESC LIMIT ?',
+                    [*params, 500 if page_size is None else page_size + 1])
+    if page_size is None:
+        return [public_record(row, table) for row in rows]
+    items = [public_record(row, table) for row in rows[:page_size]]
+    return {'items': items, 'next_before': items[-1]['id'] if len(rows) > page_size else None}
+
+
+@app.get("/api/violations")
+def violations(q: str = Query(default="", max_length=100), status: str = "",
+               page_size: int | None = Query(default=None, ge=1, le=100),
+               before: int | None = Query(default=None, gt=0),
+               filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
+    if status and status not in ("detected", "cured", "fixed", "review", "dismissed"):
+        raise HTTPException(422, "Неизвестный статус")
+    return journal_page('violations', 'detected_t', filters, q, status, page_size, before)
 
 
 @app.get("/api/zone-visits")
@@ -332,9 +352,8 @@ def zone_visits(q: str = Query(default="", max_length=100), before: int | None =
                 filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
     where, params = filters.where("first_seen_t")
     if q:
-        term = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         where += " AND plate LIKE ? ESCAPE '\\'"
-        params.append(f"%{term}%")
+        params.append(plate_search(q))
     if before is not None:
         where += " AND id < ?"
         params.append(before)
@@ -433,18 +452,12 @@ def export_violation_card(vid: int, user=Depends(require_user)):
 
 @app.get("/api/parkings")
 def parkings(q: str = Query(default="", max_length=100), status: str = "",
+             page_size: int | None = Query(default=None, ge=1, le=100),
+             before: int | None = Query(default=None, gt=0),
              filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
-    where, params = filters.where("enter_t")
-    if q:
-        where += " AND plate LIKE ?"
-        params.append(f"%{q}%")
-    if status:
-        if status not in ("open", "completed", "review"):
-            raise HTTPException(422, "Неизвестный статус")
-        where += " AND status=?"
-        params.append(status)
-    rows = db.query(f"SELECT * FROM parkings WHERE {where} ORDER BY id DESC LIMIT 500", params)
-    return [public_record(row, "parkings") for row in rows]
+    if status and status not in ("open", "completed", "review"):
+        raise HTTPException(422, "Неизвестный статус")
+    return journal_page('parkings', 'enter_t', filters, q, status, page_size, before)
 
 
 @app.get("/api/parkings/{pid}")
@@ -498,8 +511,8 @@ def export_report(table: Literal["violations", "parkings"], format: Literal["xls
                   filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
     where, params = filters.where("detected_t" if table == "violations" else "enter_t")
     if q:
-        where += " AND plate LIKE ?"
-        params.append(f"%{q}%")
+        where += " AND plate LIKE ? ESCAPE '\\'"
+        params.append(plate_search(q))
     if status:
         permitted = {"detected", "fixed", "cured", "review", "dismissed"} if table == "violations" else {"open", "completed", "review"}
         if status not in permitted:
@@ -522,11 +535,14 @@ def export_report(table: Literal["violations", "parkings"], format: Literal["xls
 def system_status(user=Depends(require_user)):
     config.load(force=True)
     counts = db.query("SELECT status,COUNT(*) count FROM notification_jobs GROUP BY status")
-    alerts = db.query("SELECT id,plate,plate_valid,camera_id,address,zone,fixed_t FROM violations "
-                      "WHERE status='fixed' AND fixed_t IS NOT NULL ORDER BY fixed_t DESC,id DESC LIMIT 10")
+    alerts = db.query("SELECT v.id,v.plate,v.plate_valid,v.camera_id,v.address,v.zone,v.fixed_t,r.acknowledged_t "
+                      "FROM violations AS v LEFT JOIN violation_alert_reads AS r ON v.id=r.violation_id AND r.account_id=? "
+                      "WHERE v.status='fixed' AND v.fixed_t IS NOT NULL ORDER BY v.fixed_t DESC,v.id DESC LIMIT 10",
+                      [account_reader_id(user)])
     return {"api": "ok", "workers": runtime.read_statuses(),
             "services": monitoring.service_statuses(),
             "violation_alerts": alerts,
+            "violation_alert_unread": sum(row['acknowledged_t'] is None for row in alerts),
             "notifications": {row["status"]: row["count"] for row in counts},
             "notification_channels": {key: bool(config.get("notifications", {}).get(key + "_enabled"))
                                       for key in ("telegram", "email", "gmail", "whatsapp")}}
@@ -669,16 +685,32 @@ def public_incident(row: dict) -> dict:
                 notifications=outbox.summaries("camera_incidents", row["id"]))
 
 
-def _incident_reader_id(user) -> str:
+def account_reader_id(user) -> str:
     account = accounts.lookup(user["sub"])
     if account is None or not auth.claims_current(user, account):
         raise HTTPException(401, "Требуется авторизация")
     return account.get("legacy_id") or account["id"]
 
 
+@app.put('/api/violation-alerts/{violation_id}/read')
+def acknowledge_violation_alert(violation_id: int, user=Depends(require_user)):
+    reader = account_reader_id(user)
+    with db.conn() as connection:
+        connection.execute('INSERT OR IGNORE INTO violation_alert_reads '
+                           '(violation_id,account_id,acknowledged_t) '
+                           "SELECT id,?,? FROM violations WHERE id=? AND status='fixed' AND fixed_t IS NOT NULL",
+                           (reader, time.time(), violation_id))
+        read = connection.execute('SELECT acknowledged_t FROM violation_alert_reads '
+                                  'WHERE violation_id=? AND account_id=?', (violation_id, reader)).fetchone()
+    if read is None:
+        raise HTTPException(404, 'Оповещение не найдено')
+    return {'acknowledged_t': read[0]}
+
+
 @app.get("/api/camera-incidents")
 def camera_incidents(camera_id: str = Query(default="", max_length=64),
                      status: Literal["all", "open", "closed"] = "all",
+                     unread_only: bool = False,
                      limit: int = Query(default=50, ge=1, le=100),
                      offset: int = Query(default=0, ge=0, le=10_000_000), user=Depends(require_user)):
     clauses, params = ["1=1"], []
@@ -688,26 +720,40 @@ def camera_incidents(camera_id: str = Query(default="", max_length=64),
     if status != "all":
         clauses.append("closed_t IS " + ("NULL" if status == "open" else "NOT NULL"))
     where = " AND ".join(clauses)
-    total = db.query(f"SELECT COUNT(*) count FROM camera_incidents WHERE {where}", params)[0]["count"]
-    reader = _incident_reader_id(user)
-    rows = db.query("SELECT i.*, r.acknowledged_t FROM camera_incidents AS i "
-                    "LEFT JOIN camera_incident_reads AS r ON r.incident_id=i.id AND r.account_id=? "
-                    f"WHERE {where} ORDER BY started_t DESC,i.id DESC LIMIT ? OFFSET ?",
+    reader = account_reader_id(user)
+    joined = ("FROM camera_incidents AS i LEFT JOIN camera_incident_reads AS r "
+              "ON r.incident_id=i.id AND r.account_id=?")
+    counts = db.query(f"SELECT COUNT(*) total, COUNT(*) - COUNT(r.incident_id) unread {joined} WHERE {where}",
+                      [reader, *params])[0]
+    if unread_only:
+        where += " AND r.incident_id IS NULL"
+    rows = db.query(f"SELECT i.*, r.acknowledged_t {joined} WHERE {where} "
+                    "ORDER BY started_t DESC,i.id DESC LIMIT ? OFFSET ?",
                     [reader, *params, limit, offset])
-    return {"items": [public_incident(row) for row in rows], "total": total, "limit": limit, "offset": offset}
+    return {"items": [public_incident(row) for row in rows], "unread_total": counts["unread"],
+            "total": counts["unread"] if unread_only else counts["total"], "limit": limit, "offset": offset}
+
+
+@app.get('/api/admin/audit')
+def admin_audit(limit: int = Query(default=30, ge=1, le=100),
+                before: int | None = Query(default=None, gt=0), user=Depends(require_admin)):
+    where, params = ('', []) if before is None else ('WHERE id < ?', [before])
+    rows = db.query(f'SELECT id,actor,action,source_table,source_id,note,created_t FROM audit_log '
+                    f'{where} ORDER BY id DESC LIMIT ?', [*params, limit + 1])
+    return {'items': rows[:limit], 'next_before': rows[limit - 1]['id'] if len(rows) > limit else None}
 
 
 @app.get("/api/camera-incidents/{incident_id}")
 def camera_incident(incident_id: int, user=Depends(require_user)):
     row = get_record("camera_incidents", incident_id)
     reads = db.query("SELECT acknowledged_t FROM camera_incident_reads WHERE incident_id=? AND account_id=?",
-                     (incident_id, _incident_reader_id(user)))
+                     (incident_id, account_reader_id(user)))
     return with_phone_camera_link(public_incident(dict(row, acknowledged_t=reads[0]["acknowledged_t"] if reads else None)))
 
 
 @app.put("/api/camera-incidents/{incident_id}/read")
 def acknowledge_camera_incident(incident_id: int, user=Depends(require_user)):
-    reader = _incident_reader_id(user)
+    reader = account_reader_id(user)
     get_record("camera_incidents", incident_id)
     with db.conn() as connection:
         connection.execute("INSERT OR IGNORE INTO camera_incident_reads VALUES(?,?,?)",
@@ -1022,18 +1068,20 @@ def remove_camera(camera_id: str, response: Response,
                   if_match: str | None = Header(default=None), user=Depends(require_admin)):
     revision = required_revision(if_match)
     try:
-        if camera_id in phone_media.phone_cameras():
-            _, current = config.raw_settings_snapshot()
-            if revision != current:
-                raise HTTPException(412, "Сначала обновите настройки")
-            phone_media.disconnect(camera_id)
+        is_phone = camera_id in phone_media.phone_cameras()
         result, revision = config.delete_camera(camera_id, revision, user['sub'])
-    except phone_media.MediaError as exc:
-        raise HTTPException(exc.status, str(exc)) from None
     except config.SettingsConflict as exc:
         raise HTTPException(412, str(exc)) from None
     except KeyError:
         raise HTTPException(404, 'Камера не найдена') from None
+    if is_phone:
+        try:
+            phone_media.disconnect(camera_id)
+        except (phone_media.MediaError, sqlite3.Error):
+            # The committed configuration blocks new sessions and heartbeat renewal.
+            # The media reaper retries closing upstream sessions after lease expiry.
+            logging.warning('Phone media cleanup after camera deletion is pending')
+            result['media_cleanup_pending'] = True
     response.headers['ETag'] = f'"{revision}"'
     return result
 

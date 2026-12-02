@@ -366,6 +366,12 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     page.locator("#closeFleetDialog").click()
                     assert api("/api/camera-incidents/1", tokens["operator"])["closed_t"] is None
                     assert api("/api/camera-incidents/1", tokens["inspector"])["acknowledged_t"] is None
+                    page.locator('#incidentUnreadOnly').check()
+                    page.locator('#incidentsFilter button[type=submit]').click()
+                    expect(page.locator('#incidentUnreadSummary')).to_contain_text(': 0')
+                    expect(page.locator('#incidentList [data-incident-id="1"]')).to_have_count(0)
+                    page.locator('#incidentUnreadOnly').uncheck()
+                    page.locator('#incidentsFilter button[type=submit]').click()
                     for _ in range(2):
                         page.locator("#camerasRefresh").click()
                         expect(page.locator('#incidentList [data-incident-id="1"]')).to_have_count(1)
@@ -447,6 +453,22 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     expect(page.locator("#mapCount")).to_contain_text(f"Всего: {TOTAL}")
                     expect(page.locator('#fleetMap [data-map-marker="MAP-NEW"]')).to_have_count(0)
                     snap("regional-map-admin.png")
+                    with closing(sqlite3.connect(db_path)) as db, db:
+                        db.execute("INSERT INTO violations(id,plate,plate_valid,conf,gate,status,camera_id,"
+                                   "zone,address,detected_t,hour,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                                   (42, '', 0, 0.2, 'reject', 'dismissed', 'MAP-31', 'Test zone', '',
+                                    time.time(), 0, time.time()))
+                        db.execute('INSERT INTO audit_log(actor, action, source_table, source_id, note, created_t) '
+                                   'VALUES(?,?,?,?,?,?)', ('operator', 'dismiss', 'violations', 42, 'Проверено', time.time()))
+                    page.locator('#tab-settings').click()
+                    page.locator('#adminAudit summary').click()
+                    expect(page.locator('#auditRows')).to_contain_text('Проверено')
+                    page.locator('#auditRows').get_by_role('button', name='Нарушение №42').click()
+                    expect(page.locator('#recordBody')).to_contain_text('MAP-31')
+                    page.locator('#closeCardButton').click()
+                    page.locator('#logoutButton').click()
+                    expect(page.locator('#auditRows tr')).to_have_count(0)
+                    checks.append('admin_audit_reads_actual_entries_and_clears_on_logout')
                     assert not errors, errors
                     checks.append("admin_pick_cancel_prefill_without_write_save_write_only_rtsp_delete_cancel_and_confirm")
                     browser.close()

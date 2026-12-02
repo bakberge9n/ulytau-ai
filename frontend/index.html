@@ -63,6 +63,7 @@
           <div class="card-head"><h2 id="journalTitle">Журнал нарушений</h2><div><div class="actions"><button class="btn secondary small" id="exportXlsx" type="button">Excel</button><button class="btn secondary small" id="exportPdf" type="button">PDF</button><button class="btn secondary small" id="refreshButton" type="button">Обновить</button></div><p class="export-caption">Экспорт применённых фильтров · до 10 000 записей</p></div></div>
           <div class="table-wrap"><table id="journal"><thead id="journalHead"></thead><tbody id="journalBody"></tbody></table></div>
           <div class="journal-foot" id="journalSummary">Ожидание данных API.</div>
+          <nav class="fleet-pager" id="journalPager" aria-label="Страницы журнала" hidden><span id="journalPageLabel" class="muted small" aria-live="polite"></span><div class="actions"><button id="journalPrevious" class="btn secondary small" type="button">Назад</button><button id="journalNext" class="btn secondary small" type="button">Ранее</button></div></nav>
         </section>
         <details class="card" id="visitArchive">
           <summary class="card-head"><strong>Архив проездов через зону</strong></summary>
@@ -73,7 +74,7 @@
         <section class="card" id="hourlyCard"><div class="card-head"><h3>Зафиксированные нарушения по часу UTC</h3></div><div class="card-body"><div class="bars" id="hourBars" aria-label="Распределение нарушений по часам"></div><p class="muted small" id="hourlyNote" style="margin-top:10px">Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.</p></div><div class="card-head"><h3>Зафиксированные нарушения по камерам</h3></div><div class="card-body"><dl class="summary-list" id="cameraAnalytics"></dl></div></section>
       </div>
       <aside class="stack side-grid">
-        <section class="card" id="violationAlerts"><div class="card-head"><h3>Лента оповещений</h3></div><div class="card-body" id="violationAlertList"><p class="muted small">Ожидание данных API.</p></div></section>
+        <section class="card" id="violationAlerts"><div class="card-head"><h3>Лента оповещений</h3><span id="violationUnread" class="muted small" aria-live="polite"></span></div><div class="card-body" id="violationAlertList"><p class="muted small">Ожидание данных API.</p></div></section>
         <section class="card"><div class="card-head"><h3>Готовность системы</h3></div><div class="card-body"><div class="service"><p class="service-title">Обработчик видео и CV</p><p class="service-note" id="workerSummary">Состояние обработчиков ещё не получено.</p></div><div class="service"><p class="service-title">Telegram / WhatsApp / Gmail</p><p class="service-note" id="deliverySummary">Доставка не подтверждена. Ожидание состояния очереди.</p></div><div class="service"><p class="service-title">Службы сети камер</p><div class="service-note" id="serviceSummary">Состояние служб ещё не получено.</div></div><div class="service"><p class="service-title">Настройки и зоны</p><p class="service-note" id="zoneHelp">Администратор может редактировать зоны по последнему полученному кадру камеры.</p><p class="runtime-stamp" id="runtimeUpdated">Состояние системы ещё не загружено.</p></div></div></section>
         <section class="card"><div class="card-head"><h3>Камеры из конфигурации</h3><span class="muted small" id="cameraCount">—</span></div><div class="card-body" id="cameraList"><p class="muted small">Ожидание конфигурации.</p></div></section>
         <section class="card"><div class="card-head"><h3>Параметры обработки</h3></div><div class="card-body"><dl class="summary-list" id="settingsSummary"></dl><p class="muted small" style="margin-top:13px">После изменения зон проверьте состояние обработчика. Работающий процесс должен перечитать конфигурацию при перезапуске.</p></div></section>
@@ -122,15 +123,18 @@ async function jsonRequest(path,options){const response=await request(path,optio
 function cancelRequests(){clearTimeout(state.timer);state.timer=null;state.requestId++;if(state.requestController)state.requestController.abort();state.requestController=null;}
 function revokeImages(){for(const url of state.objectUrls)URL.revokeObjectURL(url);state.objectUrls=[];}
 function closeCard(clearRoute=true){if(clearRoute&&/^#\/(violations|parkings)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
-function logout(message=''){
+function logout(message='',keepRoute=false){
   window.PhoneConsole?.close();
   state.sessionId++;state.loginController?.abort();state.loginController=null;$('loginButton').disabled=false;$('loginButton').textContent='Войти';
   $('visitArchive').open=false;clearVisitArchive();
+  resetJournalPage();
+  $('filterForm').reset();state.filters={};
   window.FleetUI?.onLogout();
   cancelRequests();closeCard(false);closeZones();if(state.exportController)state.exportController.abort();state.system=null;state.settingsVersion=null;state.token='';state.username='';state.displayName='';state.userId='';state.accountVersion=null;state.role='';state.records=[];state.analytics=null;state.settings=null;state.lastUpdated=null;
+  if(!keepRoute&&/^#\/(violations|parkings|camera-incidents)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);
   $('dashboard').hidden=true;$('loginScreen').hidden=false;$('password').value='';$('userLabel').textContent='';$('journalBody').replaceChildren();$('stats').replaceChildren();$('cameraList').replaceChildren();$('settingsSummary').replaceChildren();renderViolationAlerts();showError('loginError',message);$('password').focus();
 }
-function expireSession(){logout('Сессия завершена или доступ отозван. Войдите снова.');}
+function expireSession(){logout('Сессия завершена или доступ отозван. Войдите снова.',true);}
 $('loginForm').addEventListener('submit',async event=>{
   event.preventDefault();const button=$('loginButton');if(button.disabled)return;const username=$('username').value.trim(),password=$('password').value;if(!username||!password)return;
   const sessionId=++state.sessionId;state.loginController?.abort();state.loginController=new AbortController();button.disabled=true;button.textContent='Вход…';showError('loginError','');
@@ -173,21 +177,38 @@ function readFilters(){
   if(filters.from_t!==undefined&&filters.to_t!==undefined&&filters.from_t>=filters.to_t)throw new Error('Начало периода должно быть раньше его конца.');return filters;
 }
 function queryString(filters,analytics=false){const params=new URLSearchParams();for(const [key,value]of Object.entries(filters)){if(value!==''&&value!==undefined&&(!analytics||['from_t','to_t','camera_id'].includes(key)))params.set(key,String(value));}return params.toString();}
-function applyFilters(){try{const next=readFilters();if(JSON.stringify(next)!==JSON.stringify(state.filters)){state.records=[];state.analytics=null;state.lastUpdated=null;renderEmpty('Загрузка событий','Применяем выбранные условия.');renderStats(null);renderHours(null);$('lastUpdated').textContent='Данные ещё не загружены';$('journalSummary').textContent='Ожидание данных API.';}state.filters=next;showError('requestError','');refresh();}catch(error){showError('requestError',errorText(error));}}
+let journalPage=0, journalCursors=[null], pagedJournal=false;
+function resetJournalPage(){journalPage=0;journalCursors=[null];pagedJournal=false;renderJournalPager();}
+function renderJournalPager(busy=false){
+  $('journalPager').hidden=!pagedJournal||journalCursors.length<2;
+  $('journalPageLabel').textContent=`Страница ${journalPage+1}`;
+  $('journalPrevious').disabled=busy||journalPage===0;
+  $('journalNext').disabled=busy||journalPage+1>=journalCursors.length;
+}
+$('journalPrevious').addEventListener('click',()=>refresh(journalPage-1));
+$('journalNext').addEventListener('click',()=>refresh(journalPage+1));
+function applyFilters(){try{const next=readFilters();if(JSON.stringify(next)!==JSON.stringify(state.filters)){resetJournalPage();state.records=[];state.analytics=null;state.lastUpdated=null;renderEmpty('Загрузка событий','Применяем выбранные условия.');renderStats(null);renderHours(null);$('lastUpdated').textContent='Данные ещё не загружены';$('journalSummary').textContent='Ожидание данных API.';}state.filters=next;showError('requestError','');refresh();loadVisitArchive();}catch(error){showError('requestError',errorText(error));}}
 $('filterForm').addEventListener('submit',event=>{event.preventDefault();applyFilters();});
 $('resetFilters').addEventListener('click',()=>{$('filterForm').reset();applyFilters();});
 $('refreshButton').addEventListener('click',applyFilters);
-async function refresh(){
-  if(!state.token||window.FleetUI?.active())return;clearTimeout(state.timer);if(state.requestController)state.requestController.abort();const controller=new AbortController();state.requestController=controller;const id=++state.requestId;const selectedModule=state.module;
-  $('refreshButton').disabled=true;$('refreshButton').textContent='Обновление…';refreshSystem(id,controller.signal);
+async function refresh(targetPage=journalPage){
+  if(!state.token||window.FleetUI?.active()||targetPage<0||targetPage>=journalCursors.length)return;clearTimeout(state.timer);if(state.requestController)state.requestController.abort();const controller=new AbortController();state.requestController=controller;const id=++state.requestId;const selectedModule=state.module;
+  $('refreshButton').disabled=true;$('refreshButton').textContent='Обновление…';renderJournalPager(true);refreshSystem(id,controller.signal);
   try{
-    const path=selectedModule==='yellow'?'/api/violations':'/api/parkings';const [records,analytics]=await Promise.all([jsonRequest(path+'?'+queryString(state.filters),{signal:controller.signal}),jsonRequest('/api/analytics?'+queryString(state.filters,true),{signal:controller.signal})]);
+    const path=selectedModule==='yellow'?'/api/violations':'/api/parkings';
+    const query=new URLSearchParams(queryString(state.filters));query.set('page_size','50');
+    if(journalCursors[targetPage]!==null)query.set('before',String(journalCursors[targetPage]));
+    const [page,analytics]=await Promise.all([jsonRequest(path+'?'+query,{signal:controller.signal}),jsonRequest('/api/analytics?'+queryString(state.filters,true),{signal:controller.signal})]);
+    const records=Array.isArray(page)?page:page?.items;
     if(id!==state.requestId||!state.token)return;if(!Array.isArray(records)||!analytics||typeof analytics!=='object')throw new Error('Формат данных API не соответствует журналу.');
+    pagedJournal=!Array.isArray(page);journalPage=pagedJournal?targetPage:0;
+    journalCursors.length=journalPage+1;
+    if(pagedJournal&&Number.isSafeInteger(page.next_before)&&page.next_before>0)journalCursors.push(page.next_before);
     state.records=records;state.analytics=analytics;state.lastUpdated=new Date();renderJournal();renderStats(analytics);renderHours(analytics);setConnection('live','API: доступен');$('lastUpdated').textContent='Обновлено '+state.lastUpdated.toLocaleTimeString('ru-RU');showError('requestError','');$('journalCard').dataset.state=records.length?'ready':'empty';
   }catch(error){
     if(error.name==='AbortError'||id!==state.requestId||!state.token)return;setConnection('error','API: ошибка');$('journalCard').dataset.state='error';showError('requestError',errorText(error)+(state.lastUpdated?' Показаны ранее загруженные данные.':''));if(!state.lastUpdated)renderEmpty('Данные не загружены','Исправьте ошибку соединения и нажмите «Обновить».');
   }finally{
-    if(id===state.requestId){$('refreshButton').disabled=false;$('refreshButton').textContent='Обновить';state.requestController=null;if(state.token)state.timer=setTimeout(refresh,5000);}
+    if(id===state.requestId){$('refreshButton').disabled=false;$('refreshButton').textContent='Обновить';renderJournalPager();state.requestController=null;if(state.token)state.timer=setTimeout(refresh,5000);}
   }
 }
 function headers(){return state.module==='yellow'?['№','ГРНЗ','Камера','Статус','Обнаружено','Зафиксировано','']:['№','ГРНЗ','Камера','Статус','Въезд / наблюдение','Выезд','Длительность','Сумма',''];}
@@ -204,7 +225,7 @@ function renderJournal(){
     else{cell(row,null).append(node('span',statusNames[record.status]||'Не указан','badge '+(record.status==='review'?'review':record.status==='open'?'detected':'completed')));cell(row,formatDate(record.enter_t));cell(row,formatDate(record.exit_t));cell(row,formatDuration(record.duration_sec));cell(row,record.amount===null||record.amount===undefined?'Не начислено':formatNumber(record.amount)+' ₸');}
     const button=node('button','Карточка','btn secondary small');button.type='button';button.dataset.openRecord=String(record.id);button.addEventListener('click',()=>openCard(record.id));cell(row,null).append(button);body.append(row);
   }
-  $('journalSummary').textContent=`Показано ${state.records.length} записей; API возвращает до 500 последних совпадений. Состояние доставки указано в карточке каждой записи.`;
+  $('journalSummary').textContent=`Показано записей: ${state.records.length}. Состояние доставки указано в карточке.`;
 }
 let visitRequest=null, visitBefore=null;
 function clearVisitArchive(){
@@ -254,9 +275,6 @@ async function loadVisitArchive(before=null){
 $('visitArchive').addEventListener('toggle',()=>{$('visitArchive').open?loadVisitArchive():clearVisitArchive();});
 $('visitLatest').addEventListener('click',()=>loadVisitArchive());
 $('visitNext').addEventListener('click',()=>{if(visitBefore)loadVisitArchive(visitBefore);});
-$('filterForm').addEventListener('submit',()=>loadVisitArchive());
-$('resetFilters').addEventListener('click',()=>loadVisitArchive());
-$('refreshButton').addEventListener('click',()=>loadVisitArchive());
 function renderStats(data){
   const el=$('stats');el.replaceChildren();const items=state.module==='yellow'?[['Зафиксировано',data?.violations_fixed,'Карточки нарушений'],['Всего обнаружений',data?.violations_detected,'Все статусы'],['Устранено за срок',data?formatNumber(data.cured_pct)+'%':null,data?`${formatNumber(data.violations_cured)} событий`:'По данным сервера'],['Повторные номера',data?.repeat_offenders,'Среди зафиксированных']]:[['Всего стоянок',data?.parking_count,'Завершённые записи'],['Начислено',data?formatNumber(data.parking_revenue)+' ₸':null,'Не является подтверждением оплаты']];
   for(const [label,value,note]of items){const item=node('div',null,'stat');item.append(node('div',label,'stat-label'),node('div',value===null||value===undefined?'—':typeof value==='number'?formatNumber(value):value,'stat-value'),node('div',note,'stat-note'));el.append(item);}
@@ -268,14 +286,14 @@ function renderStats(data){
 function renderHours(data){$('hourlyCard').hidden=state.module!=='yellow';const el=$('hourBars');el.replaceChildren();if(!data){$('hourlyNote').textContent='Данные графика ещё не загружены.';return;}$('hourlyNote').textContent='Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.';const values=Array.from({length:24},(_,hour)=>number(data?.by_hour?.[String(hour)]));const max=Math.max(1,...values);for(let hour=0;hour<24;hour++){const wrap=node('div',null,'hour-column');wrap.title=`${hour}:00 — ${values[hour]}`;const bar=node('div',null,'hour-bar');bar.style.height=(values[hour]/max*70)+'px';const label=node('span',hour%3===0?String(hour):'','hour-label');wrap.append(bar,label);el.append(wrap);}}
 function switchModule(selected,keepRoute=false){
   const resumed=window.FleetUI?.onJournalSwitch(selected);
-  if(state.module===selected){if(resumed)refresh();return;}closeCard(!keepRoute);cancelRequests();if(state.exportController)state.exportController.abort();state.module=selected;state.cameraPage=0;state.records=[];state.analytics=null;state.lastUpdated=null;
+  if(state.module===selected){if(resumed)refresh();return;}closeCard(!keepRoute);cancelRequests();if(state.exportController)state.exportController.abort();state.module=selected;state.cameraPage=0;state.records=[];state.analytics=null;state.lastUpdated=null;resetJournalPage();
   $('visitArchive').hidden=selected!=='yellow';$('visitArchive').open=false;clearVisitArchive();
   $('tab-yellow').setAttribute('aria-selected',String(selected==='yellow'));$('tab-parking').setAttribute('aria-selected',String(selected==='parking'));$('pageTitle').textContent=selected==='yellow'?'Yellow Line Guard':'Smart Parking';$('journalTitle').textContent=selected==='yellow'?'Журнал нарушений':'Журнал парковок';$('statusFilterWrap').hidden=false;renderStatusOptions();$('hourlyCard').hidden=selected!=='yellow';$('lastUpdated').textContent='Данные ещё не загружены';$('cameraFilter').value='';renderCameras();renderSettings();renderStats(null);renderHours(null);renderViolationAlerts();renderEmpty('Загрузка событий','Получаем записи выбранного модуля.');applyFilters();
 }
 $('tab-yellow').addEventListener('click',()=>switchModule('yellow'));$('tab-parking').addEventListener('click',()=>switchModule('parking'));
 $('logoutButton').addEventListener('click',()=>logout());$('closeCardButton').addEventListener('click',closeCard);$('recordDialog').addEventListener('cancel',event=>{event.preventDefault();closeCard();});$('recordDialog').addEventListener('click',event=>{if(event.target===$('recordDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeCard();}});
 function detail(dl,key,value){dl.append(node('dt',key),node('dd',value??'—'));}
-async function openCard(id){
+async function openCard(id,{acknowledgeAlert=false}={}){
   closeCard(false);const cardVersion=++state.cardId,selectedModule=state.module;history.replaceState(null,'',`#/${selectedModule==='yellow'?'violations':'parkings'}/${id}`);const controller=new AbortController();state.cardController=controller;const base=selectedModule==='yellow'?'/api/violations':'/api/parkings';
   $('recordTitle').textContent='Карточка №'+id;$('recordBody').append(node('p','Загрузка записи…','muted'));$('recordDialog').showModal();
   try{
@@ -291,6 +309,7 @@ async function openCard(id){
     const evidence=node('div',null,'evidence-grid');body.append(evidence);const kinds=selectedModule==='yellow'?[['detected','Кадр при обнаружении'],['fixed','Кадр при фиксации']]:[['enter','Кадр въезда'],['exit','Кадр выезда']];
     for(const [kind,label]of kinds){const figure=node('figure',null,'evidence');figure.dataset.evidence=kind;const placeholder=node('div','Загрузка кадра…','placeholder');figure.append(placeholder,node('figcaption',label));evidence.append(figure);loadEvidence(base+'/'+encodeURIComponent(id)+'/evidence/'+kind,figure,placeholder,label,kind,cardVersion,controller.signal);}
     body.append(node('p',selectedModule==='yellow'?'Материалы предназначены для проверки уполномоченным сотрудником. Отсутствующие кадры не заменяются другими изображениями.':'Начисленная сумма взята из базы. Статус доставки и факт оплаты этим экраном не подтверждаются.','notice dialog-note'));
+    if(acknowledgeAlert&&record.status==='fixed')markViolationAlert(id,body,controller.signal);
   }catch(error){if(error.name==='AbortError'||cardVersion!==state.cardId||!state.token)return;$('recordBody').replaceChildren(node('p',errorText(error),'error-box'));}
 }
 function renderCardExport(body,id,signal){
@@ -347,13 +366,29 @@ function renderViolationAlerts(){
   $('violationAlerts').hidden=state.module!=='yellow';
   const list=$('violationAlertList');list.replaceChildren();
   const alerts=state.system?.violation_alerts;
+  const unread=state.system?.violation_alert_unread;
+  $('violationUnread').textContent=Number.isSafeInteger(unread)?`Непрочитано в ленте: ${unread}`:'';
   if(!Array.isArray(alerts)||!alerts.length){list.append(node('p',Array.isArray(alerts)?'Зафиксированных нарушений пока нет.':'Лента недоступна.','muted small'));return;}
   for(const item of alerts){
     const row=node('div',null,'camera-item'),button=node('button','Карточка №'+item.id,'btn secondary small');
-    button.type='button';button.dataset.violationAlert=String(item.id);button.addEventListener('click',()=>openCard(item.id));
+    const pending=Number.isSafeInteger(unread)&&item.acknowledged_t==null;
+    button.type='button';button.dataset.violationAlert=String(item.id);button.addEventListener('click',()=>openCard(item.id,{acknowledgeAlert:pending}));
     row.append(node('p',item.plate_valid===1&&item.plate?item.plate:'Номер не распознан','service-title'),
       node('p',[item.camera_id,item.address||item.zone,formatDate(item.fixed_t)].filter(Boolean).join(' · '),'service-note'),button);list.append(row);
+    if(pending)row.append(node('span','Непрочитано','badge unknown'));
   }
+}
+async function markViolationAlert(id,body,signal){
+  try{
+    const read=await jsonRequest(`/api/violation-alerts/${id}/read`,{method:'PUT',signal});
+    if(signal.aborted)return;
+    const alert=state.system?.violation_alerts?.find(item=>item.id===id);
+    if(alert&&alert.acknowledged_t==null){
+      alert.acknowledged_t=read.acknowledged_t;
+      state.system.violation_alert_unread=state.system.violation_alerts.filter(item=>item.acknowledged_t==null).length;
+      renderViolationAlerts();
+    }
+  }catch(error){if(!signal.aborted)body.append(node('p','Не удалось отметить оповещение прочитанным. '+errorText(error),'error-box small'));}
 }
 async function refreshSystem(requestId,signal){
   try{const data=await jsonRequest('/api/system',{signal});if(requestId!==state.requestId||!state.token)return;if(!data||typeof data.workers!=='object')throw new Error('Некорректное состояние системы');state.system=data;$('runtimeUpdated').textContent='Проверено '+new Date().toLocaleTimeString('ru-RU');renderSystem();}
