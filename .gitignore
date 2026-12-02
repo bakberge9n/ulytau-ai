@@ -5,6 +5,8 @@ data/
 models/
 *.db
 .env
+turnserver.private.conf
+mediamtx.private.yml
 .pytest_cache/
 *.mp4
 frames/

@@ -450,6 +450,49 @@ def test_preflight_matches_live_worker_and_first_frame_modes(app_state, tmp_path
     assert not wrong_source['ok']
 
 
+@pytest.mark.parametrize("turn_ip,tls_port,expected", [
+    ("8.8.4.4", 5349, 0),
+    ("1.1.1.1", 443, 0),
+    ("8.8.4.4", 443, 2),
+    ("100.64.1.10", 5349, 2),
+])
+def test_prepare_phone_turn_config(tmp_path, turn_ip, tls_port, expected):
+    import os
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[2] / "scripts/prepare_phone_turn.py"
+    target = tmp_path / "private"
+    command = [sys.executable, str(script), "--directory", str(target), "--media-ip", "8.8.4.4",
+               "--turn-ip", turn_ip, "--turn-host", "relay.example.org", "--certificate",
+               "/etc/tls/fullchain.pem", "--private-key", "/etc/tls/key.pem", "--tls-port", str(tls_port)]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+    assert result.returncode == expected
+    if expected:
+        assert not target.exists()
+        return
+    turn_path = target / "turnserver.private.conf"
+    media_path = target / "mediamtx.private.yml"
+    turn_text = turn_path.read_text(encoding="utf-8")
+    media = media_path.read_text(encoding="utf-8")
+    directives = set(turn_text.splitlines())
+    secret = next(line.split("=", 1)[1] for line in directives if line.startswith("static-auth-secret="))
+    assert secret and secret not in result.stdout and secret not in result.stderr
+    assert {"use-auth-secret", "no-cli", "no-tcp-relay", "allowed-peer-ip=8.8.4.4",
+            "denied-peer-ip=0.0.0.0-255.255.255.255", f"listening-ip={turn_ip}"} <= directives
+    assert "webrtcLocalUDPAddress: 8.8.4.4:8189" in media and "webrtcIPsFromInterfaces: false" in media
+    ice = json.loads(media.split("webrtcICEServers2: ", 1)[1])
+    assert [entry["url"] for entry in ice] == [
+        "stun:relay.example.org:3478", "turn:relay.example.org:3478?transport=udp",
+        "turn:relay.example.org:3478?transport=tcp", f"turns:relay.example.org:{tls_port}?transport=tcp"]
+    assert all(entry["clientOnly"] for entry in ice)
+    assert all(entry["username"] == "AUTH_SECRET" and entry["password"] == secret for entry in ice[1:])
+    if os.name != "nt":
+        assert turn_path.stat().st_mode & 0o777 == media_path.stat().st_mode & 0o777 == 0o600
+    assert subprocess.run(command, capture_output=True, timeout=15).returncode == 2
+    assert turn_path.read_text(encoding="utf-8") == turn_text
+
+
 @pytest.mark.parametrize('url, expected', [('http://127.0.0.1:8000', False),
                                            ('http://guard.example/', False),
                                            ('https://guard.example/guard', False),
