@@ -24,6 +24,15 @@ CREATE TABLE IF NOT EXISTS notification_jobs(
 """
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS assistant_feedback (
+  receipt TEXT PRIMARY KEY,
+  mode TEXT NOT NULL,
+  actions TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  latency_ms INTEGER NOT NULL,
+  rating TEXT NOT NULL,
+  created_t REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS revoked_web_sessions (
   token_digest TEXT PRIMARY KEY,
   expires_t INTEGER NOT NULL

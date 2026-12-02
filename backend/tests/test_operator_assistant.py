@@ -134,6 +134,23 @@ def test_logout_revokes_one_session_for_api_ai_and_reports():
         assert client.get("/api/me", headers=second).status_code == 200
 
 
+def test_feedback_is_scoped_to_its_user_and_does_not_store_message_text():
+    with TestClient(app) as client:
+        operator, admin = login(client), login(client, "admin")
+        reply = ask(client, operator, "Открой карту").json()
+        payload = {"receipt": reply["feedback_receipt"], "rating": "incorrect_data"}
+        assert client.post("/api/assistant/feedback", headers=admin, json=payload).status_code == 404
+        assert client.post("/api/assistant/feedback", json=payload).status_code == 401
+        assert client.post("/api/assistant/feedback", headers=operator, json=payload).status_code == 204
+        assert client.post("/api/assistant/feedback", headers=operator,
+                           json={**payload, "rating": "helpful"}).status_code == 204
+        assert client.get("/api/admin/assistant-quality", headers=operator).status_code == 403
+        response = client.get("/api/admin/assistant-quality", headers=admin)
+        item, = response.json()["items"]
+        assert (item["rating"], item["count"], item["actions"]) == ("incorrect_data", 1, "navigate")
+        assert "Открой карту" not in str(db.query("SELECT * FROM assistant_feedback"))
+
+
 def test_provider_only_returns_validated_read_only_plans(monkeypatch):
     monkeypatch.setenv("ULYTAU_ASSISTANT_OPENAI_ENABLED", "1")
     monkeypatch.setenv("ULYTAU_ASSISTANT_OPENAI_MODEL", "synthetic")

@@ -349,6 +349,20 @@ def run(chromium: str | None, screenshots: Path | None):
                     assert pdf.value.path().read_bytes().startswith(b"%PDF-")
                     assert set(requested) <= allowed
                     checks.append("restricted_card_link_opens_evidence_and_pdf_without_dashboard_requests")
+
+                    feedback_page = browser.new_page()
+                    feedback_page.goto(origin + "/")
+                    feedback_page.locator("#username").fill("operator")
+                    feedback_page.locator("#password").fill(env["ULYTAU_OPERATOR_PW"])
+                    feedback_page.locator("#loginButton").click()
+                    feedback_page.locator("#assistantToggle").click()
+                    feedback_page.locator("#assistantQuestion").fill("Открой карту")
+                    feedback_page.locator("#assistantQuestion").press("Enter")
+                    turn = feedback_page.locator(".assistant-turn").last
+                    turn.get_by_text("Оценить ответ", exact=True).click()
+                    turn.get_by_role("button", name="Помогло", exact=True).click()
+                    expect(turn).to_contain_text("Оценка сохранена.")
+                    checks.append("assistant_feedback_submitted_from_operator_workspace")
                     browser.close()
             except Exception:
                 log.seek(0)

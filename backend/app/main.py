@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import accounts, assistant, auth, cases, config, db, evidence, monitoring, reports, runtime, team
+from . import accounts, assistant, assistant_quality, auth, cases, config, db, evidence, monitoring, reports, runtime, team
 from .learning import active_learning
 from .notify import outbox
 from .notify import telegram_binding, telegram_cards
@@ -752,6 +752,7 @@ def operator_overview(user=Depends(require_user)):
 
 @app.post("/api/assistant")
 def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
+    started = time.monotonic()
     actor = telegram_card_actor(user)
     dialogue, context = assistant.dialogue_context(actor, payload.dialogue)
     plans = assistant.local_steps(payload.question)
@@ -770,8 +771,10 @@ def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
             raise HTTPException(429, "Лимит запросов к модели исчерпан. Быстрые команды доступны.") from None
     if not plans:
         return {"dialogue": dialogue, "mode": mode,
+                "feedback_receipt": assistant_quality.offer(actor, mode, [], "clarification", time.monotonic() - started),
                 "message": "Уточните, что нужно найти. Например, можно спросить о состоянии камер, событиях или отчёте за период."}
     results = []
+    outcome = "routed"
     for plan in plans:
         try:
             step = assistant_execute(plan, user, context)
@@ -779,9 +782,27 @@ def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
             if len(plans) == 1 or problem.status_code not in (403, 404, 422):
                 raise
             step = {"message": problem.detail}
+            outcome = f"partial_{problem.status_code}"
         results.append(step)
         context = assistant.remember(actor, dialogue, context, step, searched=plan.action == "violations")
-    return {"dialogue": dialogue, "mode": mode, **(results[0] if len(results) == 1 else {"steps": results})}
+    receipt = assistant_quality.offer(actor, mode, [plan.action for plan in plans], outcome, time.monotonic() - started)
+    return {"dialogue": dialogue, "mode": mode, "feedback_receipt": receipt,
+            **(results[0] if len(results) == 1 else {"steps": results})}
+
+
+@app.post("/api/assistant/feedback", status_code=204)
+def rate_assistant_response(payload: assistant_quality.Feedback, user=Depends(require_user)):
+    if not assistant_quality.submit(telegram_card_actor(user), payload):
+        raise HTTPException(404, "Ответ для оценки недоступен")
+    return Response(status_code=204)
+
+
+@app.get("/api/admin/assistant-quality")
+def assistant_quality_summary(user=Depends(require_admin)):
+    return {"items": db.query("SELECT mode, actions, outcome, rating, COUNT(*) AS count, "
+                              "ROUND(AVG(latency_ms),1) AS mean_latency_ms FROM assistant_feedback "
+                              "WHERE created_t >= ? GROUP BY mode,actions,outcome,rating ORDER BY count DESC",
+                              (time.time() - assistant_quality.RETENTION_SECONDS,))}
 
 
 @app.delete("/api/assistant/dialogue/{key}", status_code=204)

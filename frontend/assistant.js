@@ -279,10 +279,32 @@
     for (const step of data.steps || [data]) renderStep(turn, step);
     if (data.mode === 'openai') turn.append(node('p', 'Запрос распознан моделью OpenAI', 'muted small'));
     if (data.mode === 'local_model') turn.append(node('p', 'Запрос распознан локальной моделью', 'muted small'));
+    if (data.feedback_receipt) turn.append(feedbackControl(data.feedback_receipt));
     const history = $('assistantHistory');
     if (history.childElementCount >= 12) history.firstElementChild.remove();
     history.append(turn);
     history.scrollTop = history.scrollHeight;
+  }
+
+  function feedbackControl(receipt) {
+    const panel = node('details'); panel.append(node('summary', 'Оценить ответ'));
+    const buttons = node('div', null, 'actions'), status = node('p', null, 'muted small');
+    status.setAttribute('role', 'status');
+    for (const [rating, label] of [['helpful','Помогло'], ['unhelpful','Не помогло'],
+      ['incorrect_data','Неверные данные'], ['action_missing','Не выполнил действие']]) {
+      buttons.append(action(label, async () => {
+        for (const button of buttons.children) button.disabled = true;
+        try {
+          await request('/api/assistant/feedback', {method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({receipt,rating})});
+          buttons.hidden = true; status.textContent = 'Оценка сохранена.';
+        } catch (problem) {
+          status.textContent = problem.message;
+          for (const button of buttons.children) button.disabled = false;
+        }
+      }));
+    }
+    panel.append(buttons,status); return panel;
   }
 
   async function ask(question) {
