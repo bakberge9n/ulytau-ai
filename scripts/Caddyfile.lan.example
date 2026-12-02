@@ -1,0 +1,21 @@
+{
+  admin off
+  skip_install_trust
+  auto_https disable_redirects
+  storage file_system {
+    root {$ULYTAU_LAN_CADDY_DATA}
+  }
+}
+
+# Set ULYTAU_LAN_IP and ULYTAU_LAN_CIDR from the same Wi-Fi interface.
+https://{$ULYTAU_LAN_IP}:{$ULYTAU_LAN_HTTPS_PORT:8443} {
+  bind {$ULYTAU_LAN_IP}
+  tls internal
+  @local remote_ip {$ULYTAU_LAN_CIDR}
+  handle @local {
+    reverse_proxy 127.0.0.1:8000
+  }
+  handle {
+    respond 403
+  }
+}

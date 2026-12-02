@@ -53,7 +53,7 @@
       keepalive: true, signal: AbortSignal.timeout(6000)});
     if (response.status !== 404) await checked(response);
   }
-  async function connect({id, token, track, video, onState = () => {}, signal}) {
+  async function connect({id, token, track, video, onState = () => {}, onPlaybackBlocked = () => {}, signal}) {
     const codecs = supportedCodecs();
     signal = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
     const direction = track ? 'whip' : 'whep';
@@ -84,7 +84,7 @@
       }
       if (video) peer.ontrack = event => {
         video.srcObject = event.streams[0] || new MediaStream([event.track]);
-        video.play().catch(() => {});
+        video.play().catch(error => {if (!closed && error.name === 'NotAllowedError') onPlaybackBlocked();});
       };
       peer.onconnectionstatechange = () => onState(peer.connectionState);
       await peer.setLocalDescription(await peer.createOffer());

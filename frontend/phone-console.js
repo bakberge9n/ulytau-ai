@@ -126,6 +126,11 @@
       }
       const actions = document.createElement('div');
       actions.className = 'actions';
+      const startVideo = button('Запустить видео', async () => {
+        try {await video.play();startVideo.hidden = true;status.textContent = 'Ожидаем кадры…';}
+        catch {status.textContent = 'Браузер пока не разрешил запуск видео. Нажмите «Запустить видео» ещё раз.';}
+      });
+      startVideo.hidden = true;
       const showFrame = button('Кадр анализа', async () => {
         showFrame.disabled = true;
         clearFrame();
@@ -151,6 +156,7 @@
         let failures = 0;
         function retry() {
           if (!live()) return;
+          startVideo.hidden = true;
           clearInterval(handle.monitor);
           status.textContent = 'OFFLINE · Кадры не поступают. Переподключаем просмотр…';
           browserStats.textContent = '';
@@ -175,6 +181,11 @@
             if (!live()) return;
             handle.session = await PhoneRTC.connect({id: item.id, token: state.token, video,
               signal: handle.abort.signal,
+              onPlaybackBlocked: () => {
+                if (!live()) return;
+                startVideo.hidden = false;
+                status.textContent = 'Нажмите «Запустить видео», чтобы начать просмотр.';
+              },
               onState: value => {interrupted = ['failed', 'disconnected'].includes(value);}});
             if (!live()) {
               await handle.session.close();
@@ -195,7 +206,7 @@
                 failures = 0;
                 status.textContent = 'LIVE · ' + item.id;
               }
-              if (card.hidden && !interrupted) {
+              if ((card.hidden || !startVideo.hidden) && !interrupted) {
                 lastFrame = performance.now();
                 return;
               }
@@ -222,7 +233,7 @@
         attach();
       });
       watch.disabled = !canView;
-      actions.append(watch);
+      actions.append(watch, startVideo);
       if (item.can_view) actions.append(showFrame);
       const enlarge = button('Увеличить', () => select(item.id, true));
       actions.append(enlarge);
@@ -320,7 +331,7 @@
   dialog.addEventListener('close', () => {if (!dialog.open) resetConsole();});
   window.PhoneConsole = {
     statusLabel,
-    open(id = null, onJournal = null) {
+    open(id = null, onJournal = null, playAll = false) {
       selected = id;
       journal = onJournal;
       if (!dialog.open) {
@@ -328,7 +339,7 @@
         say('Загружаем список камер…');
         dialog.showModal();
       } else select(id);
-      refresh(Boolean(id));
+      refresh(Boolean(id) || playAll);
     },
     close() {if (dialog.open) dialog.close();},
   };

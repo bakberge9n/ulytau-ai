@@ -228,6 +228,41 @@ def run(chromium: str | None, screenshots: Path | None):
                     page.locator("#closeZones").click()
                     checks.append("real_frame_zone_save_preserves_other_cameras_and_rejects_stale_edits")
 
+                    page.locator('[data-edit-zones="CAM-Y"]').click()
+                    canvas = page.locator("#zoneCanvas")
+                    expect(canvas).to_be_visible()
+                    page.locator("#newYellowLine").click()
+                    for x, y in ((.25, .42), (.72, .42)):
+                        page.locator("#zoneX").fill(str(x))
+                        page.locator("#zoneY").fill(str(y))
+                        page.locator("#addZonePoint").click()
+                    bounds = canvas.bounding_box()
+                    page.mouse.move(bounds["x"] + bounds["width"]*.72, bounds["y"] + bounds["height"]*.42)
+                    page.mouse.down()
+                    page.mouse.move(bounds["x"] + bounds["width"]*.79, bounds["y"] + bounds["height"]*.58, steps=8)
+                    page.mouse.up()
+                    with page.expect_response(lambda response: response.url == origin + "/api/settings"
+                                              and response.request.method == "PUT") as saved_line:
+                        page.locator("#saveZones").click()
+                    assert saved_line.value.status == 200
+                    line = next(z for z in json.loads(settings_path.read_text())["zones"] if z["id"].startswith("line-"))
+                    assert line["kind"] == "forbidden" and line["camera_id"] == "CAM-Y"
+                    assert len(line["polygon"]) == 4 and max(y for _, y in line["polygon"]) > .58
+                    page.locator("#closeZones").click()
+                    page.locator('[data-edit-zones="CAM-Y"]').click()
+                    page.locator("#zoneSelect").select_option(line["id"])
+                    page.locator("#deleteZone").click()
+                    page.locator("#undoZonePoint").click()
+                    expect(page.locator("#zoneSelect")).to_have_value(line["id"])
+                    page.locator("#restorePreviousZones").click()
+                    expect(page.locator("#zoneHint")).to_contain_text("Предыдущая версия загружена")
+                    expect(page.locator(f'#zoneSelect option[value="{line["id"]}"]')).to_have_count(0)
+                    assert any(item["id"] == line["id"] for item in json.loads(settings_path.read_text())["zones"])
+                    page.locator("#resetZoneDraft").click()
+                    expect(page.locator(f'#zoneSelect option[value="{line["id"]}"]')).to_have_count(1)
+                    page.locator("#closeZones").click()
+                    checks.append("yellow_line_endpoint_moves_and_saved_band_reloads_as_camera_analysis_zone")
+
                     page.locator('[data-edit-zones="CAM-Z"]').click()
                     expect(page.locator("#zoneError")).to_be_visible()
                     expect(page.locator("#zoneCanvas")).to_be_hidden()

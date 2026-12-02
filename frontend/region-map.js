@@ -75,6 +75,7 @@
       return el;
     };
     const effectiveState = camera => M.stale ? 'unknown' : stateOf(camera);
+    let retryOnShow = false;
     function hint(message) {
       $('mapEmpty').hidden = !message;
       $('mapEmpty').textContent = message || '';
@@ -315,6 +316,11 @@
     }
     listen($('mapTiles'), 'change', toggleTiles);
     listen($('mapRetryTiles'), 'click', toggleTiles);
+    listen(window, 'online', () => {
+      if (!M.tiles || $('mapRetryTiles').hidden) return;
+      if ($('fleetMap').getClientRects().length) toggleTiles();
+      else retryOnShow = true;
+    });
     listen($('mapFit'), 'click', fitPoints); listen($('mapRegion'), 'click', fitRegion);
     listen($('mapCity'), 'click', () => {M.map?.invalidateSize(); M.map?.setView(CITY_CENTER, 13, {animate: false});});
     listen($('mapExpand'), 'click', () => {const expanded = host.classList.toggle('expanded'); $('mapExpand').setAttribute('aria-pressed', String(expanded)); $('mapExpand').textContent = expanded ? 'Свернуть' : 'Развернуть'; M.map?.invalidateSize();});
@@ -365,6 +371,10 @@
       },
       invalidateSize: () => {
         M.map?.invalidateSize();
+        if (retryOnShow && $('fleetMap').getClientRects().length) {
+          retryOnShow = false;
+          if ($('mapTiles').checked) toggleTiles();
+        }
         // Polling stops on other workspaces. On return, old green/red dots must
         // not look current while the first new API request is in flight.
         if (!M.destroyed && M.loaded && !M.stale && M.receivedAt !== null && performance.now() - M.receivedAt > 30000)

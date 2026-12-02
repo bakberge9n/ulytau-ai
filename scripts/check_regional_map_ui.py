@@ -347,7 +347,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                         test_tile = tile.getvalue()
                     context.route("https://tile.openstreetmap.org/**", lambda route:
                                   route.fulfill(content_type="image/png", body=test_tile))
-                    page.locator("#mapRetryTiles").click()
+                    page.evaluate("window.dispatchEvent(new Event('online'))")
                     expect(page.locator("#mapStatus")).to_contain_text("OpenStreetMap включена")
                     page.locator("#mapTiles").uncheck()
                     checks.append("map_api_failure_grays_stale_health_and_tiles_recover_in_a_new_viewport")

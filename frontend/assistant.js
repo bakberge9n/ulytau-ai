@@ -49,7 +49,11 @@
     incidents: ['Сбои камер', 'tab-cameras', 'cameraIncidentsSection'],
     reports: ['Экспорт отчётов', 'tab-yellow', 'exportPdf'],
     timing: ['Время до фиксации', 'tab-settings', 'notificationsOpenTiming'],
-    add_camera: ['Управление камерами', 'tab-settings', 'newCamera']
+    add_camera: ['Управление камерами', 'tab-settings', 'newCamera'],
+    streams: ['Открыть трансляции', 'tab-cameras', 'openPhoneCameras'],
+    phone_pairing: ['Открыть выдачу QR', 'tab-cameras', 'openPhoneCameras'],
+    zones: ['Настроить линии и зоны', 'tab-cameras', 'fleetCameraList'],
+    delete_camera: ['Открыть управление камерой', 'tab-settings', 'cameraEditor']
   };
   const health = {healthy: 'работает', offline: 'нет связи', suspect: 'возможен сбой',
     starting: 'запускается', recovering: 'восстанавливается', maintenance: 'обслуживание',
@@ -76,7 +80,7 @@
     hideOverview();
     $(destination[1]).click();
     if (section === 'map' && cameraId) window.FleetUI?.focusMapCamera(cameraId);
-    if (section === 'cameras' && (cameraId || cameraState)) {
+    if ((section === 'cameras' || section === 'zones') && (cameraId || cameraState)) {
       $('cameraQuery').value = cameraId;
       $('cameraHealth').value = cameraState || 'all';
       $('camerasFilter').requestSubmit();
@@ -90,6 +94,9 @@
     $(destination[2])?.scrollIntoView({block: 'nearest'});
     if (section === 'timing') $('notificationsOpenTiming')?.click();
     if (section === 'reports') $('exportPdf').focus();
+    if (section === 'streams' || section === 'phone_pairing') window.FleetUI?.openPhoneCameras(cameraId || null, section === 'streams' && !cameraId);
+    if (section === 'zones' && cameraId) openZones(cameraId);
+    if (section === 'delete_camera' && cameraId) window.FleetUI?.openCameraSettings(cameraId);
   }
 
   function openEvent(id) {

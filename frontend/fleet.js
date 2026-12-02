@@ -564,7 +564,7 @@
     if (validCoordinate(camera)) actions.append(button('На карте', () => {F.regionMap?.showCamera(camera.id); $('fleetMap')?.scrollIntoView({behavior: 'smooth', block: 'center'});}, 'btn secondary small'));
     const incidents = button('История сбоев', () => showCameraIncidents(camera.id));
     actions.append(incidents);
-    if (state.role === 'admin') {const zones = button('Зоны на кадре', () => openZones(camera.id)); zones.dataset.fleetEditZones = camera.id; actions.append(zones, button('Настроить камеру', () => openCameraSettings(camera.id)));}
+    if (state.role === 'admin') {const zones = button('Настроить линии и зоны', () => openZones(camera.id)); zones.dataset.fleetEditZones = camera.id; actions.append(zones, button('Настроить камеру', () => openCameraSettings(camera.id)));}
     card.append(actions); return card;
   }
   function cameraJournal(camera) {
@@ -580,8 +580,8 @@
     filter.value = camera.id;
     applyFilters();
   }
-  function openPhoneCameras(cameraId = null) {
-    window.PhoneConsole?.open(cameraId, cameraJournal);
+  function openPhoneCameras(cameraId = null, playAll = false) {
+    window.PhoneConsole?.open(cameraId, cameraJournal, playAll);
   }
   function cameraCases(cameraId) {activate('cases'); $('caseMode').value = 'current'; $('caseQuery').value = ''; $('caseFrom').value = ''; $('caseTo').value = ''; $('caseCamera').value = cameraId; caseModeChanged();}
   function showCameraIncidents(cameraId) {
@@ -1043,7 +1043,7 @@
     const error = node('p', null, 'error-box form-result'); error.id = 'cameraEditError'; error.hidden = true; error.setAttribute('role', 'alert');
     const result = node('p', null, 'success-box form-result'); result.id = 'cameraEditResult'; result.hidden = true; result.setAttribute('role', 'status');
     const actions = node('div', null, 'actions'); const save = button('Сохранить камеру', null, 'btn'); save.type = 'submit'; save.id = 'saveCameraMetadata'; actions.append(save);
-    if (existing) {actions.append(button('Зоны на реальном кадре', () => openZones(cameraId))); const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);}
+    if (existing) {actions.append(button('Настроить линии и зоны', () => openZones(cameraId))); const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);}
     form.append(help, error, actions, result); box.append(form); form.addEventListener('submit', saveCamera);
     if (existing) renderSourceForm(box, cameraId);
     else {const hint = node('p', 'Сначала сохраните камеру. Затем укажите адрес видеопотока, включите мониторинг и настройте зоны на её кадре.', 'notice form-result'); hint.id = 'newCameraHint'; box.append(hint);}
@@ -1139,7 +1139,7 @@
       $('cameraEditor').querySelector('h3').textContent = 'Камера · ' + cameraId;
       if (!$('deleteCamera')) {
         const actions = $('cameraMetadataForm').querySelector('.actions');
-        actions.append(button('Зоны на реальном кадре', () => openZones(cameraId)));
+        actions.append(button('Настроить линии и зоны', () => openZones(cameraId)));
         const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);
       }
       if (!$('cameraSourceForm') && !$('phoneCameraSource')) {$('newCameraHint')?.remove(); renderSourceForm($('cameraEditor'), cameraId);}
@@ -1225,7 +1225,7 @@
   }
   for (const view of ['cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
   window.addEventListener('beforeunload', () => {stop(); closeFleetDialog(false); F.regionMap?.destroy();});
-  window.FleetUI = {active: () => F.view !== 'journal', open: activate, openIncidentRoute, openPhoneCameras,
+  window.FleetUI = {active: () => F.view !== 'journal', open: activate, openIncidentRoute, openPhoneCameras, openCameraSettings,
     focusMapCamera: id => {if (!F.regionMap?.showCamera(id)) F.pendingIncidentCamera = id;},
     closeIncident: () => {if (F.incidentId) closeFleetDialog();},
     invalidateNotifications: () => {F.notificationsStale = true;}, onLogin, onLogout, onJournalSwitch, renderReviewActions, renderServices};
