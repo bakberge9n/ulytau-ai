@@ -220,6 +220,9 @@
       }
       const button = action('Скачать PDF', () => savePdf(pdf, button));
       turn.append(button);
+      if (pdf.event_id && ['operator', 'admin'].includes(state.role)) {
+        turn.append(action('Подготовить отправку PDF в Telegram', () => window.AssistantTelegram.open(pdf.event_id)));
+      }
     }
     if (data.mode === 'openai') turn.append(node('p', 'Запрос распознан моделью OpenAI', 'muted small'));
     const history = $('assistantHistory');
@@ -279,6 +282,7 @@
     if (question) ask(question);
   });
   window.OperatorAssistant = {reset() {
+    window.AssistantTelegram.reset();
     pending?.abort();
     availability?.abort();
     pending = null;

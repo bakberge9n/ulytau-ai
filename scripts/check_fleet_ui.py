@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import sqlite3
 import signal
@@ -360,6 +361,36 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     assert page.evaluate("location.hash") == "#/violations/1"
                     page.keyboard.press("Escape")
                     checks.append("assistant_map_card_from_parking_and_authenticated_pdf_download")
+                    original_config = cfg_path.read_bytes()
+                    telegram_fixture = json.loads(original_config)
+                    telegram_fixture["notifications"]["telegram_enabled"] = True
+                    telegram_fixture["notifications"]["recipients"]["telegram"] = [
+                        {"id": "pdf-test", "label": "Synthetic PDF contact", "target": "123456",
+                         "enabled": True, "topics": ["violations"]},
+                    ]
+                    cfg_path.write_text(json.dumps(telegram_fixture), encoding="utf-8")
+                    try:
+                        page.locator("#assistantToggle").click()
+                        page.locator("#assistantQuestion").fill("Отправь карточку №2 в Telegram")
+                        page.locator("#assistantSend").click()
+                        turn = page.locator("#assistantHistory article").filter(has_text="Отправь карточку №2")
+                        turn.get_by_role("button", name="Подготовить отправку PDF в Telegram").click()
+                        expect(page.locator("#telegramCardRecipient")).to_have_value("pdf-test")
+                        page.locator("#telegramCardPrepare").click()
+                        expect(page.locator("#telegramCardPdf")).to_have_attribute("src", re.compile(r"^blob:"))
+                        expect(page.locator("#telegramCardTo")).to_contain_text("Synthetic PDF contact")
+                        with sqlite3.connect(db_path) as db:
+                            assert db.execute("SELECT COUNT(*) FROM notification_jobs WHERE source_table='telegram_card_drafts'").fetchone() == (0,)
+                        page.locator("#telegramCardConfirm").click()
+                        expect(page.locator("#telegramCardStatus")).to_contain_text("Поставлено в очередь")
+                        with sqlite3.connect(db_path) as db:
+                            query = "SELECT status, attempts FROM notification_jobs WHERE source_table='telegram_card_drafts'"
+                            assert db.execute(query).fetchall() == [("pending", 0)]
+                        page.locator("#telegramCardClose").click()
+                        page.locator("#assistantClose").click()
+                    finally:
+                        cfg_path.write_bytes(original_config)
+                    checks.append("assistant_previews_exact_pdf_contact_before_explicit_telegram_enqueue")
                     page.locator("#tab-parking").click()
                     expect(page.locator("#analyticsScope")).to_be_visible()
                     expect(page.locator("#analyticsScope")).to_contain_text("статус применяются только к журналу")

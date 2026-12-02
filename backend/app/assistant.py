@@ -57,6 +57,10 @@ def period_bounds(period: Period, now: datetime | None = None):
 
 def local_plan(question: str) -> Plan | None:
     q = question.casefold()
+    if re.search(r"отправ|подготов", q) and re.search(r"telegram|телеграм", q):
+        match = re.search(r"(?:№\s*|карточк[ауи]\s+)([1-9]\d{0,11})\b", q)
+        if match and not re.search(r"отч[её]т|вс[её]|или|(?:\bи\s+)?№\s*\d+.*№", q):
+            return Plan(action="card", event_id=int(match[1]))
     # Local commands with unsupported filters must not silently broaden a PDF.
     if re.search(r"отправ|telegram|телеграм|удали|подтверди|отклони|по номеру|оштраф|исправь", q):
         return Plan(action="help")

@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from . import accounts, assistant, auth, cases, config, db, evidence, monitoring, reports, runtime, team
 from .learning import active_learning
 from .notify import outbox
-from .notify import telegram_binding
+from .notify import telegram_binding, telegram_cards
 from .notify import settings as notification_routes
 from .notify.settings import NotificationSettings, WhatsAppSettings, export_admin_settings
 from .geometry import validate_polygon
@@ -435,6 +435,12 @@ def violation_evidence(vid: int, kind: str, user=Depends(require_user)):
 
 @app.get("/api/violations/{vid}/card.pdf")
 def export_violation_card(vid: int, user=Depends(require_user)):
+    return Response(build_violation_card(vid), media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="violation-{vid}.pdf"',
+    })
+
+
+def build_violation_card(vid):
     row = get_record("violations", vid)
     frames = {}
     for kind, field in (("detected", "shot_detect"), ("fixed", "shot_fix")):
@@ -448,12 +454,50 @@ def export_violation_card(vid: int, user=Depends(require_user)):
     except cases.CaseConflict as exc:
         raise HTTPException(409, str(exc)) from None
     try:
-        data = reports.violation_card_pdf(row, frames, confirmed_plate=confirmed_plate)
+        return reports.violation_card_pdf(row, frames, confirmed_plate=confirmed_plate)
     except ValueError as exc:
         raise HTTPException(503, str(exc)) from None
-    return Response(data, media_type="application/pdf", headers={
-        "Content-Disposition": f'attachment; filename="violation-{vid}.pdf"',
-    })
+
+
+class TelegramCardIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipient_id: str = Field(min_length=1, max_length=100)
+
+
+def telegram_card_actor(user):
+    return user.get("uid") or user["sub"]
+
+
+@app.get("/api/assistant/telegram-card/recipients")
+def telegram_card_recipients(user=Depends(require_operator)):
+    return {"recipients": telegram_cards.recipients()}
+
+
+@app.post("/api/assistant/telegram-card/violations/{vid}", status_code=201)
+def prepare_telegram_card(vid: int, payload: TelegramCardIn, user=Depends(require_operator)):
+    return telegram_cards.prepare(telegram_card_actor(user), vid, payload.recipient_id, build_violation_card(vid))
+
+
+@app.get("/api/assistant/telegram-card/drafts/{reference}/document.pdf")
+def preview_telegram_card(reference: str, user=Depends(require_operator)):
+    filename, content = telegram_cards.preview(telegram_card_actor(user), reference)
+    return Response(content, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{filename}"'})
+
+
+@app.get("/api/assistant/telegram-card/drafts/{reference}")
+def telegram_card_status(reference: str, user=Depends(require_operator)):
+    return telegram_cards.status(telegram_card_actor(user), reference)
+
+
+@app.delete("/api/assistant/telegram-card/drafts/{reference}", status_code=204)
+def discard_telegram_card(reference: str, user=Depends(require_operator)):
+    telegram_cards.discard(telegram_card_actor(user), reference)
+    return Response(status_code=204)
+
+
+@app.post("/api/assistant/telegram-card/drafts/{reference}/confirm")
+def confirm_telegram_card(reference: str, user=Depends(require_operator)):
+    return telegram_cards.confirm(telegram_card_actor(user), user["sub"], reference)
 
 
 @app.get("/api/parkings")

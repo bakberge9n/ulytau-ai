@@ -1,5 +1,5 @@
 from __future__ import annotations
-import ssl, smtplib, urllib.request, urllib.parse, json, math
+import ssl, smtplib, urllib.request, urllib.parse, json, math, re
 from urllib.error import HTTPError
 from dataclasses import dataclass, field
 from email.message import EmailMessage
@@ -46,7 +46,8 @@ class TelegramCredentialSnapshot:
 
 
 def send_telegram(text: str, image_path: str | None = None, target: str | None = None,
-                  *, credential_snapshot: TelegramCredentialSnapshot | None = None) -> DeliveryResult:
+                  *, credential_snapshot: TelegramCredentialSnapshot | None = None,
+                  document: tuple[str, bytes] | None = None) -> DeliveryResult:
     if credential_snapshot is None:
         # Existing three-positional-argument integrations keep their behavior.
         cfg = settings.read_raw_notifications(refresh=False)
@@ -72,19 +73,28 @@ def send_telegram(text: str, image_path: str | None = None, target: str | None =
         image = read_jpeg(image_path) if image_path else None
     except (OSError, ValueError):
         return DeliveryResult("failed", "invalid_evidence")
-    if not text or len(text) > (1024 if image is not None else 4096):
+    attachment = None
+    if document is not None:
+        filename, content = document
+        if image is not None or not re.fullmatch(r"violation-[1-9]\d{0,15}\.pdf", filename) or not content.startswith(b"%PDF-"):
+            return DeliveryResult("failed", "invalid_document")
+        attachment = ("sendDocument", "document", filename, "application/pdf", content)
+    elif image is not None:
+        attachment = ("sendPhoto", "photo", "frame.jpg", "image/jpeg", image)
+    if not text or len(text) > (1024 if attachment is not None else 4096):
         return DeliveryResult("failed", "telegram_text_too_long")
     try:
-        if image is not None:
-            url = f"https://api.telegram.org/bot{token}/sendPhoto"
+        if attachment is not None:
+            method, field_name, filename, media_type, content = attachment
+            url = f"https://api.telegram.org/bot{token}/{method}"
             import uuid
             boundary = uuid.uuid4().hex
             parts = []
             for k, v in {"chat_id": chat_id, "caption": text}.items():
                 parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode())
             parts.append(
-                f"--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; "
-                f"filename=\"frame.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".encode() + image + b"\r\n")
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field_name}\"; "
+                f"filename=\"{filename}\"\r\nContent-Type: {media_type}\r\n\r\n".encode() + content + b"\r\n")
             parts.append(f"--{boundary}--\r\n".encode())
             body = b"".join(parts)
             req = urllib.request.Request(url, data=body,

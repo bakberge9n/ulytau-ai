@@ -43,3 +43,10 @@
   min-height: initial;
   accent-color: var(--teal);
 }
+.telegram-card-dialog iframe {
+  width: 100%;
+  height: min(48vh, 470px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}

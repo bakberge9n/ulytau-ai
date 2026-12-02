@@ -6,7 +6,7 @@ from pathlib import Path
 _DB_PATH = Path(os.environ.get("ULYTAU_DB",
                Path(__file__).resolve().parents[2] / "data" / "ulytau.db"))
 _local = threading.local()
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 NOTIFICATION_TABLE = """
 CREATE TABLE IF NOT EXISTS notification_jobs(
@@ -104,6 +104,14 @@ CREATE TABLE IF NOT EXISTS notification_batches(
   topic TEXT NOT NULL, created_t REAL NOT NULL,
   PRIMARY KEY(source_table,source_id,topic)
 );
+CREATE TABLE IF NOT EXISTS telegram_card_drafts(
+  id INTEGER PRIMARY KEY, reference TEXT NOT NULL UNIQUE, actor TEXT NOT NULL,
+  violation_id INTEGER NOT NULL, recipient_key TEXT NOT NULL, recipient_target TEXT NOT NULL,
+  recipient_label TEXT NOT NULL, bot_fingerprint TEXT NOT NULL, pdf BLOB NOT NULL,
+  expires_t REAL NOT NULL, viewed_t REAL, job_id INTEGER UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_card_drafts_expiry ON telegram_card_drafts(expires_t) WHERE job_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_telegram_card_drafts_violation ON telegram_card_drafts(violation_id,job_id) WHERE job_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS phone_pairings(
   camera_id TEXT PRIMARY KEY,
   issued_by TEXT NOT NULL,

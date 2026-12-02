@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from .. import db
-from . import channels, settings
+from . import channels, settings, telegram_cards
 
 MAX_ATTEMPTS = 5
 KAZAKHSTAN_TIME = timezone(timedelta(hours=5))
@@ -212,8 +212,13 @@ def enqueue_camera_incident(incident_id: int, *, recovered: bool = False, commit
 
 
 def summaries(table: str, record_id: int):
-    return db.query("SELECT id,channel,topic,recipient_label,status,attempts,last_error,created_t,updated_t,delivered_t "
-                    "FROM notification_jobs WHERE source_table=? AND source_id=? ORDER BY id", (table, record_id))
+    sql = ("SELECT id,channel,topic,recipient_label,status,attempts,last_error,created_t,updated_t,delivered_t "
+           "FROM notification_jobs WHERE (source_table=? AND source_id=?)")
+    params = [table, record_id]
+    if table == "violations":
+        sql += " OR id IN (SELECT job_id FROM telegram_card_drafts WHERE violation_id=? AND job_id IS NOT NULL)"
+        params.append(record_id)
+    return db.query(sql + " ORDER BY id", params)
 
 
 def latest_tests():
@@ -267,6 +272,8 @@ def recover_interrupted(now=None):
 def _authorized(cfg, job):
     if job.get("snapshot_version") != 1:
         return "recipient_snapshot_missing"
+    if job["source_table"] == telegram_cards.SOURCE:
+        return "" if telegram_cards.authorized(cfg, job) else "recipient_revoked"
     channel = job["channel"]
     if job["source_table"] == TEST_SOURCE:
         cfg = {**cfg, channel + "_enabled": True}
@@ -279,6 +286,12 @@ def _deliver(job, *, telegram_credentials=None, test_credentials=None):
     image = job["image_path"] or None
     target = job["recipient_target"]
     if job["channel"] == "telegram":
+        if job["source_table"] == telegram_cards.SOURCE:
+            document = telegram_cards.document_for_job(job, telegram_credentials.token)
+            if document is None:
+                return channels.DeliveryResult("failed", "document_or_bot_changed")
+            return channels.send_telegram(job["text"], target=target, credential_snapshot=telegram_credentials,
+                                          document=document)
         if telegram_credentials is not None:
             return channels.send_telegram(job["text"], image, target,
                                            credential_snapshot=telegram_credentials)

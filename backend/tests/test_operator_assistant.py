@@ -51,7 +51,9 @@ def test_roles_and_no_implicit_provider_call(monkeypatch):
         assert ask(client, admin, "Покажи настройки времени стоянки").json()["section"] == "timing"
         assert ask(client, operator, "Где добавить новую камеру?").status_code == 403
         assert ask(client, admin, "Где добавить новую камеру?").json()["section"] == "add_camera"
-        assert ask(client, admin, "Отправь карточку №2 в Telegram", use_model=True).json()["mode"] == "local"
+        event = violation_row()
+        preview = ask(client, admin, f"Отправь карточку №{event} в Telegram", use_model=True).json()
+        assert preview["mode"] == "local" and preview["pdf"]["event_id"] == event
         assert ask(client, operator, "Что тут доступно?").json()["mode"] == "local"
 
 
