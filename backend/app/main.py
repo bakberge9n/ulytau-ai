@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import sqlite3
@@ -8,6 +9,7 @@ import time
 from datetime import datetime
 import os
 from contextlib import asynccontextmanager, suppress
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -229,6 +231,7 @@ class ReportFilters:
     to_t: float | None
     camera_id: str
     camera_ids: tuple[str, ...] = ()
+    operator_scope: bool = False
 
     @property
     def has_cameras(self):
@@ -244,11 +247,13 @@ class ReportFilters:
             clauses.append(f"{time_column} < ?")
             params.append(self.to_t)
         if self.camera_ids:
-            clauses.append("camera_id IN (" + ",".join("?" for _ in self.camera_ids) + ")")
-            params.extend(self.camera_ids)
+            clauses.append("camera_id IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(self.camera_ids))
         elif self.camera_id:
             clauses.append("camera_id = ?")
             params.append(self.camera_id)
+        elif self.operator_scope:
+            clauses.append("0=1")
         return " AND ".join(clauses), params
 
 
@@ -257,13 +262,37 @@ def report_filters(
     to_t: float | None = Query(default=None, ge=0, le=253402300799, allow_inf_nan=False),
     camera_id: str = Query(default="", max_length=64),
     camera_ids: list[str] | None = Query(default=None, max_length=assistant.MAX_CAMERA_SELECTION),
+    operator_scope: bool = False,
 ) -> ReportFilters:
     """Half-open interval [from_t, to_t), in Unix seconds."""
     if from_t is not None and to_t is not None and from_t >= to_t:
         raise HTTPException(422, "Начало периода должно быть раньше конца")
     if camera_ids and (camera_id or any(not item.strip() or len(item) > 64 for item in camera_ids)):
         raise HTTPException(422, "Передайте один ID или список ID камер")
+    if operator_scope:
+        available = report_camera_catalog()
+        requested = tuple(dict.fromkeys(camera_ids or ([camera_id] if camera_id else available)))
+        if any(item not in available for item in requested):
+            raise HTTPException(409, "Список доступных камер изменился. Подготовьте отчёт заново.")
+        return ReportFilters(from_t, to_t, "", requested, operator_scope=True)
     return ReportFilters(from_t, to_t, camera_id, tuple(dict.fromkeys(camera_ids or ())))
+
+
+def report_camera_catalog():
+    # The existing camera inventory exposes these configured cameras to every
+    # authenticated role. Journal-only historical IDs are outside this scope.
+    return {camera["id"]: camera.get("address") or camera["id"]
+            for camera in config.public_settings().get("cameras", [])}
+
+
+def report_manifest(filters, rows, kind):
+    catalog = report_camera_catalog()
+    counts = Counter(row["camera_id"] for row in rows)
+    camera_ids = filters.camera_ids or ((filters.camera_id,) if filters.camera_id else tuple(catalog))
+    return {"title": reports.title(kind), "from_t": filters.from_t, "to_t": filters.to_t,
+            "event_count": len(rows), "camera_count": len(camera_ids),
+            "cameras": [{"id": item, "name": catalog.get(item, item), "event_count": counts[item]}
+                        for item in camera_ids]}
 
 
 def public_record(row: dict, table: str) -> dict:
@@ -574,7 +603,7 @@ def export_camera_incidents(filters: ReportFilters = Depends(report_filters), us
                     headers={"Content-Disposition": 'attachment; filename="camera-incidents.pdf"'})
 
 
-def build_incident_report(filters):
+def build_incident_report(filters, *, include_manifest=False):
     if not filters.has_cameras and filters.from_t is None and filters.to_t is None:
         raise HTTPException(422, "Укажите период или камеру для отчёта о сбоях")
     where, params = filters.where("started_t")
@@ -588,7 +617,7 @@ def build_incident_report(filters):
                                   "Закрыт без подтверждения восстановления" if row["closed_t"] is not None else
                                   "Сбой продолжается")
     try:
-        return reports.pdf("camera_incidents", rows, vars(filters))
+        return render_report_pdf("camera_incidents", rows, vars(filters), filters, include_manifest)
     except ValueError as exc:
         raise HTTPException(503, str(exc)) from None
 
@@ -603,7 +632,7 @@ def export_report(table: Literal["violations", "parkings"], format: Literal["xls
     return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{table}.{format}"'})
 
 
-def build_journal_report(table, format, filters, *, q="", status="", confirmed_only=False):
+def build_journal_report(table, format, filters, *, q="", status="", confirmed_only=False, include_manifest=False):
     where, params = filters.where("detected_t" if table == "violations" else "enter_t")
     if q:
         where += " AND plate LIKE ? ESCAPE '\\'"
@@ -625,9 +654,17 @@ def build_journal_report(table, format, filters, *, q="", status="", confirmed_o
             "camera_ids": filters.camera_ids, "q": q, "status": status,
             "confirmed_only": confirmed_only}
     try:
-        return reports.xlsx(table, rows, meta) if format == "xlsx" else reports.pdf(table, rows, meta)
+        if format == "xlsx":
+            return reports.xlsx(table, rows, meta)
+        return render_report_pdf(table, rows, meta, filters, include_manifest)
     except ValueError as exc:
         raise HTTPException(503, str(exc)) from None
+
+
+def render_report_pdf(table, rows, metadata, filters, include_manifest):
+    manifest = report_manifest(filters, rows, table) if filters.operator_scope else None
+    document = reports.pdf(table, rows, {**metadata, "manifest": manifest})
+    return (document, manifest) if include_manifest else document
 
 
 class TelegramReportIn(TelegramCardIn):
@@ -638,22 +675,23 @@ class TelegramReportIn(TelegramCardIn):
     camera_ids: list[str] = Field(default_factory=list, max_length=assistant.MAX_CAMERA_SELECTION)
     status: Literal["", "fixed", "detected", "review", "cured", "dismissed"] = ""
     confirmed_only: StrictBool = False
+    operator_scope: StrictBool = True
 
 
 @app.post("/api/assistant/telegram-card/reports", status_code=201)
 def prepare_telegram_report(payload: TelegramReportIn, user=Depends(require_operator)):
-    filters = report_filters(payload.from_t, payload.to_t, payload.camera_id, payload.camera_ids)
+    filters = report_filters(payload.from_t, payload.to_t, payload.camera_id, payload.camera_ids, operator_scope=True)
     if not filters.has_cameras and filters.from_t is None and filters.to_t is None:
         raise HTTPException(422, "Укажите период или камеру для отчёта")
     if payload.kind == "incidents":
         if payload.status or payload.confirmed_only:
             raise HTTPException(422, "Фильтры нарушения недоступны в отчёте по сбоям")
-        document = build_incident_report(filters)
+        document, manifest = build_incident_report(filters, include_manifest=True)
     else:
-        document = build_journal_report("violations", "pdf", filters, status=payload.status,
-                                        confirmed_only=payload.confirmed_only)
+        document, manifest = build_journal_report("violations", "pdf", filters, status=payload.status,
+                                                  confirmed_only=payload.confirmed_only, include_manifest=True)
     return telegram_cards.prepare(telegram_card_actor(user), 0, payload.recipient_id, document,
-                                  report_kind=payload.kind)
+                                  report_kind=payload.kind, manifest=manifest)
 
 
 @app.get("/api/assistant")
@@ -734,8 +772,45 @@ def reset_assistant_dialogue(key: str, user=Depends(require_user)):
 def assistant_execute(plan, user, context):
     if plan.action == "help":
         return {"message": "Уточните цель запроса. Помощник читает данные и готовит документы. Отправка карточки доступна после отдельного подтверждения."}
+    if plan.action == "stop_sharing":
+        return {"message": "Эта команда не ставит документы в очередь. Открытый черновик можно закрыть кнопкой «Отмена»."}
     if plan.action == "share_report":
         require_operator(user)
+    indexed_share = plan.action == "share_report" and plan.reference == "document" and plan.ordinal is not None
+    if plan.action == "inspect_report" or indexed_share:
+        scope = context.report
+        if plan.ordinal is not None:
+            scope = context.reports[plan.ordinal - 1] if plan.ordinal <= len(context.reports) else None
+        if not scope:
+            return {"message": "В этом диалоге такого отчёта пока нет."}
+        if plan.action == "share_report":
+            return {"message": "Откройте предпросмотр этого отчёта и выберите получателя.", "pdf": scope, "share_only": True}
+        filters = report_filters(scope["from_t"], scope["to_t"], scope["camera_id"], scope.get("camera_ids"),
+                                 operator_scope=True)
+        if scope["kind"] == "incidents":
+            _, manifest = build_incident_report(filters, include_manifest=True)
+        else:
+            _, manifest = build_journal_report("violations", "pdf", filters, status=scope["status"],
+                                               confirmed_only=scope["confirmed_only"], include_manifest=True)
+        return {"message": "Состав отчёта по текущим данным.", "pdf": scope, "report_manifest": manifest}
+    if plan.reference == "rescope_report":
+        previous = context.report or context.search
+        if not previous or plan.action != "report":
+            return {"message": "Сначала укажите период и тип отчёта."}
+        camera = ""
+        if not plan.all_cameras:
+            for candidate in (previous, *reversed(context.reports)):
+                ids = candidate.get("camera_ids") or ([candidate["camera_id"]] if candidate["camera_id"]
+                                                       else tuple(report_camera_catalog()))
+                if plan.ordinal and plan.ordinal <= len(ids):
+                    camera = ids[plan.ordinal - 1]
+                    break
+            if not camera:
+                return {"message": "Уточните камеру из предыдущего отчёта."}
+            report_filters(previous["from_t"], previous["to_t"], camera, operator_scope=True, camera_ids=None)
+        scope = {**previous, "camera_id": camera, "camera_ids": [], "operator_scope": True}
+        return {"message": "Период сохранён. Камеры в новом отчёте обновлены.", "pdf": scope,
+                "report_scope": scope, **({"all_cameras": True} if plan.all_cameras else {"camera_id": camera})}
     if plan.reference in ("report", "search", "document"):
         if plan.action not in ("report", "share_report"):
             return {"message": "Уточните действие с отчётом."}
@@ -774,6 +849,13 @@ def assistant_execute(plan, user, context):
     camera_id = ""
     camera_ids = []
     queries = plan.camera_queries or ([plan.camera_query] if plan.camera_query else [])
+    if plan.camera_ordinals:
+        if queries or plan.all_cameras:
+            return {"message": "Укажите камеры одним способом: по порядку или по ID."}
+        camera_order = context.cameras or tuple(report_camera_catalog())
+        if any(position < 1 or position > len(camera_order) for position in plan.camera_ordinals):
+            return {"message": "В списке нет одной из указанных позиций. Уточните ID камер."}
+        queries = [camera_order[position - 1] for position in plan.camera_ordinals]
     if (plan.all_cameras and queries) or (plan.camera_query and plan.camera_queries):
         return {"message": "Уточните выбор: все камеры или конкретный список."}
     if queries:
@@ -840,8 +922,10 @@ def assistant_execute(plan, user, context):
                 "more": not camera_id and inventory["total"] > len(items)}
 
     start, end = assistant.period_bounds(plan.period)
-    filters = ReportFilters(start, end, camera_id, tuple(camera_ids))
-    camera_scope = {"camera_id": camera_id, **({"camera_ids": camera_ids} if camera_ids else {})}
+    scoped = plan.action in ("violations", "report", "incident_report", "share_report")
+    filters = report_filters(start, end, camera_id, camera_ids, operator_scope=scoped)
+    camera_scope = {"camera_id": camera_id, "operator_scope": scoped,
+                    **({"camera_ids": camera_ids} if camera_ids else {})}
     if plan.action == "card":
         vid = plan.event_id
         if vid is None:

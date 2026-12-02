@@ -158,7 +158,7 @@ def test_local_model_handles_an_unrecognized_phrase_without_cloud(monkeypatch, t
     monkeypatch.setenv("ULYTAU_ASSISTANT_LOCAL_MODEL", "fixture-model")
     monkeypatch.setenv("ULYTAU_ASSISTANT_LOCAL_PORT", "18089")
     monkeypatch.setenv("ULYTAU_ASSISTANT_LOCAL_KEY_FILE", str(key_file))
-    question = "Мне бы взглянуть, где стоят точки наблюдения."
+    question = "Перенеси меня к схеме улиц."
     assert not assistant.local_steps(question)
     calls = []
 
@@ -185,6 +185,8 @@ def test_local_model_handles_an_unrecognized_phrase_without_cloud(monkeypatch, t
         operator = login(client)
         assert client.get("/api/assistant", headers=operator).json()["local_model"]
         assert ask(client, {}, question).status_code == 401
+        camera_locations = ask(client, operator, "Мне бы взглянуть, где стоят точки наблюдения.").json()
+        assert camera_locations["mode"] == "local" and camera_locations["section"] == "map"
         result = ask(client, operator, question).json()
         assert result["mode"] == "local_model" and result["section"] == "map"
         assert ask(client, operator, question, use_model=True).status_code == 503

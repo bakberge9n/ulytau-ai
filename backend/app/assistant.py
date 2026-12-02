@@ -16,7 +16,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from pydantic import BaseModel, ConfigDict, Field
 
 
-Action = Literal["help", "navigate", "fleet", "cameras", "violations", "card", "report", "incident_report", "share_report"]
+Action = Literal["help", "navigate", "fleet", "cameras", "violations", "card", "report", "incident_report", "share_report",
+                 "inspect_report", "stop_sharing"]
 Section = Literal["cameras", "map", "violations", "incidents", "reports", "timing", "add_camera"]
 Period = Literal["all", "today", "yesterday", "week", "calendar_week", "previous_week", "hour"]
 LOCAL_ZONE = timezone(timedelta(hours=5))
@@ -44,8 +45,9 @@ class Plan(BaseModel):
     camera_state: Literal["all", "offline", "disabled"] = "all"
     event_status: Literal["", "fixed", "detected", "review", "cured", "dismissed"] = ""
     confirmed_only: bool = False
-    reference: Literal["camera", "event", "report", "search", "document"] | None = None
+    reference: Literal["camera", "event", "report", "search", "document", "rescope_report"] | None = None
     ordinal: int | None = Field(default=None, ge=1, le=8)
+    camera_ordinals: list[int] = Field(default_factory=list, max_length=8)
     phones_only: bool = False
     camera_detail: Literal["last_online"] | None = None
 
@@ -63,6 +65,7 @@ class Context:
     report: dict | None = None
     search: dict | None = None
     document: dict | None = None
+    reports: tuple[dict, ...] = ()
 
     def camera_at(self, ordinal):
         if ordinal is None:
@@ -105,6 +108,9 @@ def remember(actor, key, previous, result, *, searched=False):
             report=result.get("report_scope") or previous.report,
             search=result.get("search_scope") if searched else previous.search,
             document=result.get("pdf") or previous.document,
+            reports=(*previous.reports, result["report_scope"])[-8:]
+            if result.get("report_scope") and (not previous.reports or result["report_scope"] != previous.reports[-1])
+            else previous.reports,
         ))
         _dialogues.move_to_end((actor, key))
         while _dialogues and (len(_dialogues) > 512 or now - next(iter(_dialogues.values()))[0] >= CONTEXT_SECONDS):
@@ -137,19 +143,35 @@ def period_bounds(period: Period, now: datetime | None = None):
     return start.timestamp(), end.timestamp()
 
 
-ORDINALS = (r"перв(?:ую|ой|ая)", r"втор(?:ую|ой|ая)", r"трет(?:ью|ьей|ья)",
-            r"четв[её]рт(?:ую|ой|ая)", r"пят(?:ую|ой|ая)")
+ORDINALS = (r"перв(?:ую|ой|ая|ый)", r"втор(?:ую|ой|ая)", r"трет(?:ью|ьей|ья|ий)",
+            r"четв[её]рт(?:ую|ой|ая|ый)", r"пят(?:ую|ой|ая|ый)")
 CAMERA_TERM = r"камер|трансляци|телефон"
 ISSUE_TERM = r"сбо[ийя]|отключени|обрыв|просто[ийя]"
 
 
 def local_plan(question: str) -> Plan | None:
     q = question.casefold().replace("пдф", "pdf").replace("нарушеня", "нарушения")
-    ordinal = next((n for n, pattern in enumerate(ORDINALS, 1) if re.search(r"\b" + pattern + r"\b", q)), None)
+    positions = sorted((match.start(), n) for n, pattern in enumerate(ORDINALS, 1)
+                       for match in re.finditer(r"\b" + pattern + r"\b", q))
+    ordinals = list(dict.fromkeys(n for _, n in positions))
+    ordinal = ordinals[0] if ordinals else None
     camera_ref = "camera" if ordinal or re.search(r"\b(?:е[её]|она|с ней|той камере|по ней|у не[её])\b", q) else None
     camera_detail = "last_online" if re.search(r"когда.*(?:работал|в сети|на связи)", q) else None
     card_match = re.search(r"(?:№\s*|(?:карточк[аиу]|нарушение)\s+(?:номер\s*)?)([1-9]\d{0,11})\b", q)
     all_cameras = bool(re.search(r"\b(?:все камеры|всех камер(?:ах)?|всем камерам|all cameras)\b", q))
+    if re.fullmatch(r"(?:а\s+)?теперь\s+(?:сделай\s+)?по всем(?: камерам)?[.!?]?", q):
+        return Plan(action="report", reference="rescope_report", all_cameras=True)
+    if len(ordinals) == 1 and re.fullmatch(
+        r"(?:(?:а\s+)?теперь\s+|нет[,\s]+)?(?:снова\s+)?только по \S+(?: камер[еы])?[.!?]?", q
+    ):
+        return Plan(action="report", reference="rescope_report", ordinal=ordinal)
+    if re.fullmatch(r"(?:стоп[,\s]+)?не отправляй[.!?]?", q):
+        return Plan(action="stop_sharing")
+    if ordinal and re.fullmatch(r"(?:отправь|скинь) \S+(?: (?:отч[её]т|pdf))?[.!?]?", q):
+        return Plan(action="share_report", reference="document", ordinal=ordinal)
+    if (ordinal and re.fullmatch(r"(?:открой|покажи) \S+ (?:отч[её]т|pdf)[.!?]?", q)
+        or re.fullmatch(r"(?:покажи,? что (?:туда|в отч[её]т) вошло|(?:кого|что) ты включил в pdf)[.!?]?", q)):
+        return Plan(action="inspect_report", ordinal=ordinal)
     telegram_report = False
     if re.search(r"отправ|подготов|скинь", q) and re.search(r"telegram|телеграм|телег[уа]", q):
         if not re.search(r"отч[её]т|вс[её]|или|№\s*\d+.*№", q):
@@ -175,7 +197,8 @@ def local_plan(question: str) -> Plan | None:
         return Plan(action="navigate", section="timing")
     if re.search(r"добав(ить|ь) (?:новую )?камер", q):
         return Plan(action="navigate", section="add_camera")
-    wants_map = re.search(r"\bкарт[ауеы]\b", q) and not re.search(r"нарушен|отч[её]т|pdf", q)
+    wants_map = re.search(r"\bкарт[ауеы]\b|\bгде\s+(?:стоят|расположены|находятся)\s+(?:камеры|точки наблюдения)\b", q)
+    wants_map = wants_map and not re.search(r"нарушен|отч[её]т|pdf", q)
     if re.search(r"^открой (?:журнал )?нарушения[.!]?$", q):
         return Plan(action="navigate", section="violations")
     if re.search(r"^открой отч[её]ты[.!]?$", q):
@@ -238,6 +261,7 @@ def local_plan(question: str) -> Plan | None:
                     reference=camera_ref if not selected else None, ordinal=ordinal,
                     event_status=status, confirmed_only=confirmed_only)
     if re.search(r"\bpdf\b|отч[её]т|сводк", q):
+        multiple = ordinals if not selected and len(ordinals) > 1 else []
         if period == "all" and not selected and not camera_ref:
             if re.search(r"\b(?:по ним|из них|по этим (?:событиям|нарушениям))\b", q):
                 return Plan(action="report", reference="search")
@@ -245,7 +269,8 @@ def local_plan(question: str) -> Plan | None:
                 return Plan(action="report", reference="search")
             return None
         return Plan(action="incident_report" if re.search(ISSUE_TERM, q) else "report",
-                    period=period, **selection, reference=camera_ref if not selected else None, ordinal=ordinal,
+                    period=period, **selection, reference=camera_ref if not selected and not multiple else None,
+                    ordinal=ordinal, camera_ordinals=multiple,
                     event_status=status, confirmed_only=confirmed_only)
     if re.search(r"нарушен|бұзушылық|событи[яй] на проверке|что было вчера", q):
         return Plan(action="violations", period=period, **selection,

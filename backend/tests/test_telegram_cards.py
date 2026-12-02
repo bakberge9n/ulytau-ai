@@ -215,3 +215,84 @@ def test_camera_list_limits_search_download_and_telegram_pdf_to_exact_ids(app_st
         assert "pdf" not in ask("Сделай по ним PDF", search["dialogue"])
         excluded = ask("Скинь в Telegram нарушения за сегодня по всем камерам кроме CAM-02")
         assert "pdf" not in excluded
+
+
+def test_operator_rescopes_report_and_confirms_only_the_reviewed_pdf(app_state, monkeypatch):
+    import hashlib
+    import time
+
+    setup_route(app_state)
+    calls = []
+
+    def accept(request, timeout):
+        calls.append(request)
+        return BytesIO(b'{"ok":true,"result":{"message_id":1}}')
+
+    monkeypatch.setattr(channels, "send_telegram", send_telegram)
+    monkeypatch.setattr(channels.urllib.request, "urlopen", accept)
+    sample = app_state.settings["cameras"][0]
+    app_state.settings["cameras"].append({**sample, "id": "CAM-07", "address": "Third camera"})
+    app_state.config_path.write_text(json.dumps(app_state.settings), encoding="utf-8")
+    with TestClient(app) as client:
+        operator = login(client)
+        for camera in ("CAM-01", "CAM-02", "CAM-07", "ARCHIVED"):
+            violation_row(camera_id=camera, detected_t=time.time())
+
+        def ask(question, dialogue=None):
+            response = client.post("/api/assistant", headers=operator,
+                                   json={"question": question, "dialogue": dialogue})
+            assert response.status_code == 200
+            return response.json()
+
+        def prepare(scope):
+            payload = {key: value for key, value in scope.items() if key != "period"}
+            response = client.post(BASE + "/reports", headers=operator, json={**payload, "recipient_id": "saved"})
+            assert response.status_code == 201, response.json()
+            return response.json()
+
+        first = ask("Сделай PDF за сегодня по камерам 1 и 2")
+        original = prepare(first["pdf"])
+        all_cameras = ask("Теперь сделай по всем камерам", first["dialogue"])
+        broadened = prepare(all_cameras["pdf"])
+        only_first = ask("А теперь снова только по первой камере", all_cameras["dialogue"])
+        assert only_first["pdf"]["camera_id"] == "CAM-01"
+        assert first["pdf"]["from_t"] == all_cameras["pdf"]["from_t"] == only_first["pdf"]["from_t"]
+        assert ask("Нет, только по второй", only_first["dialogue"])["pdf"]["camera_id"] == "CAM-02"
+        selected = ask("Сделай отчёт по первой и третьей")
+        assert selected["pdf"]["camera_ids"] == ["CAM-01", "CAM-07"]
+        contents = ask("Кого ты включил в PDF?", selected["dialogue"])["report_manifest"]
+        assert [camera["id"] for camera in contents["cameras"]] == ["CAM-01", "CAM-07"]
+        assert ask("Открой первый отчёт", only_first["dialogue"])["pdf"] == first["pdf"]
+        share = ask("Отправь второй", only_first["dialogue"])
+        assert share["pdf"] == all_cameras["pdf"] and share["share_only"] is True
+        assert "pdf" not in ask("Стоп, не отправляй", only_first["dialogue"])
+        previews = {}
+        for draft, ids in [(original, ["CAM-01", "CAM-02"]), (broadened, ["CAM-01", "CAM-02", "CAM-07"])]:
+            path = BASE + "/drafts/" + draft["reference"]
+            manifest = draft["manifest"]
+            assert manifest["camera_count"] == manifest["event_count"] == len(ids)
+            assert [item["id"] for item in manifest["cameras"]] == ids
+            assert [item["event_count"] for item in manifest["cameras"]] == [1] * len(ids)
+            assert client.post(path + "/confirm", headers=operator).status_code == 409
+            content = client.get(path + "/document.pdf", headers=operator).content
+            assert content.startswith(b"%PDF-") and hashlib.sha256(content).hexdigest() == manifest["sha256"]
+            previews[draft["reference"]] = content
+        assert original["reference"] != broadened["reference"]
+        assert db.query("SELECT id FROM notification_jobs") == []
+        assert previews[original["reference"]] != previews[broadened["reference"]]
+        original_path = BASE + "/drafts/" + original["reference"]
+        broadened_path = BASE + "/drafts/" + broadened["reference"]
+        assert client.post(original_path + "/confirm", headers=operator).json() == {"status": "pending"}
+        assert outbox.process_due() == 1
+        assert outbox.process_due() == 0
+        assert client.get(broadened_path, headers=operator).json() == {"status": "draft"}
+
+        request, = calls
+        mime = BytesParser(policy=policy.default).parsebytes(
+            f"Content-Type: {request.headers['Content-type']}\r\n\r\n".encode() + request.data)
+        document = next(part for part in mime.iter_parts() if part.get_filename())
+        assert document.get_payload(decode=True) == previews[original["reference"]]
+
+        app_state.settings["cameras"] = [camera for camera in app_state.settings["cameras"] if camera["id"] != "CAM-02"]
+        app_state.config_path.write_text(json.dumps(app_state.settings), encoding="utf-8")
+        assert client.post(broadened_path + "/confirm", headers=operator).status_code == 409

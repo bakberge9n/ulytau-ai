@@ -61,7 +61,9 @@ def title(table):
 
 
 def metadata(table, rows, filters):
-    camera_label = ", ".join(filters.get("camera_ids") or ()) or filters.get("camera_id") or "Все"
+    manifest = filters.get("manifest")
+    camera_label = (f"По списку ниже ({manifest['camera_count']})" if manifest else
+                    ", ".join(filters.get("camera_ids") or ()) or filters.get("camera_id") or "Все")
     if table == "camera_incidents":
         return [("Отчёт", title(table)), ("Источник", "Журнал мониторинга камер"),
                 ("Создан UTC", utc(datetime.now(timezone.utc).timestamp())),
@@ -231,6 +233,9 @@ def pdf(table, rows, filters):
     story = [Paragraph(escape(title(table)), heading)]
     for key, item in metadata(table, rows, filters):
         story.append(Paragraph(escape(report_text(f"{key}: {item}")), regular))
+    for camera in (filters.get("manifest") or {}).get("cameras", ()):
+        label = f"{camera['id']} — {camera['name']} — событий: {camera['event_count']}"
+        story.append(Paragraph(escape(report_text(label)), regular))
     if table == "violations":
         totals, _ = violation_totals(rows)
         for label, count in totals:

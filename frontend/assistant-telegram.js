@@ -18,6 +18,7 @@
       </form>
       <div id="telegramCardPreview" class="stack" hidden>
         <p id="telegramCardTo"></p>
+        <section id="telegramCardManifest" aria-label="Состав отчёта" hidden></section>
         <iframe id="telegramCardPdf" title="Предварительный просмотр PDF"></iframe>
         <a id="telegramCardDownload">Скачать этот PDF</a>
         <p class="muted small">После подтверждения этот файл будет поставлен в очередь отправки выбранному получателю.</p>
@@ -49,6 +50,24 @@
     $('telegramCardPdf').removeAttribute('src');
     $('telegramCardDownload').removeAttribute('href');
     $('telegramCardConfirm').disabled = true;
+    $('telegramCardManifest').replaceChildren();
+    $('telegramCardManifest').hidden = true;
+  }
+
+  function showManifest(manifest) {
+    if (!manifest) return;
+    const box = $('telegramCardManifest');
+    const date = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Qyzylorda'});
+    const from = manifest.from_t === null ? 'без начала' : date.format(manifest.from_t * 1000);
+    const to = manifest.to_t === null ? 'без конца' : date.format(manifest.to_t * 1000);
+    const list = node('ul');
+    for (const camera of manifest.cameras) {
+      list.append(node('li', `${camera.id} · ${camera.name} · событий: ${camera.event_count}`));
+    }
+    box.replaceChildren(node('h3', manifest.title), node('p', `Период: ${from} — ${to} (UTC+5)`),
+      node('p', `Камер: ${manifest.camera_count} · Событий: ${manifest.event_count}`), list);
+    if (!manifest.event_count) box.append(node('p', 'За выбранный период событий нет.'));
+    box.hidden = false;
   }
 
   function cleanup({discard = true} = {}) {
@@ -109,7 +128,7 @@
       const pdf = view.document;
       const fields = {recipient_id: $('telegramCardRecipient').value};
       if (!pdf.event_id) {
-        for (const key of ['kind', 'from_t', 'to_t', 'camera_id', 'camera_ids', 'status', 'confirmed_only']) fields[key] = pdf[key];
+        for (const key of ['kind', 'from_t', 'to_t', 'camera_id', 'camera_ids', 'status', 'confirmed_only', 'operator_scope']) fields[key] = pdf[key];
       }
       const endpoint = pdf.event_id ? `/violations/${pdf.event_id}` : '/reports';
       const draft = await jsonRequest(base + endpoint, {
@@ -127,6 +146,7 @@
       $('telegramCardDownload').href = view.url;
       $('telegramCardDownload').download = draft.filename;
       $('telegramCardTo').textContent = `Получатель: ${draft.recipient_label} · ${draft.filename}`;
+      showManifest(draft.manifest);
       $('telegramCardForm').hidden = true;
       $('telegramCardPreview').hidden = false;
       $('telegramCardConfirm').disabled = false;

@@ -5,7 +5,7 @@
   toggle.id = 'assistantToggle';
   toggle.setAttribute('aria-controls', 'assistantPanel');
   toggle.setAttribute('aria-expanded', 'false');
-  $('profileButton').before(toggle);
+  $('logoutButton').after(toggle);
 
   const panel = node('section', null, 'card assistant-panel');
   panel.id = 'assistantPanel';
@@ -13,9 +13,10 @@
   panel.setAttribute('aria-labelledby', 'assistantTitle');
   panel.innerHTML = `
     <div class="card-head">
-      <h2 id="assistantTitle">ИИ-помощник</h2>
+      <h2 id="assistantTitle">Yellow Line AI</h2>
       <div class="actions">
         <button id="assistantNew" class="btn secondary small" type="button">Новый диалог</button>
+        <button id="assistantExpand" class="btn secondary small" type="button" aria-pressed="false">Расширить</button>
         <button id="assistantClose" class="btn secondary small" type="button">Закрыть</button>
       </div>
     </div>
@@ -182,7 +183,7 @@
     showError('');
     try {
       const filters = new URLSearchParams();
-      for (const key of ['from_t', 'to_t', 'camera_id', 'status', 'confirmed_only']) {
+      for (const key of ['from_t', 'to_t', 'camera_id', 'status', 'confirmed_only', 'operator_scope']) {
         if (pdf[key] !== null && pdf[key] !== undefined && pdf[key] !== '') filters.set(key, pdf[key]);
       }
       for (const cameraId of pdf.camera_ids || []) filters.append('camera_ids', cameraId);
@@ -237,6 +238,15 @@
       if (camera.on_map) turn.append(action(`На карте · ${camera.id}`, () => go('map', {cameraId: camera.id})));
     }
     if (data.more) turn.append(node('p', 'Показаны первые 8 результатов. Для уточнения добавьте период или ID камеры.', 'muted small'));
+    if (data.report_manifest) {
+      const manifest = data.report_manifest;
+      turn.append(node('p', `${manifest.title} · Камер ${manifest.camera_count} · Событий ${manifest.event_count}`, 'muted small'));
+      const cameras = node('ul');
+      for (const camera of manifest.cameras) {
+        cameras.append(node('li', `${camera.id} · ${camera.name} · Событий ${camera.event_count}`, 'small'));
+      }
+      if (cameras.childElementCount) turn.append(cameras);
+    }
     if (data.pdf) {
       const pdf = data.pdf;
       if (!pdf.event_id) {
@@ -317,6 +327,18 @@
   for (const [label, question] of commands) $('assistantShortcuts').append(action(label, () => ask(question)));
   toggle.addEventListener('click', () => setOpen(panel.hidden));
   $('assistantClose').addEventListener('click', () => {setOpen(false); toggle.focus();});
+  $('assistantExpand').addEventListener('click', event => {
+    const expanded = panel.classList.toggle('assistant-expanded');
+    event.currentTarget.setAttribute('aria-pressed', String(expanded));
+    event.currentTarget.textContent = expanded ? 'Свернуть' : 'Расширить';
+  });
+  panel.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      setOpen(false);
+      toggle.focus();
+    }
+  });
   $('assistantNew').addEventListener('click', () => {
     clearDialogue();
     $('assistantQuestion').focus();

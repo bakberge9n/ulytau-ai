@@ -1,11 +1,12 @@
 """Store the exact PDF the operator reviewed before enqueueing it."""
 import hashlib
+import json
 import secrets
 import time
 
 from fastapi import HTTPException
 
-from .. import db
+from .. import config, db
 from . import settings
 
 SOURCE = "telegram_card_drafts"
@@ -40,7 +41,7 @@ def recipients():
     return [{"id": route["key"], "label": route["label"]} for route in allowed.values()]
 
 
-def prepare(actor, vid, recipient_id, pdf, *, report_kind=""):
+def prepare(actor, vid, recipient_id, pdf, *, report_kind="", manifest=None):
     if len(pdf) > MAX_BYTES:
         raise HTTPException(413, "PDF карточки слишком большой для отправки")
     bot, allowed = routes()
@@ -49,6 +50,8 @@ def prepare(actor, vid, recipient_id, pdf, *, report_kind=""):
         raise HTTPException(409, "Получатель Telegram больше недоступен. Обновите список.")
     now = time.time()
     reference = secrets.token_urlsafe(24)
+    if manifest is not None:
+        manifest = {**manifest, "sha256": hashlib.sha256(pdf).hexdigest()}
     with db.conn() as connection:
         connection.execute("BEGIN IMMEDIATE")
         connection.execute("DELETE FROM telegram_card_drafts WHERE expires_t<=? AND job_id IS NULL", (now,))
@@ -57,10 +60,20 @@ def prepare(actor, vid, recipient_id, pdf, *, report_kind=""):
             raise HTTPException(429, "Закройте один из подготовленных документов или дождитесь окончания срока просмотра")
         connection.execute(
             "INSERT INTO telegram_card_drafts(reference,actor,violation_id,recipient_key,recipient_target,"
-            "recipient_label,bot_fingerprint,pdf,expires_t,report_kind) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "recipient_label,bot_fingerprint,pdf,expires_t,report_kind,manifest_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (reference, actor, vid, recipient_id, recipient["target"], recipient["label"], bot, pdf,
-             now + DRAFT_SECONDS, report_kind))
-    return {"reference": reference, "recipient_label": recipient["label"], "filename": filename(vid, report_kind)}
+             now + DRAFT_SECONDS, report_kind, json.dumps(manifest, ensure_ascii=False) if manifest else ""))
+    return {"reference": reference, "recipient_label": recipient["label"], "filename": filename(vid, report_kind),
+            **({"manifest": manifest} if manifest else {})}
+
+
+def authorized_document(entry):
+    if not entry["manifest_json"]:
+        return True  # Existing single cards and reports created before manifests.
+    manifest = json.loads(entry["manifest_json"])
+    allowed = {camera["id"] for camera in config.public_settings().get("cameras", [])}
+    return (all(camera["id"] in allowed for camera in manifest["cameras"])
+            and hashlib.sha256(entry["pdf"]).hexdigest() == manifest["sha256"])
 
 
 def filename(vid, report_kind):
@@ -68,7 +81,7 @@ def filename(vid, report_kind):
 
 
 def get_draft(connection, actor, reference, *, document=False):
-    fields = "id,violation_id,recipient_key,recipient_target,recipient_label,bot_fingerprint,expires_t,viewed_t,job_id,report_kind"
+    fields = "id,violation_id,recipient_key,recipient_target,recipient_label,bot_fingerprint,expires_t,viewed_t,job_id,report_kind,manifest_json"
     if document:
         fields += ",pdf"
     entry = connection.execute(f"SELECT {fields} FROM telegram_card_drafts WHERE reference=? AND actor=?",
@@ -84,6 +97,8 @@ def preview(actor, reference):
     with db.conn() as connection:
         connection.execute("BEGIN IMMEDIATE")
         entry = get_draft(connection, actor, reference, document=True)
+        if not authorized_document(entry):
+            raise HTTPException(409, "Документ или доступ к камерам изменились. Подготовьте отчёт заново.")
         if entry["viewed_t"] is None:
             connection.execute("UPDATE telegram_card_drafts SET viewed_t=? WHERE id=?", (time.time(), entry["id"]))
     return filename(entry["violation_id"], entry["report_kind"]), entry["pdf"]
@@ -108,10 +123,12 @@ def confirm(actor, username, reference):
     connection = db.conn()
     with connection:
         connection.execute("BEGIN IMMEDIATE")
-        entry = get_draft(connection, actor, reference)
+        entry = get_draft(connection, actor, reference, document=True)
         if entry["job_id"] is None:
             if entry["viewed_t"] is None:
                 raise HTTPException(409, "Откройте PDF перед подтверждением отправки.")
+            if not authorized_document(entry):
+                raise HTTPException(409, "Документ или доступ к камерам изменились. Подготовьте отчёт заново.")
             bot, allowed = routes()
             recipient = allowed.get(entry["recipient_key"])
             if (not recipient or recipient["target"] != entry["recipient_target"]
@@ -136,8 +153,8 @@ def confirm(actor, username, reference):
 
 
 def document_for_job(job, token):
-    rows = db.query("SELECT violation_id,pdf,bot_fingerprint,report_kind FROM telegram_card_drafts WHERE id=? AND job_id=?",
+    rows = db.query("SELECT violation_id,pdf,bot_fingerprint,report_kind,manifest_json FROM telegram_card_drafts WHERE id=? AND job_id=?",
                     (job["source_id"], job["id"]))
-    if not rows or rows[0]["bot_fingerprint"] != fingerprint(token):
+    if not rows or rows[0]["bot_fingerprint"] != fingerprint(token) or not authorized_document(rows[0]):
         return None
     return filename(rows[0]["violation_id"], rows[0]["report_kind"]), rows[0]["pdf"]
