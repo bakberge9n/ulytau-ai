@@ -1560,6 +1560,38 @@ def camera_sources(response: Response, user=Depends(require_admin)):
     return data
 
 
+@app.get("/api/admin/cameras/{camera_id}/yellow-policy")
+def read_camera_yellow_policy(camera_id: str, response: Response, user=Depends(require_admin)):
+    raw, revision = config.raw_settings_snapshot()
+    camera = next((item for item in raw.get("cameras", []) if item["id"] == camera_id), None)
+    if camera is None:
+        raise HTTPException(404, "Камера не найдена")
+    if camera.get("role") != "yellow_line":
+        raise HTTPException(422, "Индивидуальные пороги доступны для камер жёлтой линии")
+    response.headers["ETag"] = f'"{revision}"'
+    return {"overrides": camera.get("yellow_policy", {}), "effective": config.effective_yellow_policy(raw, camera),
+            "defaults": config.effective_yellow_policy(raw, {}),
+            "history": list(reversed(raw.get("yellow_policy_history", {}).get(camera_id, [])))}
+
+
+@app.put("/api/admin/cameras/{camera_id}/yellow-policy")
+def update_camera_yellow_policy(camera_id: str, payload: YellowSettings, response: Response,
+                                if_match: str | None = Header(default=None), user=Depends(require_admin)):
+    expected = required_revision(if_match)
+    try:
+        result, revision = config.save_camera_yellow_policy(camera_id, payload.model_dump(exclude_none=True),
+                                                            expected, user["sub"])
+    except KeyError:
+        raise HTTPException(404, "Камера не найдена") from None
+    except config.SettingsConflict as error:
+        raise HTTPException(412, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    response.headers["ETag"] = f'"{revision}"'
+    result["affected_cameras"] = [camera_id] if result["worker_restart_required"] else []
+    return result
+
+
 @app.put("/api/admin/camera-sources/{camera_id}")
 def set_camera_source(camera_id: str, payload: CameraSourceIn, response: Response,
                       if_match: str | None = Header(default=None), user=Depends(require_admin)):

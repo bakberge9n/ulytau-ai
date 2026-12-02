@@ -1045,10 +1045,65 @@
     const actions = node('div', null, 'actions'); const save = button('Сохранить камеру', null, 'btn'); save.type = 'submit'; save.id = 'saveCameraMetadata'; actions.append(save);
     if (existing) {actions.append(button('Настроить линии и зоны', () => openZones(cameraId))); const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);}
     form.append(help, error, actions, result); box.append(form); form.addEventListener('submit', saveCamera);
-    if (existing) renderSourceForm(box, cameraId);
+    if (existing) {
+      renderSourceForm(box, cameraId);
+      if (camera.role === 'yellow_line') renderCameraYellowPolicy(box, cameraId);
+    }
     else {const hint = node('p', 'Сначала сохраните камеру. Затем укажите адрес видеопотока, включите мониторинг и настройте зоны на её кадре.', 'notice form-result'); hint.id = 'newCameraHint'; box.append(hint);}
     restoreCameraDraft(draft);
     return true;
+  }
+  async function renderCameraYellowPolicy(box, cameraId) {
+    const version = F.editorVersion;
+    const endpoint = '/api/admin/cameras/' + encodeURIComponent(cameraId) + '/yellow-policy';
+    const current = () => F.editorVersion === version && F.view === 'settings' && state.role === 'admin';
+    const fields = [['threshold_n_sec', 'Порог остановки, с', 1, 86400, 1],
+      ['cure_sec', 'Срок на устранение, с', 1, 86400, 1], ['motion_px_threshold', 'Порог движения, px', 0.001, undefined, 'any']];
+    const summary = values => fields.map(([key, title]) => `${title}: ${values[key] ?? 'общее'}`).join(' · ');
+    let response;
+    try {response = await request(endpoint);} catch (problem) {
+      if (current() && problem.status !== 404) box.append(node('p', errorText(problem), 'error-box'));
+      return;
+    }
+    const data = await response.json();
+    if (!current()) return;
+    let revision = response.headers.get('ETag');
+    const form = node('form', null, 'form-result'); form.id = 'cameraYellowPolicy';
+    const inputs = node('div', null, 'fleet-controls cols-2');
+    for (const [key, title, min, max, step] of fields) {
+      field(inputs, title, 'cameraPolicy-' + key, {type: 'number', min, max, step, value: data.overrides[key] ?? ''});
+      inputs.querySelector('#cameraPolicy-' + key).placeholder = String(data.defaults[key]);
+    }
+    const effective = node('p', 'Действует: ' + summary(data.effective), 'field-help');
+    const outcome = node('p', null, 'field-help'); outcome.setAttribute('aria-live', 'polite');
+    const history = node('details'); history.append(node('summary', 'История порогов'));
+    const historyRows = node('ul'); history.append(historyRows);
+    const paintHistory = items => historyRows.replaceChildren(...items.map(item => node('li', formatDate(item.saved_t) + ' · ' + summary(item.after))));
+    paintHistory(data.history);
+    const save = button('Сохранить пороги камеры', null, 'btn'); save.type = 'submit'; save.disabled = !revision;
+    form.append(node('h3', 'Индивидуальные пороги камеры'), node('p', 'Пустое поле наследует общее значение.', 'field-help'),
+      inputs, effective, save, outcome, history);
+    box.append(form);
+    form.addEventListener('submit', async event => {
+      event.preventDefault(); if (!current() || !revision || F.settingsBusy) return;
+      const action = startAction(), unlock = lockSettings(action);
+      try {
+        const overrides = Object.fromEntries(fields.map(([key]) => {
+          const input = $('cameraPolicy-' + key); return [key, input.value === '' ? null : input.valueAsNumber];
+        }));
+        const result = await jsonRequest(endpoint, {method: 'PUT', headers: {'Content-Type': 'application/json', 'If-Match': revision},
+          body: JSON.stringify(overrides), signal: action.controller.signal});
+        if (!actionValid(action) || !current()) return;
+        const latest = await request(endpoint, {signal: action.controller.signal});
+        const persisted = await latest.json();
+        if (!await refreshSharedSettings(action) || !current()) return;
+        revision = latest.headers.get('ETag');
+        effective.textContent = 'Действует: ' + summary(persisted.effective); paintHistory(persisted.history);
+        outcome.textContent = 'Пороги сохранены. ' + restartAdvice(result);
+      } catch (problem) {
+        if (current() && problem.name !== 'AbortError') outcome.textContent = errorText(problem);
+      } finally {F.actions.delete(action.controller); unlock('cameraSettingsError');}
+    });
   }
   function renderSourceForm(box, cameraId) {
     const source = F.sources.find(item => item.id === cameraId) || {};

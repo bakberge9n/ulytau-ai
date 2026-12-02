@@ -39,6 +39,8 @@ class VisionEngine:
         self.camera_id = camera_id
         self.role = role
         self.zoneset = zoneset
+        camera = next((item for item in config.raw_settings().get("cameras", []) if item["id"] == camera_id), {})
+        self._yellow_override = camera.get("yellow_policy", {}) if role == "yellow_line" else {}
         self.frames_dir = os.fspath(frames_dir if frames_dir is not None else config.frames_path())
         os.makedirs(self.frames_dir, exist_ok=True)
         self.detector = detector or VehicleDetector(
@@ -377,7 +379,7 @@ class VisionEngine:
                              auto_thr=config.get("recognition.auto_gate", 0.85),
                              low_thr=config.get("recognition.review_gate", 0.55))
             trk = self.tracker.get(track_id)
-            stationary = trk.stationary(config.get("yellow_line.motion_px_threshold", 6)) if trk else False
+            stationary = trk.stationary(self._yellow_setting("motion_px_threshold")) if trk else False
             self._last_plate[track_id] = (plate, conf)
             if yellow_line:
                 self._record_zone_observation(track_id, zone, t, frame, plate, observation_guard)
@@ -416,12 +418,15 @@ class VisionEngine:
         except Exception:
             return frame
 
+    def _yellow_setting(self, key):
+        return self._yellow_override.get(key, config.get(f"yellow_line.{key}", config.YELLOW_POLICY_DEFAULTS[key]))
+
     def _handle_yellow(self, track_id, zone, stationary, t, frame, plate, conf, decision,
                        *, observation_guard=None):
         if observation_guard is not None:
             observation_guard()
         ts = self._vstates.setdefault(track_id, TrackState(track_id=track_id))
-        cure_seconds = config.get("yellow_line.cure_sec", 60)
+        cure_seconds = self._yellow_setting("cure_sec")
         previous_zone = self._zone_ids.get(track_id)
         observed_t = t
         if zone is None and previous_zone:
@@ -443,7 +448,7 @@ class VisionEngine:
                 if ts.moved_during_cure and t - ts.detected_t >= cure_seconds:
                     return self._mark_review(track_id, "movement_during_cure_interval", t)
         evs = update_track(ts, in_zone=zone is not None, stationary=stationary, t=observed_t,
-                           thr_n=config.get("yellow_line.threshold_n_sec", 120),
+                           thr_n=self._yellow_setting("threshold_n_sec"),
                            cure=cure_seconds)
         out = []
         for e in evs:

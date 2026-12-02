@@ -263,6 +263,19 @@ def run(chromium: str | None, screenshots: Path | None):
                     page.locator("#closeZones").click()
                     checks.append("yellow_line_endpoint_moves_and_saved_band_reloads_as_camera_analysis_zone")
 
+                    page.locator("#tab-settings").click()
+                    page.locator('[data-edit-camera="CAM-Y"]').click()
+                    policy = page.locator("#cameraYellowPolicy")
+                    expect(policy).to_be_visible()
+                    policy.locator("#cameraPolicy-threshold_n_sec").fill("75")
+                    policy.locator("#cameraPolicy-cure_sec").fill("")
+                    policy.get_by_role("button", name="Сохранить пороги камеры").click()
+                    expect(policy).to_contain_text("Пороги сохранены")
+                    saved = json.loads(settings_path.read_text())
+                    assert next(item for item in saved["cameras"] if item["id"] == "CAM-Y")["yellow_policy"] == {"threshold_n_sec": 75}
+                    page.locator("#tab-yellow").click()
+                    checks.append("admin_saves_individual_stop_threshold_while_inheriting_grace_period")
+
                     page.locator('[data-edit-zones="CAM-Z"]').click()
                     expect(page.locator("#zoneError")).to_be_visible()
                     expect(page.locator("#zoneCanvas")).to_be_hidden()

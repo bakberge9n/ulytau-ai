@@ -121,6 +121,38 @@ PUBLIC_FIELDS = {
     "monitoring": ("enabled", "stale_after_sec", "failure_after_sec", "startup_grace_sec", "recovery_after_sec"),
 }
 
+YELLOW_POLICY_DEFAULTS = {"threshold_n_sec": 120, "cure_sec": 60, "motion_px_threshold": 6}
+
+
+def effective_yellow_policy(raw: dict, camera: dict) -> dict:
+    global_policy = raw.get("yellow_line", {})
+    local_policy = camera.get("yellow_policy", {}) if camera.get("role") == "yellow_line" else {}
+    return {key: local_policy.get(key, global_policy.get(key, default))
+            for key, default in YELLOW_POLICY_DEFAULTS.items()}
+
+
+def save_camera_yellow_policy(camera_id: str, override: dict, expected_revision: str, actor: str):
+    def change(raw):
+        camera = next((item for item in raw.get("cameras", []) if item["id"] == camera_id), None)
+        if camera is None:
+            raise KeyError(camera_id)
+        if camera.get("role") != "yellow_line":
+            raise ValueError("Индивидуальные пороги доступны для камер жёлтой линии")
+        previous = camera.get("yellow_policy", {})
+        before = effective_yellow_policy(raw, camera)
+        if override != previous:
+            history = raw.setdefault("yellow_policy_history", {}).setdefault(camera_id, [])
+            history.append({"before": previous, "after": override, "actor": actor, "saved_t": time.time()})
+            del history[:-20]
+            if override:
+                camera["yellow_policy"] = override
+            else:
+                camera.pop("yellow_policy", None)
+        effective = effective_yellow_policy(raw, camera)
+        return {"overrides": override, "effective": effective, "worker_restart_required": before != effective}
+
+    return mutate_raw_settings(change, expected_revision)
+
 
 def public_settings(*, raw: dict | None = None) -> dict:
     return public_settings_snapshot()[0] if raw is None else _public_settings(raw)

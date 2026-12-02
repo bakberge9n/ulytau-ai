@@ -57,6 +57,40 @@ def test_stationary_observations_keep_separate_120_and_60_seconds(scene):
     assert row == {"detected_t": 120.0, "fixed_t": 180.0}
 
 
+def test_camera_policy_is_authorized_versioned_and_changes_only_its_detection(scene):
+    from fastapi.testclient import TestClient
+    from backend.app import runtime
+    from backend.app.main import app
+    from backend.tests.test_api import login
+
+    _, detector, reader, frame, source_zones = scene
+    zones = ZoneSet([Zone("cam-01-zone", "Test", "forbidden", source_zones.zones[0].polygon, "CAM-01")])
+    endpoint = "/api/admin/cameras/CAM-01/yellow-policy"
+    with TestClient(app) as client:
+        admin, operator = login(client, "admin"), login(client)
+        old_revision = runtime.camera_config_revision("CAM-01")
+        other_revision = runtime.camera_config_revision("CAM-02")
+        original = client.get(endpoint, headers=admin)
+        headers = {**admin, "If-Match": original.headers["ETag"]}
+        assert original.json()["effective"]["threshold_n_sec"] == 120
+        assert client.put(endpoint, headers=operator, json={"threshold_n_sec": 3}).status_code == 403
+        assert client.put(endpoint, headers=headers, json={"threshold_n_sec": 0}).status_code == 422
+        response = client.put(endpoint, headers=headers, json={"threshold_n_sec": 3, "cure_sec": 5})
+        assert response.status_code == 200 and response.json()["affected_cameras"] == ["CAM-01"]
+        assert runtime.camera_config_revision("CAM-01") != old_revision
+        assert runtime.camera_config_revision("CAM-02") == other_revision
+        assert client.put(endpoint, headers=headers, json={}).status_code == 412
+        assert client.get(endpoint, headers=admin).json()["history"][0]["after"] == {"threshold_n_sec": 3, "cure_sec": 5}
+        engine = VisionEngine("CAM-01", "yellow_line", zones, detector=detector, recognizer=reader)
+        camera_scene = (engine, detector, reader, frame, zones)
+        assert [event["type"] for event in observe(camera_scene, 0, 7)] == ["detected"]
+        assert [event["type"] for event in observe(camera_scene, 8, 9)] == ["fixed"]
+        assert db.query("SELECT detected_t, fixed_t FROM violations") == [{"detected_t": 3.0, "fixed_t": 8.0}]
+        cleared = client.put(endpoint, headers={**admin, "If-Match": response.headers["ETag"]}, json={})
+        assert cleared.json()["effective"]["cure_sec"] == 60
+        assert runtime.camera_config_revision("CAM-01") == old_revision
+
+
 def test_shortened_timing_queues_one_telegram_photo_only_at_fixation(scene, app_state, monkeypatch):
     app_state.settings["yellow_line"].update(threshold_n_sec=10, cure_sec=5)
     app_state.settings["notifications"] = {
