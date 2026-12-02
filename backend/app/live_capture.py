@@ -42,6 +42,8 @@ class LatestFrameCapture:
         self._consumed_sequence = 0
         self._consumed_monotonic: float | None = None
         self._sequence = 0
+        self._first_received: float | None = None
+        self._last_received: float | None = None
         self._dropped = 0
         self._state = 'starting'
         self._failure: str | None = None
@@ -74,6 +76,9 @@ class LatestFrameCapture:
                     if self._latest and self._latest.sequence > self._consumed_sequence:
                         self._dropped += 1
                     self._sequence += 1
+                    if self._first_received is None:
+                        self._first_received = received
+                    self._last_received = received
                     self._latest = CapturedFrame(self._sequence, frame, received)
                     self._state = 'running'
                     self._condition.notify_all()
@@ -149,7 +154,11 @@ class LatestFrameCapture:
 
     def metrics(self) -> dict:
         with self._condition:
-            return {'capture_state': self._state, 'dropped_frames': self._dropped}
+            elapsed = (self._last_received - self._first_received
+                       if self._first_received is not None else 0)
+            return {'capture_state': self._state, 'dropped_frames': self._dropped,
+                    'received_frames': self._sequence,
+                    'input_fps': (self._sequence - 1) / elapsed if elapsed > 0 else None}
 
     def close(self, *, timeout: float = 11.0) -> bool:
         self._stop.set()

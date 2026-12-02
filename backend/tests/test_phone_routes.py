@@ -4,7 +4,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 import pytest
 
-from backend.app import config, db, phone_media
+from backend.app import config, db, phone_media, runtime
 from backend.app.main import app
 from backend.tests.test_api import violation_row
 
@@ -108,3 +108,33 @@ def test_violation_detail_only_offers_current_phone_camera(phone_api):
     historical = client.get(phone_url, headers=operator)
     assert historical.status_code == 200 and historical.json()["camera_id"] == camera
     assert "phone_camera_available" not in historical.json()
+
+
+@pytest.mark.parametrize("origin", ["https://localhost", "https://10.0.0.8", "https://192.168.3.1",
+                                    "https://[::1]", "https://guard.local", "https://2130706433",
+                                    "https://127.1", "https://127.0.0.0x1"])
+def test_remote_phone_qr_rejects_non_public_origin(phone_api, monkeypatch, origin):
+    client, operator, _, _ = phone_api
+    monkeypatch.setenv("ULYTAU_PHONE_REMOTE", "1")
+    monkeypatch.setenv("ULYTAU_PUBLIC_URL", origin)
+    assert client.post("/api/phone-cameras/invitations", headers=operator, json={"name": "Test"}).status_code == 503
+
+
+def test_remote_phone_diagnostics_are_authorized_and_allowlisted(phone_api, monkeypatch, tmp_path):
+    client, operator, _, _ = phone_api
+    monkeypatch.setenv("ULYTAU_PHONE_REMOTE", "1")
+    monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://guard.example.org")
+    monkeypatch.setenv("ULYTAU_RUNTIME", str(tmp_path))
+    invitation = client.post("/api/phone-cameras/invitations", headers=operator, json={"name": "Test"})
+    assert invitation.status_code == 201
+    cid = invitation.json()["camera_id"]
+    diagnostics = {"received_frames": 18, "submitted_frames": 4, "analyzed_frames": 3,
+                   "analysis_errors": 1, "input_fps": 15.0, "last_analyzed_at": 10,
+                   "private_field": "must not propagate"}
+    runtime.write_status(cid, "running", diagnostics=diagnostics)
+    path = f"/api/phone-cameras/{cid}/diagnostics"
+    assert client.get(path).status_code == 401
+    data = client.get(path, headers=operator).json()
+    assert data["camera_id"] == cid and data["received_frames"] == 18 and data["analysis_errors"] == 1
+    assert data["analyzed_frames"] == 3 and data["input_fps"] == 15.0 and "private_field" not in data
+    assert data["sampled_at"] >= data["updated_at"]

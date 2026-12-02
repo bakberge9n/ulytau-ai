@@ -1,12 +1,13 @@
 """Phone pairing, QR generation and same-origin WebRTC signaling."""
 from base64 import b64encode
 from io import BytesIO
+import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from . import db, phone_media, phone_pairing
+from . import db, phone_media, phone_pairing, runtime
 
 
 class InviteInput(BaseModel):
@@ -65,6 +66,12 @@ def build_router(require_user, require_operator):
         _call(phone_media.require_settings)
         if not phone_media.camera_available(camera_id):
             raise HTTPException(404, "Камера недоступна")
+
+    @router.get("/{camera_id}/diagnostics")
+    def diagnostics(camera_id: str, user=Depends(require_user)):
+        available(camera_id)
+        now = time.time()
+        return {**runtime.read_statuses(now=now, camera_ids=[camera_id])[camera_id], "sampled_at": now}
 
     def ice(camera_id, kind):
         available(camera_id)

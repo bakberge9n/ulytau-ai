@@ -1,0 +1,257 @@
+{
+  "base_commit": "54196cc10f1c91c0cbe2f8c2cc9e62b6b745b100",
+  "source_lf_sha256": {
+    "backend/app/live_capture.py": "7559d3563534e1bd924fdb4c3cc59540fdcc33d507567426535f96865e36c2dc",
+    "backend/app/phone_media.py": "759d6fece458282df9a918c4032beb21bc7439ae838a5a8330e91dab700aa3f2",
+    "backend/app/phone_routes.py": "9bb29ad34d331117debbdbe53946feb7d881dce56e761788c429c4f621c9a41f",
+    "backend/app/runtime.py": "a75f7dcdacab2e076513f014dcec3cc7c033a7120b47176947350bdd81b78cef",
+    "backend/worker.py": "699d9a179f3a735478578644ffc503e2cc7a5aa2cfd9632d25e9ab4ddc00e592",
+    "frontend/phone-console.js": "d5bea93beb9c67aae48a7d6302ebde7cbf475b3ec0d0569776f23e0f5f5ba010",
+    "frontend/phone-rtc.js": "1911ca97faa6436c98f69bd4424154345ecc610f291b6d862a33c0965f1adfd2",
+    "scripts/check_phone_camera_e2e.py": "c8fd37abd9c416a3ce40a0cdfacd0e623b3067197424237ef7e160a1764c228f",
+    "scripts/turn_fixture/main.go": "ca859456a90db7f50cae2c92276b02bf66fe8b7cda61ac7b8438d5e301b6db48"
+  },
+  "physical_field_pilot": {
+    "host_type": "Windows laptop, isolated laptop deployment over an HTTPS tunnel",
+    "phone_devices_confirmed_on_lan": 2,
+    "ios_android_models_not_verified": true,
+    "media_codec": "H.264",
+    "publisher_candidate_types": [
+      "host",
+      "host"
+    ],
+    "decoded_preview_dimensions": [
+      [
+        360,
+        640
+      ],
+      [
+        360,
+        640
+      ]
+    ],
+    "second_phone_mobile_data_video": "not received after user reported switching networks",
+    "viewer": {
+      "before": {
+        "bytes": 239357,
+        "framesReceived": 7,
+        "framesDecoded": 7,
+        "localCandidate": "host",
+        "remoteCandidate": "host",
+        "rttSeconds": 0.001
+      },
+      "after": {
+        "bytes": 1282365,
+        "framesReceived": 127,
+        "framesDecoded": 126,
+        "localCandidate": "host",
+        "remoteCandidate": "host",
+        "rttSeconds": 0.002
+      },
+      "seconds": 8.02
+    },
+    "single_frame_vehicle_detector": {
+      "sample_age_seconds": 0.925,
+      "received_size": [
+        360,
+        640
+      ],
+      "vehicle_detector_completed": true,
+      "detections_count": 0,
+      "single_frame_inference_ms": 93.4,
+      "event_pipeline_run": false
+    },
+    "live_analysis_zone_configured": false,
+    "external_turn_configured": false,
+    "notification_jobs": 0
+  },
+  "stun": {
+    "outbound_udp_binding_response_validated": true,
+    "reported_ipv4_global": true,
+    "external_inbound_candidate_not_proven": true
+  },
+  "tests": {
+    "backend_full": 977,
+    "affected_backend_recheck": 49,
+    "relay_lab": {
+      "udp": {
+        "source": "two Edge virtual phones via app HTTPS and loopback authenticated TURN",
+        "turn_transport": "udp",
+        "broker_configuration": "scripts/mediamtx.phone.example.yml",
+        "configured_worker_fps": 0.5,
+        "publisher_stats": [
+          {
+            "browser_policy": "relay",
+            "selected_candidate_type": "relay",
+            "relay_transport": "udp",
+            "sent_bytes": 1366340,
+            "received_bytes": 19984,
+            "ephemeral_turn_configured": true
+          },
+          {
+            "browser_policy": "relay",
+            "selected_candidate_type": "relay",
+            "relay_transport": "udp",
+            "sent_bytes": 1020029,
+            "received_bytes": 16271,
+            "ephemeral_turn_configured": true
+          }
+        ],
+        "viewer_stats": [
+          {
+            "browser_policy": "relay",
+            "selected_candidate_type": "relay",
+            "relay_transport": "udp",
+            "sent_bytes": 7644,
+            "received_bytes": 882877,
+            "ephemeral_turn_configured": true
+          },
+          {
+            "browser_policy": "relay",
+            "selected_candidate_type": "relay",
+            "relay_transport": "udp",
+            "sent_bytes": 7725,
+            "received_bytes": 834996,
+            "ephemeral_turn_configured": true
+          }
+        ],
+        "worker_diagnostics": [
+          {
+            "received_frames": 108,
+            "submitted_frames": 4,
+            "analyzed_frames": 4,
+            "input_fps": 14.693765449039303,
+            "analysis_fps": 0.44649501414015375,
+            "analysis_seconds": 1.327999999979511,
+            "analysis_errors": 0
+          },
+          {
+            "received_frames": 109,
+            "submitted_frames": 4,
+            "analyzed_frames": 4,
+            "input_fps": 14.582770726518712,
+            "analysis_fps": 0.42857142857142855,
+            "analysis_seconds": 1.4380000000237487,
+            "analysis_errors": 0
+          }
+        ],
+        "same_source_rtsp_and_jpeg_confirmed": true,
+        "journal_counts": [
+          1,
+          1
+        ],
+        "anonymous_view_http": 401,
+        "external_notifications": false
+      },
+      "tcp": {
+        "source": "two Edge virtual phones via app HTTPS and loopback authenticated TURN",
+        "turn_transport": "tcp",
+        "broker_configuration": "scripts/mediamtx.phone.example.yml",
+        "configured_worker_fps": 0.5,
+        "publisher_stats": [
+          {
+            "browser_policy": "relay",
+            "selected_candidate_type": "relay",
+            "relay_transport": "tcp",
+            "sent_bytes": 774796,
+            "received_bytes": 12089,
+            "ephemeral_turn_configured": true
+          },
+          {
+            "browser_policy": "relay",
+            "selected_candidate_type": "relay",
+            "relay_transport": "tcp",
+            "sent_bytes": 613804,
+            "received_bytes": 11593,
+            "ephemeral_turn_configured": true
+          }
+        ],
+        "viewer_stats": [
+          {
+            "browser_policy": "relay",
+            "selected_candidate_type": "relay",
+            "relay_transport": "tcp",
+            "sent_bytes": 6070,
+            "received_bytes": 717137,
+            "ephemeral_turn_configured": true
+          },
+          {
+            "browser_policy": "relay",
+            "selected_candidate_type": "relay",
+            "relay_transport": "tcp",
+            "sent_bytes": 5637,
+            "received_bytes": 592659,
+            "ephemeral_turn_configured": true
+          }
+        ],
+        "worker_diagnostics": [
+          {
+            "received_frames": 96,
+            "submitted_frames": 4,
+            "analyzed_frames": 4,
+            "input_fps": 15.315170079044623,
+            "analysis_fps": 0.4935834155941729,
+            "analysis_seconds": 0.32800000003771856,
+            "analysis_errors": 0
+          },
+          {
+            "received_frames": 96,
+            "submitted_frames": 4,
+            "analyzed_frames": 4,
+            "input_fps": 15.354776143585688,
+            "analysis_fps": 0.507872016251344,
+            "analysis_seconds": 0.3130000000237487,
+            "analysis_errors": 0
+          }
+        ],
+        "same_source_rtsp_and_jpeg_confirmed": true,
+        "journal_counts": [
+          1,
+          1
+        ],
+        "anonymous_view_http": 401,
+        "external_notifications": false
+      }
+    },
+    "direct_virtual_fixture": {
+      "browser": "Edge, two browser-injected virtual cameras from marked synthetic recording",
+      "broker_configuration": "scripts/mediamtx.phone.example.yml",
+      "https": "localhost through Caddy",
+      "local_ca_certificate_bypassed_in_client": true,
+      "rtsp": "loopback TCP",
+      "configured_test_seconds": [
+        3,
+        3
+      ],
+      "camera_count": 2,
+      "journal_counts": [
+        1,
+        1
+      ],
+      "frames_per_camera": [
+        2,
+        2
+      ],
+      "camera_marks_identify_their_own_jpeg": true,
+      "both_qr_codes_decoded": true,
+      "both_protected_views": true,
+      "anonymous_view_status": 401,
+      "both_cameras_selected_individually_and_grid_restored": true,
+      "event_card_opened_its_camera_stream": true,
+      "new_camera_journal_filter_survived_render": true,
+      "publisher_stop_removed_source_and_live_status": true,
+      "journal_ui_selected_second_camera": true,
+      "first_recovered_publication_and_view": true,
+      "first_worker_observed_fresh_frames_after_reconnect": true,
+      "second_view_session_survived": true,
+      "first_revoked_while_live": true,
+      "external_notifications": false
+    }
+  },
+  "not_measured": [
+    "Physical bidirectional cross-network video with TURN",
+    "TURN TLS traffic",
+    "End-to-end exposure latency",
+    "Continuous CV on the physical feeds"
+  ]
+}

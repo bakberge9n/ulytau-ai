@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
+from ipaddress import ip_address
 import os
 import re
 from secrets import token_urlsafe
@@ -37,6 +38,17 @@ class PhoneSettings:
         return f"rtsp://127.0.0.1:{self.rtsp_port}/{camera_id}"
 
 
+def _public_host(hostname: str) -> bool:
+    try:
+        address = ip_address(hostname)
+    except ValueError:
+        host = hostname.rstrip('.').lower()
+        suffix = host.rsplit('.', 1)[-1]
+        return ('.' in host and suffix[0].isalpha()
+                and suffix not in {'localhost', 'local', 'lan', 'internal', 'test', 'invalid'})
+    return address.is_global and not address.is_multicast
+
+
 def settings() -> PhoneSettings | None:
     if os.environ.get("ULYTAU_PHONE_ENABLED") != "1":
         return None
@@ -47,6 +59,8 @@ def settings() -> PhoneSettings | None:
                 or origin.path or origin.query or origin.fragment or origin.port == 0
                 or any(c.isspace() or c in "\\?#" or ord(c) < 32 for c in public_url)):
             raise ValueError
+        if os.environ.get("ULYTAU_PHONE_REMOTE") == "1" and not _public_host(origin.hostname):
+            raise MediaError(503, "Для удалённых камер нужен публичный HTTPS-адрес")
         web = int(os.environ.get("ULYTAU_PHONE_WEBRTC_PORT", "8889"))
         rtsp = int(os.environ.get("ULYTAU_PHONE_RTSP_PORT", "8554"))
         if not (1024 <= web <= 65535 and 1024 <= rtsp <= 65535) or web == rtsp:

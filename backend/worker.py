@@ -189,6 +189,8 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
     max_frame_age = max(2.0, 3.0 / fps_process)
     state, reason = "error", "processing_failed"
     processed_frames = 0
+    submitted_frames = analyzed_frames = analysis_errors = 0
+    first_analysis = last_analysis = last_analyzed_at = analysis_seconds = None
     stream_observed_since = None
     previous_received = None
     started_revision = runtime.camera_config_revision(camera_id) if started_revision is None else started_revision
@@ -197,11 +199,20 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
 
     def capture_status():
         result = {'source_kind': 'live' if live else 'file'}
+        diagnostics = {'submitted_frames': submitted_frames, 'analyzed_frames': analyzed_frames,
+                       'analysis_errors': analysis_errors, 'last_analyzed_at': last_analyzed_at,
+                       'analysis_seconds': analysis_seconds}
+        if first_analysis is not None and last_analysis > first_analysis:
+            diagnostics['analysis_fps'] = (analyzed_frames - 1) / (last_analysis - first_analysis)
+        result['diagnostics'] = diagnostics
         if live:
             result['max_frame_age_seconds'] = max_frame_age
             result['stream_observed_since'] = stream_observed_since
             if live_capture is not None:
-                result.update(live_capture.metrics())
+                metrics = live_capture.metrics()
+                for name in ('received_frames', 'input_fps'):
+                    diagnostics[name] = metrics.pop(name, None)
+                result.update(metrics)
             if current_packet is not None and clock is not None:
                 result['last_frame_received_at'] = (clock.epoch_anchor
                     + current_packet.received_monotonic - clock.monotonic_anchor)
@@ -336,10 +347,21 @@ def _run_locked(camera_id, source, role, fps_process, live, accel, simulate_time
 
                 guard = live_guard if live else None
                 kwargs = {'observation_guard': guard} if live else {}
-                for event in engine.process(frame, t=event_t, **kwargs):
-                    # Plate text is personal data. The journal is available through
-                    # the authenticated API, ordinary logs only carry event IDs.
-                    logger.info("[%s] event=%s id=%s", camera_id, event.get("type"), event.get("id"))
+                submitted_frames += 1
+                started_analysis = time.monotonic()
+                try:
+                    for event in engine.process(frame, t=event_t, **kwargs):
+                        # Plate text is personal data. Ordinary logs only carry event IDs.
+                        logger.info("[%s] event=%s id=%s", camera_id, event.get("type"), event.get("id"))
+                except Exception:
+                    analysis_errors += 1
+                    raise
+                analyzed_frames += 1
+                last_analysis = time.monotonic()
+                if first_analysis is None:
+                    first_analysis = last_analysis
+                last_analyzed_at = time.time()
+                analysis_seconds = last_analysis - started_analysis
             if live:
                 received = current_packet.received_monotonic
                 if previous_received is None or received - previous_received > max_frame_age:

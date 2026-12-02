@@ -19,19 +19,33 @@ func main() {
 	}
 	const realm = "yellow-line-test"
 	ip := net.IPv4(127, 0, 0, 1)
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip, Port: port})
-	if err != nil {
-		log.Fatal(err)
-	}
-	server, err := turn.NewServer(turn.ServerConfig{
+	relay := &turn.RelayAddressGeneratorStatic{RelayAddress: ip, Address: "127.0.0.1"}
+	allow := func(_ net.Addr, peer net.IP) bool { return peer.IsLoopback() }
+	config := turn.ServerConfig{
 		Realm:       realm,
 		AuthHandler: turn.LongTermTURNRESTAuthHandler(secret, nil),
-		PacketConnConfigs: []turn.PacketConnConfig{{
-			PacketConn: udp,
-			RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{RelayAddress: ip, Address: "127.0.0.1"},
-			PermissionHandler: func(_ net.Addr, peer net.IP) bool { return peer.IsLoopback() },
-		}},
-	})
+	}
+	switch os.Getenv("YLG_TEST_TURN_TRANSPORT") {
+	case "", "udp":
+		listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip, Port: port})
+		if err != nil {
+			log.Fatal(err)
+		}
+		config.PacketConnConfigs = []turn.PacketConnConfig{{
+			PacketConn: listener, RelayAddressGenerator: relay, PermissionHandler: allow,
+		}}
+	case "tcp":
+		listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip, Port: port})
+		if err != nil {
+			log.Fatal(err)
+		}
+		config.ListenerConfigs = []turn.ListenerConfig{{
+			Listener: listener, RelayAddressGenerator: relay, PermissionHandler: allow,
+		}}
+	default:
+		log.Fatal("unsupported TURN fixture transport")
+	}
+	server, err := turn.NewServer(config)
 	if err != nil {
 		log.Fatal(err)
 	}

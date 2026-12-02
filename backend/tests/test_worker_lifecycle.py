@@ -70,6 +70,10 @@ def test_live_interruption_fails_for_supervisor_and_invalidates(fake_run):
     assert exc.value.code == 5
     assert fake_run.cap.released
     assert 'stream_interrupted' in fake_run.engine.invalidations
+    from backend.app import runtime
+    status = runtime.read_statuses()['CAM-01']
+    assert 0 <= status['submitted_frames'] == status['analyzed_frames'] <= status['received_frames']
+    assert status['analysis_errors'] == 0
 
 
 @pytest.mark.parametrize('supports_decoder_threads', [False, True])

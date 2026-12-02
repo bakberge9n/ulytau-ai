@@ -51,6 +51,7 @@
       const status = document.createElement('p');
       status.textContent = item.paired ? 'Просмотр выключен' : 'Ожидаем подключения телефона';
       video.onplaying = () => {status.textContent = 'LIVE · ' + item.id;};
+      const diagnostics = document.createElement('small');
       const actions = document.createElement('div');
       actions.className = 'actions';
       const watch = button('Смотреть', () => {
@@ -63,8 +64,37 @@
         function retry() {
           if (!live()) return;
           clearInterval(handle.monitor);
-          status.textContent = 'Кадры не поступают. Переподключаем просмотр…';
+          status.textContent = 'OFFLINE · Кадры не поступают. Переподключаем просмотр…';
+          diagnostics.textContent = '';
           handle.retry = setTimeout(attach, Math.min(10000, 900 * 2 ** Math.min(failures++, 4)));
+        }
+        async function updateDiagnostics(session) {
+          const response = await request('/api/phone-cameras/' + encodeURIComponent(item.id) + '/diagnostics',
+            {signal: AbortSignal.any([handle.abort.signal, AbortSignal.timeout(4500)])});
+          const [worker, media] = await Promise.all([response.json(), session.diagnostics()]);
+          if (!live() || handle.session !== session || !status.textContent.startsWith('LIVE')) return;
+          const age = worker.last_analyzed_at == null ? Infinity : worker.sampled_at - worker.last_analyzed_at;
+          const result = worker.state === 'preview' ? 'Предпросмотр без анализа' :
+            worker.state === 'running' && age <= 15 ? 'Аналитика работает' :
+            ['initializing', 'config_changed'].includes(worker.state) ?
+              'Ожидаем аналитику' : 'ANALYTICS ERROR';
+          const number = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : '—';
+          diagnostics.textContent = [
+            result,
+            `получено кадров ${number(worker.received_frames)}`,
+            `передано на анализ ${number(worker.submitted_frames)}`,
+            `обработано ${number(worker.analyzed_frames)}`,
+            `ошибок анализа ${number(worker.analysis_errors)}`,
+            `принято в браузере ${number(media.framesReceived)}`,
+            `декодировано в браузере ${number(media.framesDecoded)}`,
+            `байт в браузере ${number(media.bytesReceived)}`,
+            `ICE ${media.localCandidateType || '—'} / ${media.remoteCandidateType || '—'}`,
+            `RTT ${number(media.roundTripSeconds * 1000)} мс`,
+            `возраст кадра на сервере ${number(worker.frame_age_seconds, 1)} с`,
+            `длительность анализа ${number(worker.analysis_seconds == null ? undefined : worker.analysis_seconds * 1000)} мс`,
+            `вход ${number(worker.input_fps, 1)} кадр/с`,
+            `анализ ${number(worker.analysis_fps, 1)} кадр/с`,
+          ].join(' · ');
         }
         async function attach() {
           if (!live()) return;
@@ -82,6 +112,7 @@
             const receivedFrames = () => video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime;
             let current = receivedFrames();
             let lastFrame = performance.now();
+            let nextDiagnostics = 0;
             handle.monitor = setInterval(() => {
               const frames = receivedFrames();
               if (frames > current) {
@@ -89,7 +120,12 @@
                 lastFrame = performance.now();
                 failures = 0;
               }
-              if (interrupted || performance.now() - lastFrame >= 6000) retry();
+              if (interrupted || performance.now() - lastFrame >= 6000) {
+                retry();
+              } else if (performance.now() >= nextDiagnostics) {
+                nextDiagnostics = performance.now() + 5000;
+                updateDiagnostics(handle.session).catch(() => {});
+              }
             }, 1000);
           } catch (error) {
             if (!live()) return;
@@ -117,7 +153,7 @@
           catch (error) {say(error.message);}
         }));
       }
-      card.append(title, video, status, actions);
+      card.append(title, video, status, diagnostics, actions);
       get('streams').append(card);
       if (play && item.paired) watch.click();
     }

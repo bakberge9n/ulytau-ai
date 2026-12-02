@@ -22,6 +22,22 @@ ERRORS = {None, 'missing_cv', 'detector_unavailable', 'ocr_unavailable', 'source
           'stream_interrupted', 'invalid_clock', 'processing_failed', 'config_changed',
           'shutdown', 'file_completed', 'preview_completed', 'stale_frame', 'processing_stale_frame'}
 
+COUNTER_FIELDS = ('received_frames', 'submitted_frames', 'analyzed_frames', 'analysis_errors')
+MEASUREMENT_FIELDS = ('input_fps', 'analysis_fps', 'last_analyzed_at', 'analysis_seconds')
+
+
+def _diagnostics(fields):
+    values = {}
+    for key in COUNTER_FIELDS + MEASUREMENT_FIELDS:
+        value = fields.get(key)
+        if value is not None:
+            if type(value) not in (int, float) or not 0 <= value <= 2**53 - 1:
+                raise ValueError('Invalid worker diagnostic')
+            if key in COUNTER_FIELDS and type(value) is not int:
+                raise ValueError('Invalid worker counter')
+        values[key] = value
+    return values
+
 
 def _capture_fields(source_kind, last_frame_received_at, frame_age_seconds,
                     dropped_frames, capture_state, max_frame_age_seconds, stream_observed_since=None):
@@ -108,7 +124,8 @@ def write_status(camera_id: str, state: str, *, frames: int = 0,
                  source_kind: str | None = None, last_frame_received_at: float | None = None,
                  frame_age_seconds: float | None = None, dropped_frames: int | None = None,
                  capture_state: str | None = None, max_frame_age_seconds: float | None = None,
-                 stream_observed_since: float | None = None, camera_revision: str | None = None) -> None:
+                 stream_observed_since: float | None = None, camera_revision: str | None = None,
+                 diagnostics: dict | None = None) -> None:
     if camera_revision is not None and not re.fullmatch(r'[0-9a-f]{64}|removed', camera_revision):
         raise ValueError('Invalid runtime camera revision')
     if state not in STATES or error_code not in ERRORS:
@@ -123,6 +140,7 @@ def write_status(camera_id: str, state: str, *, frames: int = 0,
               'ocr_ready': bool(ocr_ready), 'error_code': error_code, 'camera_revision': camera_revision}
     record.update(_capture_fields(source_kind, last_frame_received_at, frame_age_seconds,
                                   dropped_frames, capture_state, max_frame_age_seconds, stream_observed_since))
+    record.update(_diagnostics(diagnostics or {}))
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory,
@@ -147,6 +165,7 @@ def read_statuses(*, now: float | None = None, stale_after: float = 30.0,
                  'updated_at': None, 'frames': 0, 'detector_ready': False,
                  'ocr_ready': False, 'error_code': None}
         empty.update(_capture_fields(None, None, None, None, None, None))
+        empty.update(_diagnostics({}))
         empty['reported_frame_age_seconds'] = None
         try:
             path = runtime_path() / (_name(camera_id) + '.json')
@@ -160,6 +179,7 @@ def read_statuses(*, now: float | None = None, stale_after: float = 30.0,
                 raise ValueError('Invalid status')
             # Explicit fields only: never forward arbitrary file content to API.
             item = {key: saved.get(key, default) for key, default in empty.items()}
+            _diagnostics(item)
             _capture_fields(*(item[key] for key in ('source_kind', 'last_frame_received_at',
                 'frame_age_seconds', 'dropped_frames', 'capture_state', 'max_frame_age_seconds',
                 'stream_observed_since')))

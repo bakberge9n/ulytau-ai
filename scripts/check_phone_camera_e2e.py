@@ -83,6 +83,7 @@ def relay_connection_stats(page):
           result.push({
             browser_policy: config.iceTransportPolicy,
             selected_candidate_type: candidate?.candidateType,
+            relay_transport: candidate?.relayProtocol,
             sent_bytes: pair?.bytesSent || 0,
             received_bytes: pair?.bytesReceived || 0,
             ephemeral_turn_configured: config.iceServers.some(server =>
@@ -319,12 +320,13 @@ def run(args):
         "MTX_WEBRTCLOCALUDPADDRESS": f"127.0.0.1:{udp}",
         "MTX_WEBRTCADDITIONALHOSTS": "127.0.0.1",
     }
-    turn_port = port(socket.SOCK_DGRAM) if args.turn_relay else None
+    turn_kind = socket.SOCK_DGRAM if args.turn_transport == "udp" else socket.SOCK_STREAM
+    turn_port = port(turn_kind) if args.turn_relay else None
     if turn_port:
-        assert turn_port != udp
+        assert turn_port not in (http, tls, rtsp, signal_port, udp)
         turn_secret = token_urlsafe(32)
         broker_env.update(
-            MTX_WEBRTCICESERVERS2_0_URL=f"turn:127.0.0.1:{turn_port}?transport=udp",
+            MTX_WEBRTCICESERVERS2_0_URL=f"turn:127.0.0.1:{turn_port}?transport={args.turn_transport}",
             MTX_WEBRTCICESERVERS2_0_USERNAME="AUTH_SECRET",
             MTX_WEBRTCICESERVERS2_0_PASSWORD=turn_secret,
             MTX_WEBRTCICESERVERS2_0_CLIENTONLY="yes",
@@ -381,7 +383,8 @@ def run(args):
 
         if turn_port:
             relay = launch("turn", [args.turn_relay], {"YLG_TEST_TURN_PORT": str(turn_port),
-                                                       "YLG_TEST_TURN_SECRET": turn_secret})
+                                                       "YLG_TEST_TURN_SECRET": turn_secret,
+                                                       "YLG_TEST_TURN_TRANSPORT": args.turn_transport})
             wait_until(lambda: relay.poll() is None and "Loopback TURN fixture ready" in
                        (work / "turn.log").read_text(encoding="utf-8"), 10, "Loopback TURN relay did not start")
         broker = launch("broker", [args.mediamtx, broker_config], broker_env)
@@ -569,6 +572,18 @@ def run(args):
                     journal_tables[cid] = table
                 displayed = [len(journal_tables[cid]) for cid in ids]
                 if turn_port:
+                    diagnostics = []
+                    for cid in ids:
+                        metrics = page.evaluate("""async id => (await request('/api/phone-cameras/' +
+                          encodeURIComponent(id) + '/diagnostics')).json()""", cid)
+                        assert metrics["camera_id"] == cid
+                        assert metrics["received_frames"] >= metrics["submitted_frames"] == metrics["analyzed_frames"] > 0
+                        assert metrics["input_fps"] > 0 and metrics["analysis_fps"] > 0 and metrics["analysis_errors"] == 0
+                        diagnostics.append({key: metrics[key] for key in (
+                            "received_frames", "submitted_frames", "analyzed_frames", "input_fps",
+                            "analysis_fps", "analysis_seconds", "analysis_errors")})
+                    expect(dialog.locator(".phone-stream small").filter(has_text="Аналитика работает")).to_have_count(
+                        2, timeout=15000)
                     sustained_frames = []
                     if processing_fps == 1:
                         before = [worker(cid) for cid in ids]
@@ -584,12 +599,15 @@ def run(args):
                                             for start, end in zip(before, after, strict=True)]
                         assert min(sustained_frames) >= 14, sustained_frames
                     publishers, viewers = assert_relay_path(phones, page)
+                    assert all(entry.get("relay_transport") == args.turn_transport for entry in publishers + viewers)
                     assert all(entry["sent_bytes"] > 10000 for entry in publishers)
                     assert all(entry["received_bytes"] > 10000 for entry in viewers)
-                    proof = {"source": "two Edge virtual phones via app HTTPS and loopback authenticated UDP TURN",
+                    proof = {"source": "two Edge virtual phones via app HTTPS and loopback authenticated TURN",
+                             "turn_transport": args.turn_transport,
                              "broker_configuration": broker_config.relative_to(ROOT).as_posix(),
                              "configured_worker_fps": processing_fps,
                              "publisher_stats": publishers, "viewer_stats": viewers,
+                             "worker_diagnostics": diagnostics,
                              "same_source_rtsp_and_jpeg_confirmed": True, "journal_counts": displayed,
                              "anonymous_view_http": denied.status, "external_notifications": False}
                     if sustained_frames:
@@ -721,6 +739,7 @@ def main():
                       help="Verify default outage and recovery intervals with two decoded phone streams")
     mode.add_argument("--turn-relay", type=lambda value: Path(value).resolve(),
                       help="Run browsers with relay-only ICE through a loopback TURN fixture executable")
+    parser.add_argument("--turn-transport", choices=("udp", "tcp"), default="udp")
     parser.add_argument("--turn-worker-fps", type=float, choices=(0.5, 1.0), default=0.5,
                         help="Set the real CV sampling rate for a TURN performance check")
     parser.add_argument("--check-webkit", action="store_true",

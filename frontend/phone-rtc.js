@@ -105,7 +105,21 @@
           }
         } catch {}
       }, 12000);
-      return {close, location};
+      async function diagnostics() {
+        const rows = Array.from((await peer.getStats()).values());
+        const media = rows.find(row => row.type === (track ? 'outbound-rtp' : 'inbound-rtp') &&
+          (row.kind || row.mediaType) === 'video');
+        const transport = rows.find(row => row.type === 'transport' && row.selectedCandidatePairId);
+        const pair = rows.find(row => row.id === transport?.selectedCandidatePairId);
+        return {
+          bytesReceived: media?.bytesReceived, framesReceived: media?.framesReceived,
+          framesDecoded: media?.framesDecoded, framesPerSecond: media?.framesPerSecond,
+          localCandidateType: rows.find(row => row.id === pair?.localCandidateId)?.candidateType,
+          remoteCandidateType: rows.find(row => row.id === pair?.remoteCandidateId)?.candidateType,
+          roundTripSeconds: pair?.currentRoundTripTime,
+        };
+      }
+      return {close, location, diagnostics};
     } catch (error) {
       await close().catch(() => {});
       throw error;

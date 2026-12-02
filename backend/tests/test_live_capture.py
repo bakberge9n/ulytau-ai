@@ -71,7 +71,9 @@ def test_slow_consumer_gets_latest_frame_without_replaying_backlog(acquisition):
     packet = source.next_frame(max_age=2)
     assert packet.frame == packet.sequence == 100
     assert packet.received_monotonic == 101
-    assert source.metrics() == {'capture_state': 'running', 'dropped_frames': 99}
+    metrics = source.metrics()
+    assert metrics == {'capture_state': 'running', 'dropped_frames': 99,
+                       'received_frames': 100, 'input_fps': pytest.approx(100)}
     cap.feed(101, 101.01)
     following = source.next_frame(after_sequence=packet.sequence)
     assert following.frame == 101
@@ -148,7 +150,8 @@ def test_equal_clock_ticks_keep_latest_unconsumed_frame_without_fake_time(acquis
     assert packet.frame == 'newest within this tick'
     assert packet.received_monotonic == 101
     assert packet.sequence == 2
-    assert source.metrics() == {'capture_state': 'running', 'dropped_frames': 1}
+    assert source.metrics() == {'capture_state': 'running', 'dropped_frames': 1,
+                                'received_frames': 2, 'input_fps': None}
 
 
 def test_consumed_tick_is_not_replayed_even_after_sampling_deadline(acquisition, monkeypatch):
