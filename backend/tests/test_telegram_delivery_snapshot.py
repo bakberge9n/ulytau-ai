@@ -54,6 +54,27 @@ def record_http(monkeypatch):
     return urls
 
 
+def test_telegram_photo_keeps_russian_caption_and_card_link(app_state, monkeypatch):
+    from PIL import Image
+
+    frame = app_state.frames / "fixation.jpg"
+    Image.new("RGB", (16, 16), "blue").save(frame)
+    caption = "Зафиксировано · карточка №2\nhttps://guard.example.org/#/violations/2"
+    calls = []
+
+    def accepted(request, timeout):
+        calls.append(request)
+        return BytesIO(b'{"ok":true,"result":{"message_id":1}}')
+
+    monkeypatch.setattr(channels.urllib.request, "urlopen", accepted)
+    result = real_telegram(caption, str(frame), "421001",
+                           credential_snapshot=channels.TelegramCredentialSnapshot(FIRST_TOKEN))
+    assert result.status == "delivered" and len(calls) == 1
+    assert calls[0].full_url.endswith("/sendPhoto")
+    assert caption.encode("utf-8") in calls[0].data
+    assert frame.read_bytes() in calls[0].data
+
+
 @pytest.mark.parametrize("source", ["raw", "environment"])
 def test_sender_cannot_switch_bots_after_bound_recipient_authorization(app_state, monkeypatch, source):
     assert FIRST_TOKEN not in repr(channels.TelegramCredentialSnapshot(token=FIRST_TOKEN))
