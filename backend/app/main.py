@@ -1105,7 +1105,7 @@ def learning_stats(user=Depends(require_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "component": "api", "vision_status": "not_reported", "time": time.time()}
+    return {"status": "ok", "component": "api", "time": time.time()}
 
 
 @app.get("/api/ready", responses={503: {"description": "Journal unavailable"}})

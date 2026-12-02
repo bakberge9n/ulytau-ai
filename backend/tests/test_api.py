@@ -139,7 +139,10 @@ def test_login_and_empty_database_do_not_generate_events(client):
     assert totals["violations_detected"] == 0
     assert totals["violations_fixed"] == 0
     assert totals["parking_revenue"] == 0
-    assert client.get("/api/health").json()["vision_status"] == "not_reported"
+    health = client.get("/api/health").json()
+    assert health["status"] == "ok" and health["component"] == "api"
+    assert "vision_status" not in health
+    assert client.get("/api/system").status_code == 401
 
 
 @pytest.mark.parametrize("failure", ["missing", "corrupt", "old_schema", "missing_archive"])
