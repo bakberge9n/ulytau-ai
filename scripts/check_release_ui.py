@@ -270,6 +270,37 @@ def run(chromium: str | None, screenshots: Path | None):
                     expect(page.locator("#dismissRecord")).to_have_count(0)
                     checks.append("inspector_has_no_configuration_or_legacy_operator_controls")
                     assert not errors, errors
+
+                    shared = browser.new_page(viewport={"width": 390, "height": 844}, accept_downloads=True)
+                    allowed = {"/api/settings", "/api/login", "/api/violations/2",
+                               "/api/violations/2/evidence/detected", "/api/violations/2/evidence/fixed",
+                               "/api/violations/2/card.pdf"}
+                    requested = []
+
+                    def scoped_api(route):
+                        path = route.request.url.split(origin, 1)[1].split("?", 1)[0]
+                        requested.append(path)
+                        if path == "/api/settings" or path not in allowed:
+                            route.fulfill(status=404)
+                        else:
+                            route.continue_()
+
+                    shared.route(origin + "/api/**", scoped_api)
+                    shared.goto(origin + "/#/violations/2")
+                    shared.locator("#username").fill("operator")
+                    shared.locator("#password").fill(env["ULYTAU_OPERATOR_PW"])
+                    shared.locator("#loginButton").click()
+                    expect(shared.locator("#recordBody")).to_contain_text("Зафиксировано")
+                    expect(shared.locator("#recordBody .evidence img")).to_have_count(2)
+                    expect(shared.locator("#dashboard")).to_be_hidden()
+                    shared.locator("#closeCardButton").click()
+                    shared.locator("#reopenSharedCard").click()
+                    expect(shared.locator("#recordTitle")).to_have_text("Карточка №2")
+                    with shared.expect_download() as pdf:
+                        shared.get_by_role("button", name="Скачать карточку PDF").click()
+                    assert pdf.value.path().read_bytes().startswith(b"%PDF-")
+                    assert set(requested) <= allowed
+                    checks.append("restricted_card_link_opens_evidence_and_pdf_without_dashboard_requests")
                     browser.close()
             except Exception:
                 log.seek(0)

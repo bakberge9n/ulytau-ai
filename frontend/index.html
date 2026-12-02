@@ -32,6 +32,10 @@
     <div class="login-foot"><p class="muted">Учётную запись создаёт администратор команды. Пароль можно изменить в разделе «Мой профиль».</p><p style="margin-top:10px"><a href="/app/demo.html" id="demoLink">Открыть отдельный симулятор →</a></p></div>
   </div>
 </section>
+<main id="sharedCardWorkspace" class="shell" hidden>
+  <h1>Карточка по ссылке</h1>
+  <div class="actions"><button class="btn secondary small" id="reopenSharedCard" type="button">Открыть карточку</button><button class="btn secondary small" id="logoutSharedCard" type="button">Выйти</button></div>
+</main>
 <div id="dashboard" hidden>
   <header class="topbar">
     <div class="brand"><span class="brandmark" aria-hidden="true"></span><span class="brand-name">Ulytau AI Hub</span><span class="pill live">Данные сервера</span></div>
@@ -91,7 +95,7 @@
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {token:'', sessionId:0, loginController:null, username:'', displayName:'', userId:'', accountVersion:null, role:'', module:'yellow', settings:null, records:[], analytics:null, filters:{}, requestId:0, requestController:null, timer:null, cardId:0, cardController:null, objectUrls:[], lastUpdated:null, system:null, settingsVersion:null, cameraPage:0, exportController:null, zoneEditor:null, zoneVersion:0};
+const state = {token:'', sessionId:0, loginController:null, username:'', displayName:'', userId:'', accountVersion:null, role:'', module:'yellow', settings:null, records:[], analytics:null, filters:{}, requestId:0, requestController:null, timer:null, cardId:0, sharedCardId:null, cardController:null, objectUrls:[], lastUpdated:null, system:null, settingsVersion:null, cameraPage:0, exportController:null, zoneEditor:null, zoneVersion:0};
 const statusNames = {detected:'Обнаружено',cured:'Устранено',fixed:'Зафиксировано',review:'Требует проверки',dismissed:'Отклонено оператором',completed:'Завершено'};
 const roleNames = {operator:'Оператор',admin:'Администратор',inspector:'Сотрудник по оформлению штрафов'};
 const dateFormatter = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
@@ -123,7 +127,7 @@ async function request(path,options={}){
 async function jsonRequest(path,options){const response=await request(path,options);try{return await response.json();}catch(error){throw new Error('API вернул некорректный ответ. Откройте интерфейс через FastAPI.');}}
 function cancelRequests(){clearTimeout(state.timer);state.timer=null;state.requestId++;if(state.requestController)state.requestController.abort();state.requestController=null;}
 function revokeImages(){for(const url of state.objectUrls)URL.revokeObjectURL(url);state.objectUrls=[];}
-function closeCard(clearRoute=true){if(clearRoute&&/^#\/(violations|parkings)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
+function closeCard(clearRoute=true){if(clearRoute&&!state.sharedCardId&&/^#\/(violations|parkings)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
 function logout(message='',keepRoute=false){
   window.PhoneConsole?.close();
   window.OperatorAssistant?.reset();
@@ -134,9 +138,11 @@ function logout(message='',keepRoute=false){
   window.FleetUI?.onLogout();
   cancelRequests();closeCard(false);closeZones();if(state.exportController)state.exportController.abort();state.system=null;state.settingsVersion=null;state.token='';state.username='';state.displayName='';state.userId='';state.accountVersion=null;state.role='';state.records=[];state.analytics=null;state.settings=null;state.lastUpdated=null;
   if(!keepRoute&&/^#\/(violations|parkings|camera-incidents)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);
-  $('dashboard').hidden=true;$('loginScreen').hidden=false;$('password').value='';$('userLabel').textContent='';$('journalBody').replaceChildren();$('stats').replaceChildren();$('cameraList').replaceChildren();$('settingsSummary').replaceChildren();renderViolationAlerts();showError('loginError',message);$('password').focus();
+  state.sharedCardId=null;$('sharedCardWorkspace').hidden=true;$('dashboard').hidden=true;$('loginScreen').hidden=false;$('password').value='';$('userLabel').textContent='';$('journalBody').replaceChildren();$('stats').replaceChildren();$('cameraList').replaceChildren();$('settingsSummary').replaceChildren();renderViolationAlerts();showError('loginError',message);$('password').focus();
 }
 function expireSession(){logout('Сессия завершена или доступ отозван. Войдите снова.',true);}
+$('reopenSharedCard').addEventListener('click',()=>{if(state.sharedCardId)openCard(state.sharedCardId);});
+$('logoutSharedCard').addEventListener('click',()=>logout('',true));
 $('loginForm').addEventListener('submit',async event=>{
   event.preventDefault();const button=$('loginButton');if(button.disabled)return;const username=$('username').value.trim(),password=$('password').value;if(!username||!password)return;
   const sessionId=++state.sessionId;state.loginController?.abort();state.loginController=new AbortController();button.disabled=true;button.textContent='Вход…';showError('loginError','');
@@ -147,10 +153,19 @@ $('loginForm').addEventListener('submit',async event=>{
     let data;try{data=await response.json();}catch(error){throw new Error('Не найден API. Откройте интерфейс на сервере FastAPI.');}
     if(sessionId!==state.sessionId)return;
     if(!data.token||typeof data.token!=='string')throw new Error('API не вернул токен авторизации.');
-    const identity=data.user||data;state.token=data.token;state.username=identity.username||username;state.displayName=identity.display_name||state.username;state.userId=identity.id||'';state.accountVersion=identity.version??null;state.role=identity.role||data.role||'';$('password').value='';$('loginScreen').hidden=true;$('dashboard').hidden=false;
+    const identity=data.user||data;state.token=data.token;state.username=identity.username||username;state.displayName=identity.display_name||state.username;state.userId=identity.id||'';state.accountVersion=identity.version??null;state.role=identity.role||data.role||'';$('password').value='';
+    try{await loadSettings();}catch(error){
+      if(sessionId!==state.sessionId||!state.token)throw error;
+      const route=recordRoute();
+      if(error.status!==404||route?.type!=='violations')throw error;
+      state.sharedCardId=route.id;state.module='yellow';$('loginScreen').hidden=true;$('sharedCardWorkspace').hidden=false;
+      openCard(route.id);return;
+    }
+    if(sessionId!==state.sessionId||!state.token)return;
+    $('loginScreen').hidden=true;$('dashboard').hidden=false;
     $('userLabel').textContent=state.displayName+' · '+state.username+' · '+(roleNames[state.role]||state.role);$('lastUpdated').textContent='Данные ещё не загружены';showError('requestError','');setConnection('warn','API: загрузка');renderEmpty('Загрузка событий','Получаем записи из базы сервера.');renderStats(null);renderHours(null);
-    await loadSettings();if(sessionId===state.sessionId&&state.token){window.FleetUI?.onLogin();window.AccountsUI?.onLogin();refresh();followDeepLink();}
-  }catch(error){if(sessionId!==state.sessionId||error.name==='AbortError')return;if(state.token){window.FleetUI?.onLogin();window.AccountsUI?.onLogin();showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');refresh();followDeepLink();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Обратитесь к администратору команды.':errorText(error));}
+    window.FleetUI?.onLogin();window.AccountsUI?.onLogin();refresh();followDeepLink();
+  }catch(error){if(sessionId!==state.sessionId||error.name==='AbortError')return;if(state.token){$('loginScreen').hidden=true;$('dashboard').hidden=false;window.FleetUI?.onLogin();window.AccountsUI?.onLogin();showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');refresh();followDeepLink();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Обратитесь к администратору команды.':errorText(error));}
   finally{if(sessionId===state.sessionId){state.loginController=null;$('password').value='';button.disabled=false;button.textContent='Войти';}}
 });
 async function loadSettings(){
@@ -312,8 +327,9 @@ async function openCard(id,{acknowledgeAlert=false}={}){
     detail(dl,'Камера',record.camera_id);detail(dl,'Зона',record.zone);if(record.address)detail(dl,'Адрес',record.address);
     if(selectedModule==='yellow'){detail(dl,'Статус',statusNames[record.status]||record.status);detail(dl,'Первое наблюдение в зоне',formatDate(record.first_in_zone_t));detail(dl,'Обнаружено',formatDate(record.detected_t));detail(dl,'Зафиксировано',formatDate(record.fixed_t));detail(dl,'Устранено',formatDate(record.cleared_t));detail(dl,'Замечен вне зоны',formatDate(record.departed_t));const duration=record.first_in_zone_t!=null&&record.departed_t!=null?record.departed_t-record.first_in_zone_t:null;detail(dl,'Наблюдаемая длительность в зоне',formatDuration(duration));}
     else{detail(dl,'Статус',statusNames[record.status]||'Не указан');detail(dl,record.review_reason==='entry_not_observed'?'Впервые замечен':'Въезд',formatDate(record.enter_t));detail(dl,'Выезд',formatDate(record.exit_t));detail(dl,'Длительность',formatDuration(record.duration_sec));detail(dl,'Начислено',record.amount===null||record.amount===undefined?'Не начислено':formatNumber(record.amount)+' ₸');}
-    detail(dl,'Оценка OCR',record.conf===null||record.conf===undefined?'Не указана':Math.round(number(record.conf)*100)+'%');if(record.review_reason)detail(dl,'Причина проверки',reviewReason(record.review_reason));body.append(dl);if(selectedModule==='yellow')renderCardExport(body,record.id,controller.signal);renderRecordActions(body,record,selectedModule,cardVersion);renderNotifications(body,record,selectedModule,cardVersion);
-    if(record.phone_camera_available&&window.FleetUI?.openPhoneCameras){
+    detail(dl,'Оценка OCR',record.conf===null||record.conf===undefined?'Не указана':Math.round(number(record.conf)*100)+'%');if(record.review_reason)detail(dl,'Причина проверки',reviewReason(record.review_reason));body.append(dl);if(selectedModule==='yellow')renderCardExport(body,record.id,controller.signal);
+    if(!state.sharedCardId){renderRecordActions(body,record,selectedModule,cardVersion);renderNotifications(body,record,selectedModule,cardVersion);}
+    if(!state.sharedCardId&&record.phone_camera_available&&window.FleetUI?.openPhoneCameras){
       const actions=node('div',null,'actions'),watch=node('button','Смотреть камеру события','btn secondary small');
       watch.type='button';watch.addEventListener('click',()=>{closeCard();window.FleetUI.openPhoneCameras(record.camera_id);});actions.append(watch);body.append(actions);
     }
@@ -445,6 +461,7 @@ function recordRoute(){const match=location.hash.match(/^#\/(violations|parkings
 function followDeepLink(){
   if(!state.token)return;
   const route=recordRoute();
+  if(state.sharedCardId){if(route?.type==='violations'&&route.id===state.sharedCardId)openCard(route.id);else closeCard(false);return;}
   if(route?.type==='camera-incidents'){window.FleetUI?.openIncidentRoute(route.id);return;}
   window.FleetUI?.closeIncident();
   if(route){switchModule(route.type==='violations'?'yellow':'parking',true);openCard(route.id);}
