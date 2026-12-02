@@ -76,7 +76,8 @@ def send_telegram(text: str, image_path: str | None = None, target: str | None =
     attachment = None
     if document is not None:
         filename, content = document
-        if image is not None or not re.fullmatch(r"violation-[1-9]\d{0,15}\.pdf", filename) or not content.startswith(b"%PDF-"):
+        if (image is not None or not re.fullmatch(r"(?:violation-[1-9]\d{0,15}|violations|camera-incidents)\.pdf", filename)
+                or not content.startswith(b"%PDF-")):
             return DeliveryResult("failed", "invalid_document")
         attachment = ("sendDocument", "document", filename, "application/pdf", content)
     elif image is not None:

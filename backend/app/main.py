@@ -555,11 +555,42 @@ def analytics(filters: ReportFilters = Depends(report_filters), user=Depends(req
     }
 
 
+@app.get("/api/reports/camera-incidents.pdf")
+def export_camera_incidents(filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
+    return Response(build_incident_report(filters), media_type="application/pdf",
+                    headers={"Content-Disposition": 'attachment; filename="camera-incidents.pdf"'})
+
+
+def build_incident_report(filters):
+    if not filters.camera_id and filters.from_t is None and filters.to_t is None:
+        raise HTTPException(422, "Укажите период или камеру для отчёта о сбоях")
+    where, params = filters.where("started_t")
+    rows = db.query(f"SELECT id,camera_id,address,started_t,recovered_t,closed_t,reason FROM camera_incidents "
+                    f"WHERE {where} ORDER BY started_t DESC,id DESC LIMIT ?", [*params, reports.MAX_ROWS + 1])
+    if len(rows) > reports.MAX_ROWS:
+        raise HTTPException(413, "Слишком много сбоев. Уменьшите период или выберите камеру.")
+    for row in rows:
+        row["reason_text"] = monitoring.reason_text(row["reason"])
+        row["incident_status"] = ("Восстановлена" if row["recovered_t"] is not None else
+                                  "Закрыт без подтверждения восстановления" if row["closed_t"] is not None else
+                                  "Сбой продолжается")
+    try:
+        return reports.pdf("camera_incidents", rows, vars(filters))
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from None
+
+
 @app.get("/api/reports/{table}.{format}")
 def export_report(table: Literal["violations", "parkings"], format: Literal["xlsx", "pdf"],
                   q: str = Query(default="", max_length=100), status: str = "",
                   confirmed_only: bool = False,
                   filters: ReportFilters = Depends(report_filters), user=Depends(require_user)):
+    data = build_journal_report(table, format, filters, q=q, status=status, confirmed_only=confirmed_only)
+    media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" if format == "xlsx" else "application/pdf"
+    return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{table}.{format}"'})
+
+
+def build_journal_report(table, format, filters, *, q="", status="", confirmed_only=False):
     where, params = filters.where("detected_t" if table == "violations" else "enter_t")
     if q:
         where += " AND plate LIKE ? ESCAPE '\\'"
@@ -580,11 +611,34 @@ def export_report(table: Literal["violations", "parkings"], format: Literal["xls
     meta = {"from_t": filters.from_t, "to_t": filters.to_t, "camera_id": filters.camera_id, "q": q, "status": status,
             "confirmed_only": confirmed_only}
     try:
-        data = reports.xlsx(table, rows, meta) if format == "xlsx" else reports.pdf(table, rows, meta)
+        return reports.xlsx(table, rows, meta) if format == "xlsx" else reports.pdf(table, rows, meta)
     except ValueError as exc:
         raise HTTPException(503, str(exc)) from None
-    media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" if format == "xlsx" else "application/pdf"
-    return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{table}.{format}"'})
+
+
+class TelegramReportIn(TelegramCardIn):
+    kind: Literal["incidents", "violations"]
+    from_t: float | None = Field(default=None, ge=0, le=253402300799, allow_inf_nan=False)
+    to_t: float | None = Field(default=None, ge=0, le=253402300799, allow_inf_nan=False)
+    camera_id: str = Field(default="", max_length=64)
+    status: Literal["", "fixed", "detected", "review", "cured", "dismissed"] = ""
+    confirmed_only: StrictBool = False
+
+
+@app.post("/api/assistant/telegram-card/reports", status_code=201)
+def prepare_telegram_report(payload: TelegramReportIn, user=Depends(require_operator)):
+    filters = report_filters(payload.from_t, payload.to_t, payload.camera_id)
+    if not filters.camera_id and filters.from_t is None and filters.to_t is None:
+        raise HTTPException(422, "Укажите период или камеру для отчёта")
+    if payload.kind == "incidents":
+        if payload.status or payload.confirmed_only:
+            raise HTTPException(422, "Фильтры нарушения недоступны в отчёте по сбоям")
+        document = build_incident_report(filters)
+    else:
+        document = build_journal_report("violations", "pdf", filters, status=payload.status,
+                                        confirmed_only=payload.confirmed_only)
+    return telegram_cards.prepare(telegram_card_actor(user), 0, payload.recipient_id, document,
+                                  report_kind=payload.kind)
 
 
 @app.get("/api/assistant")
@@ -619,26 +673,71 @@ def operator_overview(user=Depends(require_user)):
 
 @app.post("/api/assistant")
 def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
-    plan = assistant.local_plan(payload.question)
+    actor = telegram_card_actor(user)
+    dialogue, context = assistant.dialogue_context(actor, payload.dialogue)
+    plans = assistant.local_steps(payload.question)
     mode = "local"
-    if plan is None and payload.use_model:
+    if not plans and payload.use_model:
         try:
-            plan = assistant.provider_plan(payload.question, user["sub"])
+            plans = assistant.provider_plan(payload.question, actor, context)
             mode = "openai"
         except assistant.ProviderUnavailable:
             raise HTTPException(503, "Модель недоступна. Попробуйте одну из быстрых команд.") from None
         except assistant.ProviderLimit:
             raise HTTPException(429, "Лимит запросов к модели исчерпан. Быстрые команды доступны.") from None
-    if plan is None or plan.action == "help":
-        return {"mode": mode, "message": "Попробуйте открыть карту, найти нарушения за сегодня или подготовить PDF. Помощник читает данные и открывает разделы."}
+    if not plans:
+        return {"dialogue": dialogue, "mode": mode,
+                "message": "Уточните, что нужно найти. Например, можно спросить о состоянии камер, событиях или отчёте за период."}
+    results = []
+    for plan in plans:
+        try:
+            step = assistant_execute(plan, user, context)
+        except HTTPException as problem:
+            if len(plans) == 1 or problem.status_code not in (403, 404, 422):
+                raise
+            step = {"message": problem.detail}
+        results.append(step)
+        context = assistant.remember(actor, dialogue, context, step)
+    return {"dialogue": dialogue, "mode": mode, **(results[0] if len(results) == 1 else {"steps": results})}
 
-    result = {"mode": mode}
+
+@app.delete("/api/assistant/dialogue/{key}", status_code=204)
+def reset_assistant_dialogue(key: str, user=Depends(require_user)):
+    assistant.forget(telegram_card_actor(user), key)
+    return Response(status_code=204)
+
+
+def assistant_execute(plan, user, context):
+    if plan.action == "help":
+        return {"message": "Уточните цель запроса. Помощник читает данные и готовит документы. Отправка карточки доступна после отдельного подтверждения."}
+    if plan.action == "share_report" or plan.reference == "report":
+        if plan.action not in ("report", "share_report"):
+            return {"message": "Уточните действие с отчётом."}
+        if plan.action == "share_report":
+            require_operator(user)
+        scope = context.report
+        if not scope or (not scope["camera_id"] and scope["from_t"] is None):
+            return {"message": "Сначала укажите, за какой период или по какой камере нужен отчёт."}
+        message = ("Откройте подготовку отправки, чтобы выбрать контакт и посмотреть PDF."
+                   if plan.action == "share_report" else "Отчёт использует фильтры предыдущего поиска.")
+        return {"message": message, "pdf": scope, "share_only": plan.action == "share_report"}
+    if plan.reference == "event":
+        if context.event is None or plan.action != "card":
+            return {"message": "Уточните номер карточки события."}
+        plan = plan.model_copy(update={"event_id": context.event})
+    if plan.reference == "camera" and not plan.camera_query:
+        camera = context.camera_at(plan.ordinal)
+        if camera is None:
+            return {"message": "Уточните, о какой камере речь. Можно указать ID или адрес."}
+        plan = plan.model_copy(update={"camera_query": camera})
+    result = {}
     if plan.action == "navigate":
         if plan.section in ("timing", "add_camera"):
             require_admin(user)
         if not plan.section:
             raise HTTPException(422, "Укажите раздел")
-        return {**result, "message": "Можно перейти к нужному разделу.", "section": plan.section}
+        if plan.section != "map" or not plan.camera_query:
+            return {"message": "Можно перейти к нужному разделу.", "section": plan.section}
 
     camera_id = ""
     if plan.camera_query:
@@ -657,10 +756,32 @@ def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
             return {**result, "message": "Найдено несколько камер. Укажите точный ID."}
         if len(matches) == 1:
             camera_id = matches[0]["id"]
+            result["camera_id"] = camera_id
+    if plan.action == "navigate":
+        camera = matches[0]
+        if not camera_id or camera.get("latitude") is None or camera.get("longitude") is None:
+            return {**result, "message": "Для этой камеры нет координат на карте.", "section": "cameras"}
+        return {**result, "message": f"Камера {camera_id} на карте.", "section": "map"}
+    if plan.action == "fleet":
+        items = build_camera_inventory(limit=None)["items"]
+        if plan.phones_only:
+            items = [row for row in items if row.get("phone")]
+        visible = [assistant_camera(row) for row in items]
+        online = sum(row["state"] == "healthy" for row in visible)
+        offline = sum(row["state"] == "offline" for row in visible)
+        disabled = sum(row["state"] == "disabled" for row in visible)
+        unknown = len(visible) - online - offline - disabled
+        attention = [row for row in visible if row["state"] in ("offline", "disabled")]
+        choices = attention if attention or plan.camera_state == "offline" else visible
+        message = (f"Работают {online} из {len(visible)}. Сбой связи: {offline}. Отключены в настройках: {disabled}."
+                   if visible else "По этому запросу камер нет.")
+        if unknown:
+            message += f" Для {unknown} состояние уточняется или мониторинг выключен."
+        return {"message": message, "section": "cameras", "cameras": choices[:8], "more": len(choices) > 8}
     if plan.action == "cameras":
         inventory = build_camera_inventory(limit=8, state=plan.camera_state,
                                            q=camera_id or plan.camera_query or "")
-        items = [{"id": row["id"], "address": row["address"], "state": row["health"]["state"]}
+        items = [assistant_camera(row)
                  for row in inventory["items"] if not camera_id or row["id"] == camera_id]
         return {**result, "message": "Камеры по запросу." if items else "Камер по запросу нет.",
                 "section": "cameras", "cameras": items,
@@ -676,23 +797,59 @@ def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
                 return {**result, "message": "Зафиксированных событий пока нет."}
             vid = rows[0]["id"]
         row = get_record("violations", vid)
-        return {**result, "message": f"Карточка события №{vid}.",
+        message = f"Карточка события №{vid}. {reports.STATUS_NAMES.get(row['status'], 'Статус неизвестен')}."
+        entered, departed, fixed = row.get("first_in_zone_t"), row.get("departed_t"), row.get("fixed_t")
+        if entered is not None and departed is not None and departed >= entered:
+            message += f" Наблюдаемое время в зоне — {int(departed - entered)} с."
+        elif entered is not None and fixed is not None and fixed >= entered:
+            message += f" От первого наблюдения до фиксации — {int(fixed - entered)} с. Время выезда отсутствует."
+        elif plan.reference == "event":
+            message += " Для расчёта длительности в карточке недостаточно наблюдений."
+        return {**result, "message": message,
                 "events": [assistant_event(row)], "pdf": {"event_id": vid}}
-    if plan.action == "report":
+    if plan.action in ("report", "incident_report"):
         if start is None and not camera_id:
             raise HTTPException(422, "Укажите период или камеру для отчёта")
+        incidents = plan.action == "incident_report"
+        scope = {"kind": "incidents" if incidents else "violations", "period": plan.period, "from_t": start, "to_t": end,
+                 "camera_id": camera_id, "status": "" if incidents else plan.event_status,
+                 "confirmed_only": False if incidents else plan.confirmed_only}
         return {**result, "message": "PDF будет сформирован по выбранным фильтрам при скачивании.",
-                "pdf": {"period": plan.period, "from_t": start, "to_t": end,
-                        "camera_id": camera_id, "status": plan.event_status, "confirmed_only": plan.confirmed_only}}
+                "pdf": scope, "report_scope": scope}
 
     page = journal_page("violations", "detected_t", filters, "", plan.event_status, 8, None,
                         confirmed_only=plan.confirmed_only)
-    return {**result, "message": "События по запросу." if page["items"] else "Событий по запросу нет.",
+    where, params = filters.where("detected_t")
+    if plan.event_status:
+        where += " AND status=?"
+        params.append(plan.event_status)
+    if plan.confirmed_only:
+        where += " AND " + HUMAN_CONFIRMED_SQL
+    total = db.query(f"SELECT COUNT(*) AS count FROM violations WHERE {where}", params)[0]["count"]
+    return {**result, "message": f"Событий по этим условиям: {total}.",
+            "report_scope": {"kind": "violations", "period": plan.period, "from_t": start, "to_t": end,
+                             "camera_id": camera_id, "status": plan.event_status, "confirmed_only": plan.confirmed_only},
             "events": [assistant_event(row) for row in page["items"]], "more": page["next_before"] is not None}
 
 
 def assistant_event(row):
     return {key: row.get(key) for key in ("id", "camera_id", "status", "detected_t", "fixed_t", "plate", "plate_valid")}
+
+
+def assistant_camera(row):
+    health = row["health"]
+    phone = row.get("phone_status") or {}
+    worker = row["worker"]
+    online = phone.get("video_online")
+    state = "healthy" if online else health["state"]
+    if online is False and state == "healthy":
+        state = "unknown"
+    return {"id": row["id"], "address": row["address"], "state": state,
+            "reason": health["reason_text"] if state != "healthy" else "",
+            "last_frame_t": worker.get("last_frame_received_at") or health.get("last_healthy_t"),
+            "outage_t": health["unhealthy_since"] if state == "offline" else None,
+            "analysis": phone.get("analysis_state"), "last_analysis_t": worker.get("last_analyzed_at"),
+            "on_map": row.get("latitude") is not None and row.get("longitude") is not None}
 
 
 @app.get("/api/system")

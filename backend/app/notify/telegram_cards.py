@@ -40,7 +40,7 @@ def recipients():
     return [{"id": route["key"], "label": route["label"]} for route in allowed.values()]
 
 
-def prepare(actor, vid, recipient_id, pdf):
+def prepare(actor, vid, recipient_id, pdf, *, report_kind=""):
     if len(pdf) > MAX_BYTES:
         raise HTTPException(413, "PDF карточки слишком большой для отправки")
     bot, allowed = routes()
@@ -57,17 +57,18 @@ def prepare(actor, vid, recipient_id, pdf):
             raise HTTPException(429, "Закройте один из подготовленных документов или дождитесь окончания срока просмотра")
         connection.execute(
             "INSERT INTO telegram_card_drafts(reference,actor,violation_id,recipient_key,recipient_target,"
-            "recipient_label,bot_fingerprint,pdf,expires_t) VALUES(?,?,?,?,?,?,?,?,?)",
-            (reference, actor, vid, recipient_id, recipient["target"], recipient["label"], bot, pdf, now + DRAFT_SECONDS))
-    return {"reference": reference, "recipient_label": recipient["label"], "filename": filename(vid)}
+            "recipient_label,bot_fingerprint,pdf,expires_t,report_kind) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (reference, actor, vid, recipient_id, recipient["target"], recipient["label"], bot, pdf,
+             now + DRAFT_SECONDS, report_kind))
+    return {"reference": reference, "recipient_label": recipient["label"], "filename": filename(vid, report_kind)}
 
 
-def filename(vid):
-    return f"violation-{vid}.pdf"
+def filename(vid, report_kind):
+    return {"incidents": "camera-incidents.pdf", "violations": "violations.pdf"}.get(report_kind, f"violation-{vid}.pdf")
 
 
 def get_draft(connection, actor, reference, *, document=False):
-    fields = "id,violation_id,recipient_key,recipient_target,recipient_label,bot_fingerprint,expires_t,viewed_t,job_id"
+    fields = "id,violation_id,recipient_key,recipient_target,recipient_label,bot_fingerprint,expires_t,viewed_t,job_id,report_kind"
     if document:
         fields += ",pdf"
     entry = connection.execute(f"SELECT {fields} FROM telegram_card_drafts WHERE reference=? AND actor=?",
@@ -85,7 +86,7 @@ def preview(actor, reference):
         entry = get_draft(connection, actor, reference, document=True)
         if entry["viewed_t"] is None:
             connection.execute("UPDATE telegram_card_drafts SET viewed_t=? WHERE id=?", (time.time(), entry["id"]))
-    return filename(entry["violation_id"]), entry["pdf"]
+    return filename(entry["violation_id"], entry["report_kind"]), entry["pdf"]
 
 
 def discard(actor, reference):
@@ -117,23 +118,26 @@ def confirm(actor, username, reference):
                     or recipient["label"] != entry["recipient_label"] or bot != entry["bot_fingerprint"]):
                 raise HTTPException(409, "Получатель или бот изменился. Подготовьте документ снова.")
             now = time.time()
+            report_kind = entry["report_kind"]
+            caption = ("Отчёт о сбоях камер" if report_kind == "incidents" else "Отчёт о нарушениях") if report_kind else f"Карточка №{entry['violation_id']}"
             job = connection.execute(
                 "INSERT INTO notification_jobs(source_table,source_id,channel,topic,recipient_key,recipient_target,"
                 "recipient_label,snapshot_version,text,next_attempt_t,created_t,updated_t)"
                 " VALUES(?,?,'telegram',?,?,?,?,1,?,?,?,?)",
                 (SOURCE, entry["id"], TOPIC, recipient["key"], recipient["target"], recipient["label"],
-                 f"Yellow Line Guard · Карточка №{entry['violation_id']}", now, now, now))
+                 f"Yellow Line Guard · {caption}", now, now, now))
             connection.execute("UPDATE telegram_card_drafts SET job_id=? WHERE id=?", (job.lastrowid, entry["id"]))
             connection.execute("INSERT INTO audit_log(actor,action,source_table,source_id,note,created_t)"
                                " VALUES(?,?,?,?,?,?)",
-                               (username, "telegram_pdf_confirmed", "violations", entry["violation_id"],
+                               (username, "telegram_pdf_confirmed", SOURCE if report_kind else "violations",
+                                entry["id"] if report_kind else entry["violation_id"],
                                 f"Telegram job #{job.lastrowid}", now))
     return status(actor, reference)
 
 
 def document_for_job(job, token):
-    rows = db.query("SELECT violation_id,pdf,bot_fingerprint FROM telegram_card_drafts WHERE id=? AND job_id=?",
+    rows = db.query("SELECT violation_id,pdf,bot_fingerprint,report_kind FROM telegram_card_drafts WHERE id=? AND job_id=?",
                     (job["source_id"], job["id"]))
     if not rows or rows[0]["bot_fingerprint"] != fingerprint(token):
         return None
-    return filename(rows[0]["violation_id"]), rows[0]["pdf"]
+    return filename(rows[0]["violation_id"], rows[0]["report_kind"]), rows[0]["pdf"]

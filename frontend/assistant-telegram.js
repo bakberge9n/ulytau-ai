@@ -63,11 +63,13 @@
     clearPreview();
   }
 
-  async function open(id) {
+  async function open(document) {
     cleanup();
-    const view = {id, controller: new AbortController()};
+    const view = {document, controller: new AbortController()};
     current = view;
-    $('telegramCardTitle').textContent = `Карточка №${id} · PDF в Telegram`;
+    const title = document.event_id ? `Карточка №${document.event_id}` :
+      document.kind === 'incidents' ? 'Отчёт о сбоях камер' : 'Отчёт о нарушениях';
+    $('telegramCardTitle').textContent = title + ' · PDF в Telegram';
     $('telegramCardForm').hidden = false;
     $('telegramCardRecipient').replaceChildren();
     $('telegramCardPrepare').disabled = true;
@@ -104,17 +106,23 @@
         await request(view.reference, {method: 'DELETE', signal: view.controller.signal});
         view.reference = null;
       }
-      const draft = await jsonRequest(base + `/violations/${view.id}`, {
+      const pdf = view.document;
+      const fields = {recipient_id: $('telegramCardRecipient').value};
+      if (!pdf.event_id) {
+        for (const key of ['kind', 'from_t', 'to_t', 'camera_id', 'status', 'confirmed_only']) fields[key] = pdf[key];
+      }
+      const endpoint = pdf.event_id ? `/violations/${pdf.event_id}` : '/reports';
+      const draft = await jsonRequest(base + endpoint, {
         method: 'POST', headers: {'Content-Type': 'application/json'}, signal: view.controller.signal,
-        body: JSON.stringify({recipient_id: $('telegramCardRecipient').value})
+        body: JSON.stringify(fields)
       });
       if (current !== view) return;
       view.reference = base + '/drafts/' + encodeURIComponent(draft.reference);
       const response = await request(view.reference + '/document.pdf', {signal: view.controller.signal});
-      const pdf = await response.blob();
+      const blob = await response.blob();
       if (current !== view) return;
-      if (pdf.type !== 'application/pdf' || !pdf.size) throw new Error('Сервер не вернул PDF карточки.');
-      view.url = URL.createObjectURL(pdf);
+      if (blob.type !== 'application/pdf' || !blob.size) throw new Error('Сервер не вернул PDF.');
+      view.url = URL.createObjectURL(blob);
       $('telegramCardPdf').src = view.url;
       $('telegramCardDownload').href = view.url;
       $('telegramCardDownload').download = draft.filename;

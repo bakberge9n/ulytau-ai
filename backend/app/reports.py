@@ -26,6 +26,9 @@ PARKING_COLUMNS = [("id", "ID"), ("plate", "Номер / кандидат OCR"),
     ("camera_id", "Камера"), ("zone", "Зона"), ("status", "Статус"), ("enter_t", "Въезд / первое наблюдение UTC"),
     ("exit_t", "Выезд UTC"), ("duration_sec", "Длительность, с"), ("amount", "Сумма, ₸"),
     ("review_reason", "Причина проверки")]
+INCIDENT_COLUMNS = [("id", "ID"), ("camera_id", "Камера"), ("address", "Адрес"),
+                    ("started_t", "Начало UTC"), ("recovered_t", "Восстановлена UTC"),
+                    ("incident_status", "Состояние"), ("reason_text", "Причина")]
 
 
 def utc(value):
@@ -46,14 +49,24 @@ def value(row, key):
 
 
 def columns(table):
+    if table == "camera_incidents":
+        return INCIDENT_COLUMNS
     return VIOLATION_COLUMNS if table == "violations" else PARKING_COLUMNS
 
 
 def title(table):
+    if table == "camera_incidents":
+        return "Yellow Line Guard — сбои камер"
     return "Yellow Line Guard — журнал событий" if table == "violations" else "Smart Parking — журнал парковок"
 
 
 def metadata(table, rows, filters):
+    if table == "camera_incidents":
+        return [("Отчёт", title(table)), ("Источник", "Журнал мониторинга камер"),
+                ("Создан UTC", utc(datetime.now(timezone.utc).timestamp())),
+                ("Начало периода UTC", utc(filters.get("from_t")) or "Без ограничения"),
+                ("Конец периода UTC (исключительно)", utc(filters.get("to_t")) or "Без ограничения"),
+                ("Камера", filters.get("camera_id") or "Все"), ("Сбоев, начавшихся в периоде", len(rows))]
     entries = [("Отчёт", title(table)), ("Создан UTC", utc(datetime.now(timezone.utc).timestamp())),
             ("Начало UTC (включительно)", utc(filters.get("from_t")) or "Без ограничения"),
             ("Конец UTC (исключительно)", utc(filters.get("to_t")) or "Без ограничения"),

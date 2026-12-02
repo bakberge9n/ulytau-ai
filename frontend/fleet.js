@@ -1226,6 +1226,7 @@
   for (const view of ['cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
   window.addEventListener('beforeunload', () => {stop(); closeFleetDialog(false); F.regionMap?.destroy();});
   window.FleetUI = {active: () => F.view !== 'journal', open: activate, openIncidentRoute, openPhoneCameras,
+    focusMapCamera: id => {if (!F.regionMap?.showCamera(id)) F.pendingIncidentCamera = id;},
     closeIncident: () => {if (F.incidentId) closeFleetDialog();},
     invalidateNotifications: () => {F.notificationsStale = true;}, onLogin, onLogout, onJournalSwitch, renderReviewActions, renderServices};
   build();

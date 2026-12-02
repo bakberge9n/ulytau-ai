@@ -6,7 +6,7 @@ from pathlib import Path
 _DB_PATH = Path(os.environ.get("ULYTAU_DB",
                Path(__file__).resolve().parents[2] / "data" / "ulytau.db"))
 _local = threading.local()
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 NOTIFICATION_TABLE = """
 CREATE TABLE IF NOT EXISTS notification_jobs(
@@ -108,7 +108,8 @@ CREATE TABLE IF NOT EXISTS telegram_card_drafts(
   id INTEGER PRIMARY KEY, reference TEXT NOT NULL UNIQUE, actor TEXT NOT NULL,
   violation_id INTEGER NOT NULL, recipient_key TEXT NOT NULL, recipient_target TEXT NOT NULL,
   recipient_label TEXT NOT NULL, bot_fingerprint TEXT NOT NULL, pdf BLOB NOT NULL,
-  expires_t REAL NOT NULL, viewed_t REAL, job_id INTEGER UNIQUE
+  expires_t REAL NOT NULL, viewed_t REAL, job_id INTEGER UNIQUE,
+  report_kind TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_telegram_card_drafts_expiry ON telegram_card_drafts(expires_t) WHERE job_id IS NULL;
 CREATE INDEX IF NOT EXISTS idx_telegram_card_drafts_violation ON telegram_card_drafts(violation_id,job_id) WHERE job_id IS NOT NULL;
@@ -166,6 +167,7 @@ def _migrate(c: sqlite3.Connection) -> None:
                            "departed_t": "REAL"},
             "parkings": {"status": "TEXT NOT NULL DEFAULT 'completed'", "review_reason": "TEXT NOT NULL DEFAULT ''"},
             "episode_guards": {"released_t": "REAL"},
+            "telegram_card_drafts": {"report_kind": "TEXT NOT NULL DEFAULT ''"},
         }.items():
             columns = {row[1] for row in c.execute(f"PRAGMA table_info({table})")}
             for name, definition in additions.items():

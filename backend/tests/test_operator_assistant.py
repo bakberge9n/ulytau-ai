@@ -1,10 +1,11 @@
 import json
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+import time
 
 from fastapi.testclient import TestClient
 
-from backend.app import assistant
+from backend.app import assistant, db, reports
 from backend.app.main import app
 from backend.tests.test_api import login, violation_row
 
@@ -60,21 +61,25 @@ def test_roles_and_no_implicit_provider_call(monkeypatch):
 def test_provider_only_returns_validated_read_only_plans(monkeypatch):
     monkeypatch.setenv("ULYTAU_ASSISTANT_OPENAI_ENABLED", "1")
     monkeypatch.setenv("ULYTAU_ASSISTANT_OPENAI_MODEL", "synthetic")
+    monkeypatch.setenv("ULYTAU_ASSISTANT_OPENAI_COMPLEX_MODEL", "synthetic-complex")
     monkeypatch.setenv("OPENAI_API_KEY", "synthetic-server-key")
     monkeypatch.setattr(assistant, "_calls", assistant.deque())
-    plans = iter([assistant.Plan(action="navigate", section="timing").model_dump(),
-                  {"action": "send_telegram"}, assistant.Plan(action="navigate", section="map").model_dump()])
+    map_plan = assistant.Plan(action="navigate", section="map").model_dump()
+    plans = iter([[assistant.Plan(action="navigate", section="timing").model_dump()],
+                  [{"action": "send_telegram"}], [map_plan], [map_plan, assistant.Plan(action="fleet").model_dump()]])
 
     class Provider:
         def open(self, request, timeout):
             assert request.full_url == "https://api.openai.com/v1/responses"
             assert timeout == 8
             data = json.loads(request.data)
-            assert data["input"] == "Неизвестная формулировка"
+            assert data["input"].startswith("Неизвестная формулировка")
+            assert data["model"] == ("synthetic-complex" if " и " in data["input"] else "synthetic")
             assert data["store"] is False
             assert "synthetic-server-key" not in str(data)
-            return BytesIO(json.dumps({"status": "completed", "output": [{"type": "message", "content": [
-                {"type": "output_text", "text": json.dumps(next(plans))}]}]}).encode())
+            assert data["tools"][0]["strict"] and data["tool_choice"]["name"] == "plan_actions"
+            return BytesIO(json.dumps({"status": "completed", "output": [{"type": "function_call",
+                "name": "plan_actions", "arguments": json.dumps({"steps": next(plans)})}]}).encode())
 
     monkeypatch.setattr(assistant, "build_opener", lambda *_: Provider())
     with TestClient(app) as client:
@@ -85,8 +90,66 @@ def test_provider_only_returns_validated_read_only_plans(monkeypatch):
         assert ask(client, operator, question, use_model=True).status_code == 403
         assert ask(client, operator, question, use_model=True).status_code == 503
         assert ask(client, operator, question, use_model=True).json()["mode"] == "openai"
-        assistant.reserve_call("operator")
+        complex_result = ask(client, operator, question + " и ещё мысль", use_model=True).json()
+        assert complex_result["steps"][0]["section"] == "map" and "cameras" in complex_result["steps"][1]
         assert ask(client, operator, question, use_model=True).status_code == 429
+
+
+def test_conversation_resolves_camera_into_two_steps_and_keeps_accounts_separate(app_state, monkeypatch):
+    now = time.time()
+    cameras = app_state.settings["cameras"]
+    for camera, camera_id in zip(cameras, ("CAM-03", "CAM-07")):
+        camera.update(id=camera_id, monitoring_enabled=True, latitude=47.9, longitude=67.5)
+    app_state.config_path.write_text(json.dumps(app_state.settings), encoding="utf-8")
+
+    actual_pdf = reports.pdf
+    exported = []
+
+    def record_pdf(table, rows, filters):
+        exported.append((table, [row["camera_id"] for row in rows]))
+        return actual_pdf(table, rows, filters)
+
+    monkeypatch.setattr(reports, "pdf", record_pdf)
+    with TestClient(app) as client:
+        headers = login(client)
+        admin = login(client, "admin")
+        db.insert("service_heartbeats", {"name": "monitor", "updated_t": now, "state": "running"})
+        for camera in cameras:
+            camera_id = camera["id"]
+            db.insert("camera_health", {"camera_id": camera_id, "state": "offline", "first_seen_t": now - 180,
+                       "unhealthy_since": now - 60, "reason": "stream_interrupted", "updated_t": now})
+            db.insert("camera_incidents", {"camera_id": camera_id, "address": camera["address"], "started_t": now - 60,
+                       "detected_t": now - 45, "reason": "stream_interrupted"})
+        overview = ask(client, headers, "Что там с камерами, всё нормально?").json()
+        assert [camera["id"] for camera in overview["cameras"]] == ["CAM-03", "CAM-07"]
+        assert "Сбой связи: 2" in overview["message"]
+        key = overview["dialogue"]
+        question = "Покажи третью. И сделай отчёт по её отключениям за неделю."
+        results = ask(client, headers, question, dialogue=key).json()["steps"]
+        assert results[0]["cameras"][0]["id"] == "CAM-03"
+        filters = results[1]["pdf"]
+        assert filters["camera_id"] == "CAM-03" and filters["kind"] == "incidents"
+        assert client.get("/api/reports/camera-incidents.pdf", params=filters).status_code == 401
+        report = client.get("/api/reports/camera-incidents.pdf", params=filters, headers=headers)
+        assert report.content.startswith(b"%PDF-") and exported == [("camera_incidents", ["CAM-03"])]
+        assert ask(client, headers, "Покажи её на карте", dialogue=key).json()["camera_id"] == "CAM-03"
+        assert "steps" in ask(client, admin, question, dialogue=key).json()
+        assert ask(client, admin, "Покажи её на карте", dialogue=key).json().get("camera_id") is None
+        assert client.delete(f"/api/assistant/dialogue/{key}", headers=headers).status_code == 204
+        assert ask(client, headers, "Покажи её на карте", dialogue=key).json().get("camera_id") is None
+
+
+def test_event_follow_up_and_partial_success_keep_real_result():
+    with TestClient(app) as client:
+        headers = login(client)
+        vid = violation_row(first_in_zone_t=20, departed_t=180)
+        card = ask(client, headers, f"Карточка №{vid}").json()
+        result = ask(client, headers, "Сколько она стояла?", dialogue=card["dialogue"]).json()
+        assert "160 с" in result["message"]
+        assert result["events"][0]["id"] == vid
+        combined = ask(client, headers, "Покажи нарушения за сегодня. И покажи настройки времени стоянки.").json()
+        assert combined["steps"][0]["events"] == []
+        assert combined["steps"][1] == {"message": "Только для администратора"}
 
 
 def test_periods_use_kazakhstan_midnight():

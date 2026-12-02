@@ -88,3 +88,37 @@ def test_target_change_and_cancel_invalidate_drafts(app_state):
         assert outbox.process_due() == 1
         assert client.get(draft, headers=headers).json() == {"status": "failed"}
         assert db.query("SELECT last_error FROM notification_jobs") == [{"last_error": "recipient_revoked"}]
+
+
+def test_compound_violations_report_uses_search_scope_and_explicit_confirmation(app_state, monkeypatch):
+    import time
+
+    setup_route(app_state)
+    monkeypatch.setattr(channels, "send_telegram", send_telegram)
+    calls = []
+
+    def accept(request, timeout):
+        calls.append(request)
+        return BytesIO(b'{"ok":true}')
+
+    monkeypatch.setattr(channels.urllib.request, "urlopen", accept)
+    with TestClient(app) as client:
+        headers = login(client)
+        event = violation_row(camera_id="CAM-02", detected_t=time.time())
+        violation_row(camera_id="CAM-01", detected_t=time.time())
+        question = "Найди нарушения за сегодня по камере 2, сделай PDF и подготовь отправку в Telegram"
+        turn = client.post("/api/assistant", headers=headers, json={"question": question}).json()
+        search, report, sharing = turn["steps"]
+        assert [row["id"] for row in search["events"]] == [event]
+        assert sharing["share_only"] and sharing["pdf"] == report["pdf"]
+        payload = {key: value for key, value in report["pdf"].items() if key != "period"}
+        result = client.post(BASE + "/reports", headers=headers, json={**payload, "recipient_id": "saved"})
+        assert result.status_code == 201 and result.json()["filename"] == "violations.pdf"
+        draft = BASE + "/drafts/" + result.json()["reference"]
+        assert outbox.process_due() == 0 and not calls
+        assert client.post(draft + "/confirm", headers=headers).status_code == 409
+        pdf = client.get(draft + "/document.pdf", headers=headers).content
+        assert pdf.startswith(b"%PDF-")
+        assert client.post(draft + "/confirm", headers=headers).json() == {"status": "pending"}
+        assert outbox.process_due() == 1 and len(calls) == 1
+        assert b'filename="violations.pdf"' in calls[0].data and pdf in calls[0].data

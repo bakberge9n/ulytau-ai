@@ -344,6 +344,19 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator("#assistantToggle").click()
                     expect(page.locator("#operatorOverview")).to_be_hidden()
                     expect(page.locator("#assistantQuestion")).to_be_focused()
+                    page.locator("#assistantQuestion").fill("Какие камеры сейчас не работают?")
+                    page.locator("#assistantSend").click()
+                    expect(page.locator("#assistantHistory")).to_contain_text("CAM-02")
+                    page.locator("#assistantQuestion").fill("Покажи её. И сделай отчёт по её отключениям за неделю")
+                    page.locator("#assistantSend").click()
+                    latest = page.locator("#assistantHistory article").last
+                    expect(latest).to_contain_text("CAM-02")
+                    with page.expect_download() as outage_report:
+                        latest.get_by_role("button", name="Скачать PDF о сбоях").click()
+                    assert outage_report.value.suggested_filename == "camera-incidents.pdf"
+                    page.locator("#assistantNew").click()
+                    expect(page.locator("#assistantHistory article")).to_have_count(0)
+                    checks.append("assistant_contextual_camera_diagnostics_and_outage_pdf")
                     page.locator("#assistantShortcuts").get_by_role("button", name="Карта").click()
                     page.locator("#assistantHistory").get_by_role("button", name="Карта").click()
                     expect(page.locator("#regionalMapHost")).to_be_visible()

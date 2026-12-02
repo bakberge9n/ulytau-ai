@@ -14,7 +14,10 @@
   panel.innerHTML = `
     <div class="card-head">
       <h2 id="assistantTitle">ИИ-помощник</h2>
-      <button id="assistantClose" class="btn secondary small" type="button">Закрыть</button>
+      <div class="actions">
+        <button id="assistantNew" class="btn secondary small" type="button">Новый диалог</button>
+        <button id="assistantClose" class="btn secondary small" type="button">Закрыть</button>
+      </div>
     </div>
     <div class="card-body assistant-body">
       <div id="assistantShortcuts" class="actions" aria-label="Быстрые команды"></div>
@@ -53,6 +56,7 @@
     cured: 'Устранено', dismissed: 'Отклонено'};
   const date = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Qyzylorda'});
   let pending = null;
+  let dialogue = null;
   let availability = null;
   let overviewRequest = null;
 
@@ -69,7 +73,8 @@
     setOpen(false);
     hideOverview();
     $(destination[1]).click();
-    if (cameraId || cameraState) {
+    if (section === 'map' && cameraId) window.FleetUI?.focusMapCamera(cameraId);
+    if (section === 'cameras' && (cameraId || cameraState)) {
       $('cameraQuery').value = cameraId;
       $('cameraHealth').value = cameraState || 'all';
       $('camerasFilter').requestSubmit();
@@ -180,13 +185,14 @@
         if (pdf[key] !== null && pdf[key] !== undefined && pdf[key] !== '') filters.set(key, pdf[key]);
       }
       const card = Number.isSafeInteger(pdf.event_id) && pdf.event_id > 0;
-      const path = card ? `/api/violations/${pdf.event_id}/card.pdf` : '/api/reports/violations.pdf?' + filters;
+      const kind = pdf.kind === 'incidents' ? 'camera-incidents' : 'violations';
+      const path = card ? `/api/violations/${pdf.event_id}/card.pdf` : `/api/reports/${kind}.pdf?` + filters;
       const session = state.sessionId;
       const response = await request(path);
       const blob = await response.blob();
       if (session !== state.sessionId) return;
       if (blob.type !== 'application/pdf' || !blob.size) throw new Error('Сервер не вернул PDF.');
-      downloadBlob(blob, card ? `violation-${pdf.event_id}.pdf` : 'violations.pdf');
+      downloadBlob(blob, card ? `violation-${pdf.event_id}.pdf` : kind + '.pdf');
     } catch (error) {
       if (error.name !== 'AbortError' && state.token) showError(error.message);
     } finally {
@@ -194,11 +200,10 @@
     }
   }
 
-  function renderResult(question, data) {
-    const turn = node('article', null, 'assistant-turn');
-    turn.append(node('h3', question), node('p', data.message));
+  function renderStep(turn, data) {
+    turn.append(node('p', data.message));
     if (data.section && sections[data.section]) {
-      turn.append(action(sections[data.section][0], () => go(data.section)));
+      turn.append(action(sections[data.section][0], () => go(data.section, {cameraId: data.camera_id})));
     }
     for (const event of data.events || []) {
       const time = Number.isFinite(event.detected_t) ? ' · ' + date.format(event.detected_t * 1000) : '';
@@ -209,6 +214,15 @@
     for (const camera of data.cameras || []) {
       turn.append(action([camera.id, camera.address, health[camera.state] || 'статус неизвестен'].filter(Boolean).join(' · '),
         () => go('cameras', {cameraId: camera.id})));
+      const analysis = {active: 'ИИ анализирует видео', disabled: 'ИИ выключен',
+        waiting: 'ИИ ждёт кадры', error: 'Анализ сейчас недоступен'}[camera.analysis];
+      const details = [camera.reason,
+        Number.isFinite(camera.outage_t) ? 'Сбой с ' + date.format(camera.outage_t * 1000) : '',
+        Number.isFinite(camera.last_frame_t) ? 'Последний кадр ' + date.format(camera.last_frame_t * 1000) : '',
+        Number.isFinite(camera.last_analysis_t) ? 'Последний анализ ' + date.format(camera.last_analysis_t * 1000) : '',
+        analysis].filter(Boolean);
+      if (details.length) turn.append(node('p', details.join(' · '), 'muted small'));
+      if (camera.on_map) turn.append(action(`На карте · ${camera.id}`, () => go('map', {cameraId: camera.id})));
     }
     if (data.more) turn.append(node('p', 'Показаны первые 8 результатов. Для уточнения добавьте период или ID камеры.', 'muted small'));
     if (data.pdf) {
@@ -219,12 +233,20 @@
         const confirmation = pdf.confirmed_only ? 'Подтверждено сотрудником' : '';
         turn.append(node('p', [period, pdf.camera_id, statuses[pdf.status], confirmation].filter(Boolean).join(' · '), 'muted small'));
       }
-      const button = action('Скачать PDF', () => savePdf(pdf, button));
-      turn.append(button);
-      if (pdf.event_id && ['operator', 'admin'].includes(state.role)) {
-        turn.append(action('Подготовить отправку PDF в Telegram', () => window.AssistantTelegram.open(pdf.event_id)));
+      if (!data.share_only) {
+        const button = action(pdf.kind === 'incidents' ? 'Скачать PDF о сбоях' : 'Скачать PDF', () => savePdf(pdf, button));
+        turn.append(button);
+      }
+      if ((pdf.event_id || pdf.kind) && ['operator', 'admin'].includes(state.role)) {
+        turn.append(action('Подготовить отправку PDF в Telegram', () => window.AssistantTelegram.open(pdf)));
       }
     }
+  }
+
+  function renderResult(question, data) {
+    const turn = node('article', null, 'assistant-turn');
+    turn.append(node('h3', question));
+    for (const step of data.steps || [data]) renderStep(turn, step);
     if (data.mode === 'openai') turn.append(node('p', 'Запрос распознан моделью OpenAI', 'muted small'));
     const history = $('assistantHistory');
     if (history.childElementCount >= 12) history.firstElementChild.remove();
@@ -243,8 +265,9 @@
     $('assistantModel').checked = false;
     try {
       const data = await jsonRequest('/api/assistant', {method: 'POST', signal: controller.signal,
-        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question, use_model: useModel})});
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question, use_model: useModel, dialogue})});
       if (pending !== controller) return;
+      dialogue = data.dialogue || null;
       renderResult(question, data);
       $('assistantQuestion').value = '';
     } catch (error) {
@@ -277,24 +300,35 @@
   for (const [label, question] of commands) $('assistantShortcuts').append(action(label, () => ask(question)));
   toggle.addEventListener('click', () => setOpen(panel.hidden));
   $('assistantClose').addEventListener('click', () => {setOpen(false); toggle.focus();});
+  $('assistantNew').addEventListener('click', () => {
+    clearDialogue();
+    $('assistantQuestion').focus();
+  });
   $('assistantForm').addEventListener('submit', event => {
     event.preventDefault();
     const question = $('assistantQuestion').value.trim();
     if (question) ask(question);
   });
-  window.OperatorAssistant = {reset() {
-    window.AssistantTelegram.reset();
+  function clearDialogue() {
+    if (dialogue && state.token) {
+      request('/api/assistant/dialogue/' + encodeURIComponent(dialogue), {method: 'DELETE'}).catch(() => {});
+    }
+    dialogue = null;
     pending?.abort();
-    availability?.abort();
     pending = null;
-    availability = null;
-    setOpen(false);
-    hideOverview();
     $('assistantForm').reset();
-    $('assistantModelOption').hidden = true;
     $('assistantHistory').replaceChildren();
     $('assistantSend').disabled = false;
     $('assistantStatus').textContent = '';
     showError('');
+  }
+  window.OperatorAssistant = {reset() {
+    window.AssistantTelegram.reset();
+    clearDialogue();
+    availability?.abort();
+    availability = null;
+    setOpen(false);
+    hideOverview();
+    $('assistantModelOption').hidden = true;
   }};
 })();
