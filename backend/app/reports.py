@@ -28,7 +28,15 @@ PARKING_COLUMNS = [("id", "ID"), ("plate", "Номер / кандидат OCR"),
     ("review_reason", "Причина проверки")]
 INCIDENT_COLUMNS = [("id", "ID"), ("camera_id", "Камера"), ("address", "Адрес"),
                     ("started_t", "Начало UTC"), ("recovered_t", "Восстановлена UTC"),
-                    ("incident_status", "Состояние"), ("reason_text", "Причина")]
+                    ("downtime_sec", "Простой в периоде, с"), ("incident_status", "Состояние"), ("reason_text", "Причина")]
+
+
+def interval_union_seconds(intervals):
+    total, last_end = 0, float("-inf")
+    for start, end in sorted(intervals):
+        total += max(0, end - max(start, last_end))
+        last_end = max(last_end, end)
+    return total
 
 
 def utc(value):
@@ -69,7 +77,10 @@ def metadata(table, rows, filters):
                 ("Создан UTC", utc(datetime.now(timezone.utc).timestamp())),
                 ("Начало периода UTC", utc(filters.get("from_t")) or "Без ограничения"),
                 ("Конец периода UTC (исключительно)", utc(filters.get("to_t")) or "Без ограничения"),
-                ("Камера", camera_label), ("Сбоев, начавшихся в периоде", len(rows))]
+                ("Камера", camera_label), ("Сбоев, пересекающих период", len(rows)),
+                ("Простой по журналу, камера × секунды", filters.get("downtime_sec", "—")),
+                ("Границы измерения", "Открытые сбои учтены до момента формирования отчёта. "
+                 "Закрытие сбоя без подтверждения не означает восстановление камеры.")]
     entries = [("Отчёт", title(table)), ("Создан UTC", utc(datetime.now(timezone.utc).timestamp())),
             ("Начало UTC (включительно)", utc(filters.get("from_t")) or "Без ограничения"),
             ("Конец UTC (исключительно)", utc(filters.get("to_t")) or "Без ограничения"),

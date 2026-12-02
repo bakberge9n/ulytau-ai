@@ -99,6 +99,29 @@ def test_monthly_pdf_bounds_are_fixed_in_local_calendar():
         )
 
 
+def test_incident_pdf_counts_overlaps_once_per_camera_and_clips_period(monkeypatch):
+    captured = {}
+    render = reports.pdf
+
+    def capture(table, rows, filters):
+        captured.update(rows=rows, seconds=filters["downtime_sec"])
+        return render(table, rows, filters)
+
+    monkeypatch.setattr(reports, "pdf", capture)
+    for camera, start, recovered, closed in (
+        ("CAM-01", 80, 125, 125), ("CAM-01", 115, None, 145), ("CAM-02", 130, None, None),
+        ("CAM-01", 60, 100, 100), ("CAM-01", 150, 170, 170),
+    ):
+        db.insert("camera_incidents", {"camera_id": camera, "started_t": start, "detected_t": start,
+                  "recovered_t": recovered, "closed_t": closed, "reason": "stream_interrupted"})
+    with TestClient(app) as client:
+        result = client.get("/api/reports/camera-incidents.pdf", params={"from_t": 100, "to_t": 150},
+                            headers=login(client))
+        assert result.status_code == 200 and result.content.startswith(b"%PDF-")
+    assert [(r["started_t"], r["downtime_sec"]) for r in captured["rows"]] == [(130, 20), (115, 30), (80, 25)]
+    assert captured["seconds"] == 65
+
+
 def test_logout_revokes_one_session_for_api_ai_and_reports():
     with TestClient(app) as client:
         first, second = login(client), login(client)

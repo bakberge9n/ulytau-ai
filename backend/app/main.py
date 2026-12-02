@@ -10,7 +10,7 @@ from datetime import datetime
 import os
 from contextlib import asynccontextmanager, suppress
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -613,18 +613,32 @@ def export_camera_incidents(filters: ReportFilters = Depends(report_filters), us
 def build_incident_report(filters, *, include_manifest=False):
     if not filters.has_cameras and filters.from_t is None and filters.to_t is None:
         raise HTTPException(422, "Укажите период или камеру для отчёта о сбоях")
-    where, params = filters.where("started_t")
+    now = time.time()
+    end = min(filters.to_t, now) if filters.to_t is not None else now
+    where, params = replace(filters, from_t=None, to_t=end).where("started_t")
+    if filters.from_t is not None:
+        where += " AND COALESCE(recovered_t,closed_t,?) > ?"
+        params.extend((now, filters.from_t))
     rows = db.query(f"SELECT id,camera_id,address,started_t,recovered_t,closed_t,reason FROM camera_incidents "
                     f"WHERE {where} ORDER BY started_t DESC,id DESC LIMIT ?", [*params, reports.MAX_ROWS + 1])
     if len(rows) > reports.MAX_ROWS:
         raise HTTPException(413, "Слишком много сбоев. Уменьшите период или выберите камеру.")
+    intervals = {}
     for row in rows:
         row["reason_text"] = monitoring.reason_text(row["reason"])
         row["incident_status"] = ("Восстановлена" if row["recovered_t"] is not None else
                                   "Закрыт без подтверждения восстановления" if row["closed_t"] is not None else
                                   "Сбой продолжается")
+        start = max(row["started_t"], filters.from_t) if filters.from_t is not None else row["started_t"]
+        stop = next((row[key] for key in ("recovered_t", "closed_t") if row[key] is not None), now)
+        stop = min(stop, end)
+        row["downtime_sec"] = round(max(0, stop - start), 2)
+        if stop > start:
+            intervals.setdefault(row["camera_id"], []).append((start, stop))
+    downtime = sum(reports.interval_union_seconds(values) for values in intervals.values())
     try:
-        return render_report_pdf("camera_incidents", rows, vars(filters), filters, include_manifest)
+        return render_report_pdf("camera_incidents", rows, {**vars(filters), "downtime_sec": round(downtime, 2)},
+                                 filters, include_manifest)
     except ValueError as exc:
         raise HTTPException(503, str(exc)) from None
 
