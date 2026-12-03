@@ -61,11 +61,12 @@
     const headers = {Authorization: 'Bearer ' + token};
     const options = await checked(await fetch(url, {method: 'OPTIONS', headers, signal}));
     const peer = new RTCPeerConnection({iceServers: servers(options.headers.get('Link'))});
-    let location, closed = false, heartbeat;
+    let location, closed = false, heartbeat, publisherWatch;
     async function close() {
       if (!closed) {
         closed = true;
         clearInterval(heartbeat);
+        clearInterval(publisherWatch);
         peer.close();
         if (video) video.srcObject = null;
       }
@@ -105,6 +106,25 @@
           }
         } catch {}
       }, 12000);
+      if (track) {
+        let lastBytes, lastProgress = performance.now();
+        publisherWatch = setInterval(async () => {
+          if (closed) return;
+          if (document.visibilityState !== 'visible' || !navigator.onLine) {
+            lastProgress = performance.now();
+            return;
+          }
+          if (peer.connectionState === 'connected') {
+            const media = await diagnostics().catch(() => null);
+            if (closed) return;
+            if (!Number.isFinite(media?.bytesSent) || media.bytesSent > (lastBytes ?? 0)) lastProgress = performance.now();
+            lastBytes = media?.bytesSent;
+          }
+          if (performance.now() - lastProgress < 18000) return;
+          await close().catch(() => {});
+          onState('failed');
+        }, 4000);
+      }
       async function diagnostics() {
         const rows = Array.from((await peer.getStats()).values());
         const media = rows.find(row => row.type === (track ? 'outbound-rtp' : 'inbound-rtp') &&
@@ -112,6 +132,7 @@
         const transport = rows.find(row => row.type === 'transport' && row.selectedCandidatePairId);
         const pair = rows.find(row => row.id === transport?.selectedCandidatePairId);
         return {
+          bytesSent: media?.bytesSent,
           bytesReceived: media?.bytesReceived, framesReceived: media?.framesReceived,
           framesDecoded: media?.framesDecoded, framesPerSecond: media?.framesPerSecond,
           localCandidateType: rows.find(row => row.id === pair?.localCandidateId)?.candidateType,

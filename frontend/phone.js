@@ -4,7 +4,7 @@
   const key = 'ylg-phone-device-v1';
   const status = text => {get('status').textContent = text;};
   let device, stream, session, abort, wake, requested = false, reconnect, failures = 0;
-  let starting = false, generation = 0;
+  let starting = false, acquiringWake = false, generation = 0;
   let locating = false, hasPublished = false;
   function controls() {
     get('permission').disabled = !device || requested;
@@ -18,6 +18,17 @@
     try {localStorage.setItem(key, JSON.stringify(device));} catch {}
   }
   const locationPath = camera => '/api/phone-cameras/' + encodeURIComponent(camera.camera_id) + '/location';
+  async function keepScreenAwake() {
+    if (!requested || acquiringWake || (wake && !wake.released) ||
+        !navigator.wakeLock || document.visibilityState !== 'visible') return;
+    const attempt = generation;
+    acquiringWake = true;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      if (!requested || attempt !== generation) await lock.release();
+      else wake = lock;
+    } catch {} finally {acquiringWake = false;}
+  }
   function retry() {
     clearTimeout(reconnect);
     if (!requested) return;
@@ -39,10 +50,13 @@
     stream?.getTracks().forEach(track => track.stop());
     stream = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {
+      const attempt = generation;
+      const acquired = await navigator.mediaDevices.getUserMedia({audio: false, video: {
         facingMode: {ideal: get('lens').value}, width: {ideal: 1280, max: 1280},
         height: {ideal: 720, max: 720}, frameRate: {ideal: 15, max: 15},
       }});
+      if (attempt !== generation) {acquired.getTracks().forEach(track => track.stop()); return;}
+      stream = acquired;
       get('preview').srcObject = stream;
       status('Камера готова. Начните трансляцию.');
     } catch (error) {
@@ -52,11 +66,12 @@
   }
   async function start() {
     if (starting) {retry(); return;}
-    if (!stream) return;
+    if (!requested) return;
     if (!navigator.onLine) {retry(); return;}
     starting = true;
     const attempt = generation;
     requested = true;
+    void keepScreenAwake();
     controls();
     status('Подключаем видеопоток…');
     try {
@@ -67,9 +82,14 @@
         save();
       }
       if (!requested || attempt !== generation) return;
+      const previousTrack = stream?.getVideoTracks()[0];
+      if (!previousTrack || previousTrack.readyState !== 'live' || previousTrack.muted) await camera();
+      if (!requested || attempt !== generation) return;
+      const track = stream?.getVideoTracks()[0];
+      if (!track) {retry(); return;}
       abort = new AbortController();
       const result = await PhoneRTC.connect({id: device.camera_id, token: device.token,
-        track: stream.getVideoTracks()[0], signal: abort.signal,
+        track, signal: abort.signal,
         onState: state => {
           if (!requested || attempt !== generation) return;
           if (state === 'connected') {
@@ -82,9 +102,6 @@
       session = result;
       device.session = result.location;
       save();
-      if ('wakeLock' in navigator && document.visibilityState === 'visible' && !wake?.released && !wake) {
-        wake = await navigator.wakeLock.request('screen').catch(() => null);
-      }
     } catch (error) {
       if (attempt !== generation) return;
       if (error instanceof PhoneRTC.UnsupportedBrowser) {
@@ -161,6 +178,12 @@
   };
   addEventListener('offline', retry);
   addEventListener('online', () => {if (requested) retry();});
+  document.addEventListener('visibilitychange', () => {
+    if (!requested || document.visibilityState !== 'visible') return;
+    void keepScreenAwake();
+    const track = stream?.getVideoTracks()[0];
+    if (!track || track.readyState !== 'live' || track.muted) retry();
+  });
   addEventListener('pagehide', () => {stop(false);});
   init();
 })();
