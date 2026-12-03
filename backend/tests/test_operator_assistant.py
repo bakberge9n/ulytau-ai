@@ -189,6 +189,37 @@ def test_camera_tool_choices_use_server_rbac_and_never_mutate_settings(monkeypat
         assert db.query("SELECT id FROM notification_jobs") == []
 
 
+def test_inactive_camera_cleanup_prepares_only_confirmed_candidates_and_rechecks(app_state, monkeypatch):
+    cameras = app_state.settings["cameras"]
+    cameras[0].update(enabled=False)
+    cameras[1].update(monitoring_enabled=True, stream_url="rtsp://127.0.0.1:1/offline-fixture")
+    cameras.append({**cameras[1], "id": "CAM-03"})
+    cameras.append({**cameras[1], "id": "CAM-04"})
+    app_state.config_path.write_text(json.dumps(app_state.settings), encoding="utf-8")
+    now = time.time()
+    with TestClient(app) as client:
+        admin, operator = login(client, "admin"), login(client)
+        db.insert("service_heartbeats", {"name": "monitor", "updated_t": now, "state": "running"})
+        for camera in ("CAM-02", "CAM-04"):
+            db.insert("camera_health", {"camera_id": camera, "state": "offline", "reason": "stale_frame",
+                                        "first_seen_t": now-120, "updated_t": now})
+        monkeypatch.setattr(phone_media, "publishing_camera_ids", lambda: {"CAM-04"})
+        question = "удали все неактивные камеры"
+        denied = ask(client, operator, question)
+        assert denied.status_code == 403 and "администратор" in denied.json()["detail"]
+        initial = client.get("/api/settings", headers=admin)
+        review = ask(client, admin, question).json()
+        assert review["choice_section"] == "delete_camera" and review["inactive_only"] == "offline"
+        assert {row["id"] for row in review["cameras"]} == {"CAM-01", "CAM-02"}
+        disabled = ask(client, admin, "УдалИ все отключённые камеры").json()
+        assert [row["id"] for row in disabled["cameras"]] == ["CAM-01"]
+        assert client.get("/api/settings", headers=admin).headers["etag"] == initial.headers["etag"]
+        monkeypatch.setattr(phone_media, "publishing_camera_ids", lambda: {"CAM-02", "CAM-04"})
+        headers = admin | {"If-Match": initial.headers["etag"]}
+        assert client.delete("/api/admin/cameras/CAM-02?inactive_only=offline", headers=headers).status_code == 409
+        assert client.delete("/api/admin/cameras/CAM-01?inactive_only=disabled", headers=headers).json()["history_preserved"]
+
+
 def test_monthly_pdf_bounds_are_fixed_in_local_calendar():
     now = datetime(2026, 1, 5, 10, tzinfo=assistant.LOCAL_ZONE)
     for question, expected_period, expected in [

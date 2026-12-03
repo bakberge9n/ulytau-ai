@@ -922,6 +922,16 @@ def assistant_execute(plan, user, context):
         plan = plan.model_copy(update={"camera_query": camera})
     result = {"all_cameras": True} if plan.all_cameras else {}
     if plan.action == "navigate":
+        if plan.section == "delete_camera" and plan.all_cameras:
+            if user.get("role") != "admin":
+                raise HTTPException(403, "Удалять камеры может только администратор.")
+            if plan.camera_state not in ("offline", "disabled") or plan.camera_query or plan.camera_queries:
+                return {"message": "Укажите, какие камеры нужно проверить перед удалением."}
+            rows = inactive_camera_candidates(disabled_only=plan.camera_state == "disabled")
+            return {"message": (f"Камер для проверки: {len(rows)}. Выберите камеру и подтвердите удаление."
+                                if rows else "Камер для удаления по этим условиям нет."),
+                    "choice_section": "delete_camera", "inactive_only": plan.camera_state,
+                    "cameras": [assistant_camera(row) for row in rows]}
         if plan.section in ("timing", "add_camera", "zones", "delete_camera", "camera_settings"):
             require_admin(user)
         if plan.section == "phone_pairing":
@@ -1168,6 +1178,16 @@ def assistant_camera(row):
             "outage_t": health["unhealthy_since"] if state == "offline" else None,
             "analysis": phone.get("analysis_state"), "last_analysis_t": worker.get("last_analyzed_at"),
             "on_map": row.get("latitude") is not None and row.get("longitude") is not None}
+
+
+def inactive_camera_candidates(camera_ids=(), *, disabled_only=False):
+    publishing = phone_media.publishing_camera_ids()
+    states = {"disabled"} if disabled_only else {"disabled", "offline"}
+    cutoff = time.time() - 15
+    return [row for row in build_camera_inventory(limit=None, camera_ids=camera_ids)["items"]
+            if row["health"]["state"] in states and row["id"] not in publishing
+            and not (row.get("phone_status") or {}).get("video_online")
+            and (row["worker"].get("last_frame_received_at") or 0) < cutoff]
 
 
 @app.get("/api/system")
@@ -1749,8 +1769,11 @@ def set_camera_source(camera_id: str, payload: CameraSourceIn, response: Respons
 
 @app.delete('/api/admin/cameras/{camera_id}')
 def remove_camera(camera_id: str, response: Response,
-                  if_match: str | None = Header(default=None), user=Depends(require_admin)):
+                  if_match: str | None = Header(default=None), user=Depends(require_admin),
+                  inactive_only: Literal["offline", "disabled"] | None = None):
     revision = required_revision(if_match)
+    if inactive_only and not inactive_camera_candidates([camera_id], disabled_only=inactive_only == "disabled"):
+        raise HTTPException(409, "Камера работает или её неактивность больше не подтверждена. Обновите список.")
     try:
         is_phone = camera_id in phone_media.phone_cameras()
         result, revision = config.delete_camera(camera_id, revision, user['sub'])

@@ -75,7 +75,7 @@
     return button;
   }
 
-  function go(section, {cameraId = '', cameraState = '', reviewMode = '', streamIds = null, plate = ''} = {}) {
+  function go(section, {cameraId = '', cameraState = '', reviewMode = '', streamIds = null, plate = '', inactiveOnly = null} = {}) {
     const destination = sections[section];
     if (!destination || $(destination[1]).hidden) return;
     setOpen(false);
@@ -108,7 +108,7 @@
     if (section === 'streams' || section === 'phone_pairing') window.FleetUI?.openPhoneCameras(cameraId || null, section === 'streams' && !cameraId, streamIds);
     if (section === 'zones' && cameraId) openZones(cameraId);
     if (section === 'camera_settings' && cameraId) window.FleetUI?.openCameraSettings(cameraId);
-    if (section === 'delete_camera' && cameraId) window.FleetUI?.prepareCameraDeletion(cameraId);
+    if (section === 'delete_camera' && cameraId) window.FleetUI?.prepareCameraDeletion(cameraId, inactiveOnly);
   }
 
   function openEvent(id) {
@@ -241,8 +241,9 @@
         () => openEvent(event.id)));
     }
     for (const camera of data.cameras || []) {
-      turn.append(action([camera.id, camera.address, health[camera.state] || 'статус неизвестен'].filter(Boolean).join(' · '),
-        () => go(data.choice_section || 'cameras', {cameraId: camera.id})));
+      const label = [camera.id, camera.address, health[camera.state] || 'статус неизвестен'].filter(Boolean).join(' · ');
+      turn.append(action(data.inactive_only ? 'Проверить удаление · ' + label : label,
+        () => go(data.choice_section || 'cameras', {cameraId: camera.id, inactiveOnly: data.inactive_only})));
       const analysis = {active: 'ИИ анализирует видео', disabled: 'ИИ выключен',
         waiting: 'ИИ ждёт кадры', error: 'Анализ сейчас недоступен'}[camera.analysis];
       const details = [camera.reason,

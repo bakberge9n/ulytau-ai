@@ -223,6 +223,10 @@ def local_plan(question: str) -> Plan | None:
         return Plan(action="navigate", section="vehicle_search", plate_query=plate[1].upper())
     if ordinal and re.fullmatch(r"удали \S+ камер[уы][.!?]?", q):
         return Plan(action="navigate", section="delete_camera", ordinal=ordinal)
+    inactive = re.fullmatch(r"(?:удали|подготовь удаление) все (неактивные|неработающие|не работающие|отключ[её]нные) камеры[.!?]?", q)
+    if inactive:
+        state = "disabled" if inactive[1].startswith("отключ") else "offline"
+        return Plan(action="navigate", section="delete_camera", all_cameras=True, camera_state=state)
     if re.fullmatch(r"(?:а )?теперь за (?:вчера|сегодня)[.!?]?", q):
         return Plan(action="violations", reference="reperiod_search", period="yesterday" if "вчера" in q else "today")
     delete_camera = re.fullmatch(r"(?:удали|подготовь удаление) камер[уы](?:\s+((?:cam|phone)-[a-z0-9_-]{1,58}|\d{1,12}))?[.!?]?", q)

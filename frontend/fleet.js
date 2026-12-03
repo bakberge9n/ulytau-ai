@@ -1133,20 +1133,21 @@
     applyMode();
     form.addEventListener('submit', event => saveCameraSource(event, cameraId));
   }
-  function confirmDeleteCamera(cameraId) {
+  function confirmDeleteCamera(cameraId, inactiveOnly = null) {
     if (state.role !== 'admin' || F.settingsBusy || !F.settingsRevision) return;
     closeFleetDialog(); dialogTitle.textContent = 'Удалить камеру ' + cameraId + '?';
     const camera = F.settingsBase?.cameras?.find(item => item.id === cameraId);
     dialogBody.append(node('p', camera?.address || 'Адрес не задан'), node('p', 'Камера исчезнет из активного списка и карты, её зоны будут удалены. История нарушений, решений и сбоев сохранится. Для новой камеры потребуется новый ID.', 'notice'));
     const error = node('p', null, 'error-box'); error.hidden = true; error.id = 'deleteCameraError'; dialogBody.append(error);
-    const actions = node('div', null, 'actions'); const remove = button('Удалить камеру', () => deleteCamera(cameraId), 'btn danger'); remove.id = 'confirmDeleteCamera';
+    const actions = node('div', null, 'actions'); const remove = button('Удалить камеру', () => deleteCamera(cameraId, inactiveOnly), 'btn danger'); remove.id = 'confirmDeleteCamera';
     actions.append(button('Отмена', closeFleetDialog), remove); dialogBody.append(actions); dialog.showModal();
   }
-  async function deleteCamera(cameraId) {
+  async function deleteCamera(cameraId, inactiveOnly) {
     if (state.role !== 'admin' || F.settingsBusy || !F.settingsRevision) return;
     const action = startAction(), unlock = lockSettings(action); $('confirmDeleteCamera').disabled = true; let removed = false;
     try {
-      const result = await jsonRequest('/api/admin/cameras/' + encodeURIComponent(cameraId), {method: 'DELETE', headers: {'If-Match': F.settingsRevision}, signal: action.controller.signal});
+      const query = inactiveOnly ? '?' + new URLSearchParams({inactive_only: inactiveOnly}) : '';
+      const result = await jsonRequest('/api/admin/cameras/' + encodeURIComponent(cameraId) + query, {method: 'DELETE', headers: {'If-Match': F.settingsRevision}, signal: action.controller.signal});
       if (!actionValid(action)) return;
       removed = true;
       F.cameraDrafts.delete(cameraId); F.editedCamera = null; F.editorKey = null; F.editorVersion++;
@@ -1281,10 +1282,10 @@
   for (const view of ['cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
   window.addEventListener('beforeunload', () => {stop(); closeFleetDialog(false); F.regionMap?.destroy();});
   window.FleetUI = {active: () => F.view !== 'journal', open: activate, openIncidentRoute, openPhoneCameras, openCameraSettings,
-    prepareCameraDeletion: async id => {
+    prepareCameraDeletion: async (id, inactiveOnly = null) => {
       if (state.role !== 'admin') return;
       await openCameraSettings(id);
-      if (F.view === 'settings' && F.editedCamera === id) confirmDeleteCamera(id);
+      if (F.view === 'settings' && F.editedCamera === id) confirmDeleteCamera(id, inactiveOnly);
     },
     focusMapCamera: id => {if (!F.regionMap?.showCamera(id)) F.pendingIncidentCamera = id;},
     closeIncident: () => {if (F.incidentId) closeFleetDialog();},
