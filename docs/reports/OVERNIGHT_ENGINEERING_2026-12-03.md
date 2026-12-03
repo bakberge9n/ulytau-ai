@@ -180,3 +180,10 @@
 - Moved the test zone to match the yellow stripe in the iPhone frame. The live worker tracked the vehicle outside the zone and stored departed visit #4. The existing duplicate guard for violation #2 prevented a second violation during that stop. The observed departure released that guard.
 - The separate replay used the installed detector and OCR with its own settings and journal. It created one violation, detected at 120 seconds and cured 28 seconds later, with no fixation time or image.
 - The repeat from 00:00 on the physical iPhone created one new card (#3). The live journal detected the stop after 120.3 seconds and marked it cured 35.9 seconds later. The operator API opened the detection JPEG and returned HTTP 404 for fixation evidence. The database has no fixation timestamp or image for card #3. The staged fixture and the live observations represent a phone filming a monitor.
+
+
+## Short verification window for the test iPhone
+
+- Applied camera-specific policy 15 seconds to detect a stop and 12 seconds to leave the zone, with 3 seconds of headroom in the 30-second test. Server defaults remain 120 and 60 seconds. Only the test camera required a worker reload. Its diagnostics returned online and active after reload.
+- Two 30-second staged clips were processed by the local CV worker in separate journals. Departure recorded detection at 15 seconds and cure at 21 seconds without fixation evidence. The stationary clip recorded detection at 15 seconds and fixation at 27 seconds with both images. The new thresholds were not timed on the physical iPhone.
+- Ran `python -m pytest backend/tests/test_tracking_safety.py -q` with 37 passed. The administrator can edit both values under the camera's individual thresholds.
