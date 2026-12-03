@@ -36,7 +36,9 @@
       status('Нет сети. Ожидаем восстановления…');
       return;
     }
-    status('Связь потеряна. Восстанавливаем соединение…');
+    status(failures >= 3
+      ? 'Не удаётся передать видео. Проверьте, что телефон и сервер в одной сети Wi-Fi. Повторяем подключение…'
+      : 'Связь потеряна. Восстанавливаем соединение…');
     reconnect = setTimeout(start, Math.min(10000, 1200 * (2 ** Math.min(4, failures++))));
   }
   async function camera() {
@@ -93,6 +95,8 @@
         onState: state => {
           if (!requested || attempt !== generation) return;
           if (state === 'connected') {
+            status('Соединение установлено. Ждём отправки кадров…');
+          } else if (state === 'media-flowing') {
             clearTimeout(reconnect); failures = 0; status('LIVE · Трансляция идёт');
             hasPublished = true;
             controls();

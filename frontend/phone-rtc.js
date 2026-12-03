@@ -107,7 +107,7 @@
         } catch {}
       }, 12000);
       if (track) {
-        let lastBytes, lastProgress = performance.now();
+        let lastBytes = 0, lastProgress = performance.now(), reportedFlow = false;
         publisherWatch = setInterval(async () => {
           if (closed) return;
           if (document.visibilityState !== 'visible' || !navigator.onLine) {
@@ -117,13 +117,20 @@
           if (peer.connectionState === 'connected') {
             const media = await diagnostics().catch(() => null);
             if (closed) return;
-            if (!Number.isFinite(media?.bytesSent) || media.bytesSent > (lastBytes ?? 0)) lastProgress = performance.now();
-            lastBytes = media?.bytesSent;
+            const bytes = media?.bytesSent;
+            if (Number.isFinite(bytes) && bytes > lastBytes) {
+              lastProgress = performance.now();
+              if (!reportedFlow) {
+                reportedFlow = true;
+                onState('media-flowing');
+              }
+            }
+            if (Number.isFinite(bytes)) lastBytes = bytes;
           }
           if (performance.now() - lastProgress < 18000) return;
           await close().catch(() => {});
           onState('failed');
-        }, 4000);
+        }, 1000);
       }
       async function diagnostics() {
         const rows = Array.from((await peer.getStats()).values());
