@@ -1004,7 +1004,7 @@ def assistant_execute(plan, user, context):
             result["camera_ids"] = camera_ids
     if plan.action == "navigate":
         if plan.section == "streams":
-            if camera_id and not matched[camera_id].get("phone"):
+            if camera_id and camera_id not in phone_media.phone_cameras():
                 return {**result, "message": "Для этой камеры доступен просмотр кадра в списке камер.", "section": "cameras"}
             publishing = phone_media.publishing_camera_ids()
             visible = {item["id"] for item in phone_media.inventory(user) if item["can_view"]}

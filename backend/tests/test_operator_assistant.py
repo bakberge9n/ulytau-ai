@@ -6,7 +6,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import assistant, auth, config, db, phone_media, reports
+from backend.app import assistant, auth, db, phone_media, reports
 from backend.app.main import app
 from backend.tests.test_api import login, parking_row, violation_row
 
@@ -146,16 +146,15 @@ def test_opted_in_cloud_takes_open_question_when_local_model_is_present(monkeypa
 def test_stream_actions_use_real_permitted_publishers_and_only_auto_open_an_unambiguous_camera(monkeypatch):
     monkeypatch.setenv("ULYTAU_PHONE_ENABLED", "1")
     monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://camera.example.test")
-    visible, unavailable = "PHONE-visible", "PHONE-locked"
-    monkeypatch.setattr(phone_media, "publishing_camera_ids", lambda: {visible, unavailable})
-    monkeypatch.setattr(phone_media, "inventory", lambda user: [
-        {"id": visible, "can_view": True}, {"id": unavailable, "can_view": False}])
-    settings = config.raw_settings()
-    cameras = settings["cameras"]
-    cameras[0].update(id=visible, phone=True)
-    monkeypatch.setattr(config, "public_settings", lambda *args, **kwargs: settings)
     with TestClient(app) as client:
         operator = login(client)
+        url = "/api/phone-cameras/invitations"
+        claimed_invite = client.post(url, headers=operator, json={"name": "Publishing phone"}).json()
+        unused_invite = client.post(url, headers=operator, json={"name": "Unused phone"}).json()
+        visible, unavailable = claimed_invite["camera_id"], unused_invite["camera_id"]
+        invite_token = claimed_invite["url"].split("#", 1)[1]
+        assert client.post("/api/phone-cameras/claim", json={"token": invite_token}).status_code == 200
+        monkeypatch.setattr(phone_media, "publishing_camera_ids", lambda: {visible, unavailable})
         grid = ask(client, operator, "Покажи все потоки открытых камер").json()
         assert (grid["section"], grid["stream_ids"], grid["auto_open"]) == ("streams", [visible], True)
         one = ask(client, operator, "Открой подключённую камеру").json()
