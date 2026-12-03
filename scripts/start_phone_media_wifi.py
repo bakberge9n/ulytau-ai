@@ -47,7 +47,12 @@ def watch(binary, config, ice_port, get_address):
     last_address = ""
     try:
         while True:
-            address = get_address()
+            try:
+                address = get_address()
+            except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+                # A failed OS query is not evidence that the Wi-Fi address changed.
+                address = last_address
+                print("Wi-Fi address query failed; retaining current MediaMTX binding and retrying.", flush=True)
             if address != last_address:
                 stop(broker)
                 broker = None
