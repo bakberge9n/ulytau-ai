@@ -93,7 +93,8 @@ class FrameClock:
 
 
 def build_zoneset() -> ZoneSet:
-    zs = [Zone(z["id"], z["name"], z["kind"], z["polygon"], z["camera_id"])
+    zs = [Zone(z["id"], z["name"], z["kind"], z["polygon"], z["camera_id"],
+               threshold_n_sec=z.get("threshold_n_sec"))
           for z in config.get("zones", [])]
     return ZoneSet(zones=zs)
 

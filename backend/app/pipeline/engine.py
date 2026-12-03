@@ -447,8 +447,9 @@ class VisionEngine:
                 ts.moved_during_cure |= not stationary
                 if ts.moved_during_cure and t - ts.detected_t >= cure_seconds:
                     return self._mark_review(track_id, "movement_during_cure_interval", t)
+        threshold = zone.threshold_n_sec if zone and zone.threshold_n_sec is not None else self._yellow_setting("threshold_n_sec")
         evs = update_track(ts, in_zone=zone is not None, stationary=stationary, t=observed_t,
-                           thr_n=self._yellow_setting("threshold_n_sec"),
+                           thr_n=threshold,
                            cure=cure_seconds)
         out = []
         for e in evs:

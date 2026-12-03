@@ -79,3 +79,11 @@ def test_saved_line_band_changes_worker_zone_and_keeps_previous_geometry():
         assert runtime.camera_config_revision("CAM-02") == other_revision
         assert client.get(path, headers=operator).status_code == 403
         assert client.get(path, headers=admin).json()["items"][0]["zones"][0]["polygon"] == before
+
+
+def test_assistant_opens_zone_editor_for_configurable_stop_delay():
+    from backend.app.assistant import local_plan
+
+    plan = local_plan("Где поменять порог жёлтой линии на 17 секунд у камеры CAM-01?")
+    assert plan is not None and (plan.action, plan.section) == ("navigate", "zones")
+    assert (plan.camera_query or (plan.camera_queries or [None])[0]).casefold() == "cam-01"

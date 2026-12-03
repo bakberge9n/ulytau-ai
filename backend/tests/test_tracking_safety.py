@@ -57,6 +57,45 @@ def test_stationary_observations_keep_separate_120_and_60_seconds(scene):
     assert row == {"detected_t": 120.0, "fixed_t": 180.0}
 
 
+def test_zone_threshold_round_trip_and_worker_use_inherited_grace(scene):
+    from fastapi.testclient import TestClient
+    from backend.app import runtime
+    from backend.app.main import app
+    from backend.tests.test_api import login
+    from backend.worker import build_zoneset
+
+    _, detector, reader, frame, source_zones = scene
+    zone = {"id": "stop-line", "name": "Test", "kind": "forbidden",
+            "camera_id": "CAM-01", "polygon": source_zones.zones[0].polygon}
+    with TestClient(app) as client:
+        admin, operator = login(client, "admin"), login(client)
+        response = client.get("/api/settings", headers=admin)
+        other_revision = runtime.camera_config_revision("CAM-02")
+        all_zones = [z for z in response.json()["zones"] if z["camera_id"] != "CAM-01"] + [zone]
+        headers = {**admin, "If-Match": response.headers["ETag"]}
+        timed_zone = {**zone, "threshold_n_sec": 3}
+        assert client.put("/api/settings", headers=operator, json={"zones": [timed_zone]}).status_code == 403
+        for invalid in (0, True, 2.5, 86401):
+            payload = {"zones": [{**zone, "threshold_n_sec": invalid}]}
+            assert client.put("/api/settings", headers=headers, json=payload).status_code == 422
+        assert client.put("/api/settings", headers=headers, json={"zones": [{**timed_zone, "kind": "paid"}]}).status_code == 422
+        updated = client.put("/api/settings", headers=headers, json={"zones": all_zones[:-1] + [timed_zone]})
+        assert updated.status_code == 200 and updated.json()["affected_cameras"] == ["CAM-01"]
+        assert runtime.camera_config_revision("CAM-02") == other_revision
+        persisted = client.get("/api/settings", headers=operator).json()["zones"][-1]
+        assert persisted == timed_zone
+        zones = build_zoneset()
+        engine = VisionEngine("CAM-01", "yellow_line", zones, detector=detector, recognizer=reader)
+        camera_scene = (engine, detector, reader, frame, zones)
+        assert [e["type"] for e in observe(camera_scene, 0, 63)] == ["detected", "fixed"]
+        assert db.query("SELECT detected_t,fixed_t FROM violations") == [{"detected_t": 3., "fixed_t": 63.}]
+        cleared = client.put("/api/settings", headers={**admin, "If-Match": updated.headers["ETag"]},
+                             json={"zones": all_zones})
+        assert cleared.status_code == 200
+        assert build_zoneset().zones[-1].threshold_n_sec is None
+        assert client.get("/api/admin/cameras/CAM-01/zone-history", headers=admin).json()["items"][0]["zones"][-1] == timed_zone
+
+
 def test_camera_policy_is_authorized_versioned_and_changes_only_its_detection(scene):
     from fastapi.testclient import TestClient
     from backend.app import runtime

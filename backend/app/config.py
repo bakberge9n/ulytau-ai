@@ -115,7 +115,7 @@ def _write_locked(cfg: dict) -> None:
 PUBLIC_FIELDS = {
     "cameras": ("id", "address", "role", "fps_process", "enabled", "monitoring_enabled",
                 "maintenance", "latitude", "longitude"),
-    "zones": ("id", "name", "kind", "camera_id", "polygon"),
+    "zones": ("id", "name", "kind", "camera_id", "polygon", "threshold_n_sec"),
     "yellow_line": ("threshold_n_sec", "cure_sec", "motion_px_threshold"),
     "parking": ("free_minutes", "tariff_per_hour", "accelerated_time_factor"),
     "monitoring": ("enabled", "stale_after_sec", "failure_after_sec", "startup_grace_sec", "recovery_after_sec"),
@@ -233,7 +233,12 @@ def save_public_settings(patch: dict, expected_revision: str | None = None,
                 existing = {cam["id"]: cam for cam in raw.get("cameras", [])}
                 raw[section] = [dict(existing.get(cam["id"], {}), **cam) for cam in value]
             elif section == "zones":
-                raw[section] = [{**zone, "polygon": [list(point) for point in zone["polygon"]]} for zone in value]
+                raw[section] = []
+                for zone in value:
+                    row = {**zone, "polygon": [list(point) for point in zone["polygon"]]}
+                    if row.get("threshold_n_sec") is None:
+                        row.pop("threshold_n_sec", None)
+                    raw[section].append(row)
             else:
                 raw.setdefault(section, {}).update(value)
         camera_ids = {cam["id"] for cam in raw.get("cameras", [])}

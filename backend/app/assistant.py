@@ -261,9 +261,10 @@ def local_plan(question: str) -> Plan | None:
     if (re.search(r"удали|подтверди\b|отклони\b|по номеру|штрафуй|исправь|\bshell\b|\bcmd\b|секрет|токен|поставь лимит", q)
             or not telegram_report and re.search(r"отправ|telegram|телеграм", q)):
         return Plan(action="help")
-    if re.search(r"настро|куда зайти|поменять|где", q) and re.search(r"стоян|порог|фиксац", q):
+    wants_zones = re.search(r"настро|измен|поменя|редактор|задать|выбрать|где|поставь", q) and re.search(
+        r"ж[её]лт.{0,4} лини|(?:границ|редактор).*зон|(?:порог|задержк|секунд).*зон", q)
+    if not wants_zones and re.search(r"настро|куда зайти|поменять|где", q) and re.search(r"стоян|порог|фиксац", q):
         return Plan(action="navigate", section="timing")
-    wants_zones = re.search(r"настро|измен|поменя|редактор", q) and re.search(r"ж[её]лт.{0,4} лини|(?:границ|редактор).*зон", q)
     if re.search(r"добав(ить|ь) (?:новую )?камер", q):
         return Plan(action="navigate", section="add_camera")
     wants_map = re.search(r"\bкарт[ауеы]\b|\bгде\s+(?:стоят|расположены|находятся)\s+(?:камеры|точки наблюдения)\b", q)
@@ -315,6 +316,8 @@ def local_plan(question: str) -> Plan | None:
     selection = {"camera_query": camera_query, "camera_queries": camera_queries if len(camera_queries) > 1 else [],
                  "all_cameras": all_cameras}
     selected = bool(camera_query or camera_queries or all_cameras)
+    if wants_zones:
+        return Plan(action="navigate", section="zones", **selection)
     if (re.search(r"\d|(?:cam|phone)-|позавчера|\bгод\b|\bс\s+\S+\s+по\b", remainder)
             or "месяц" in remainder and period not in ("month", "calendar_month", "previous_month")):
         return Plan(action="help") if telegram_report or selected else None
@@ -326,8 +329,6 @@ def local_plan(question: str) -> Plan | None:
     status = next((value for pattern, value in statuses.items() if re.search(pattern, q)), "")
     parking_report = (not re.search(r"нарушен", q) and re.search(r"статистик|отч[её]т|\bpdf\b", q)
                       and re.search(r"парков|стоянок", q))
-    if wants_zones:
-        return Plan(action="navigate", section="zones", **selection)
     if selected and re.search(r"^(?:открой|покажи)\s+(?:поток|видео|трансляцию)\b", q):
         return Plan(action="navigate", section="streams", **selection)
     if wants_map:

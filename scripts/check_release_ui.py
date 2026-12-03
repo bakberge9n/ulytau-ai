@@ -202,12 +202,17 @@ def run(chromium: str | None, screenshots: Path | None):
                     page.locator("#newZone").click()
                     malicious_name = '<img src=x onerror="window.zoneInjected=1">'
                     page.locator("#zoneName").fill(malicious_name)
+                    page.locator("#zoneStopThreshold").fill("17")
                     for x, y in ((.1, .2), (.8, .2), (.8, .8)):
                         if not page.locator("#zoneCoordinates").evaluate("(details) => details.open"):
                             page.locator("#zoneCoordinates summary").click()
                         page.locator("#zoneX").fill(str(x))
                         page.locator("#zoneY").fill(str(y))
                         page.locator("#addZonePoint").click()
+                    page.locator("#zoneStopThreshold").fill("0")
+                    page.locator("#saveZones").click()
+                    expect(page.locator("#zoneError")).to_contain_text("86 400 секунд")
+                    page.locator("#zoneStopThreshold").fill("17")
                     page.locator("#saveZones").click()
                     expect(page.locator("#zoneSuccess")).to_be_visible()
                     stored = json.loads(settings_path.read_text())
@@ -236,6 +241,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     current = json.loads(settings_path.read_text())
                     assert current["yellow_line"]["threshold_n_sec"] == threshold + 1
                     assert next(z for z in current["zones"] if z["id"] == new_zone["id"])["name"] == malicious_name
+                    assert any(zone.get("threshold_n_sec") == 17 for zone in json.loads(settings_path.read_text())["zones"])
                     page.locator("#closeZones").click()
                     checks.append("real_frame_zone_save_preserves_other_cameras_and_rejects_stale_edits")
 
@@ -243,6 +249,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     canvas = page.locator("#zoneCanvas")
                     expect(canvas).to_be_visible()
                     page.locator("#newYellowLine").click()
+                    page.locator("#zoneStopThreshold").fill("23")
                     for x, y in ((.25, .42), (.72, .42)):
                         if not page.locator("#zoneCoordinates").evaluate("(details) => details.open"):
                             page.locator("#zoneCoordinates summary").click()
@@ -264,6 +271,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     page.locator("#closeZones").click()
                     page.locator('[data-edit-zones="CAM-Y"]').click()
                     page.locator("#zoneSelect").select_option(line["id"])
+                    expect(page.locator("#zoneStopThreshold")).to_have_value("23")
                     page.locator("#deleteZone").click()
                     page.locator("#undoZonePoint").click()
                     expect(page.locator("#zoneSelect")).to_have_value(line["id"])

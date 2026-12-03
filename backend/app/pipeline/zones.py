@@ -20,6 +20,7 @@ class Zone:
     kind: str
     polygon: list
     camera_id: str
+    threshold_n_sec: int | None = None
 
     def contains_norm(self, nx: float, ny: float) -> bool:
         return point_in_poly(nx, ny, [(p[0], p[1]) for p in self.polygon])

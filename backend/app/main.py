@@ -179,6 +179,13 @@ class ZoneSettings(StrictSettings):
     kind: Literal["forbidden", "paid"]
     camera_id: str = Field(min_length=1, max_length=64)
     polygon: list[tuple[float, float]] = Field(min_length=3, max_length=100)
+    threshold_n_sec: int | None = Field(default=None, strict=True, gt=0, le=86400)
+
+    @model_validator(mode="after")
+    def stop_threshold_requires_forbidden_zone(self):
+        if self.threshold_n_sec is not None and self.kind != "forbidden":
+            raise ValueError("Порог остановки доступен для зон запрета")
+        return self
 
     @field_validator("polygon")
     @classmethod
@@ -1455,6 +1462,7 @@ def retry_notification(job_id: int, data: ReviewIn, user=Depends(require_admin))
 @app.get("/api/settings")
 def get_settings(response: Response, user=Depends(require_user)):
     settings, revision = config.public_settings_snapshot()
+    response.headers["X-Zone-Stop-Threshold"] = "1"
     response.headers["ETag"] = f'"{revision}"'
     return settings
 
@@ -1467,7 +1475,7 @@ def get_zone_history(camera_id: str, user=Depends(require_admin)):
     items = raw.get("zone_history", {}).get(camera_id, [])
     keys = config.PUBLIC_FIELDS["zones"]
     return {"items": [{"saved_t": item["saved_t"], "actor": item["actor"],
-                       "zones": [{key: zone[key] for key in keys} for zone in item["zones"]]}
+                       "zones": [{key: zone[key] for key in keys if key in zone} for zone in item["zones"]]}
                       for item in reversed(items)]}
 
 
