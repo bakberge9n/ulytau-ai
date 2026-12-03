@@ -309,6 +309,7 @@ def main(argv=None):
         maximum = int(os.environ.get("ULYTAU_MAX_WORKERS", "4")) if args.max_workers is None else args.max_workers
         auth.validate_configuration()
         supervisor = FleetSupervisor(cameras=args.camera, max_workers=maximum, poll_seconds=args.poll_seconds,
+                                     restart_max=8.0 if args.isolated else 60.0,
                                      heartbeat=(lambda *_args, **_kwargs: None) if args.isolated else None)
     except (ValueError, TypeError):
         logger.error("Fleet startup rejected: configuration_error")

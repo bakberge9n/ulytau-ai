@@ -408,6 +408,7 @@ def test_isolated_supervisor_restarts_only_selected_camera(app_state, monkeypatc
     def run(value, stop_event):
         value.config_reader = lambda: raw
         value.clock = clock
+        assert value.restart_max == 8
         assert value.step()["started"] == ["CAM-B"]
         spawn.processes[0].returncode = 4
         assert value.step()["started"] == []
