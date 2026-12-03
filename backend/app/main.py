@@ -788,7 +788,8 @@ def assistant_answer(payload, user, actor, dialogue, context):
         raise HTTPException(429, "Лимит запросов исчерпан. Быстрые команды доступны.") from None
     if not plans:
         return {"dialogue": dialogue, "mode": mode,
-                "feedback_receipt": assistant_quality.offer(actor, mode, [], "clarification", time.monotonic() - started),
+                "feedback_receipt": assistant_quality.offer(actor, mode, [], "clarification", time.monotonic() - started,
+                                                            instructions_version=assistant.INSTRUCTIONS_VERSION),
                 "message": "Уточните, что нужно найти. Например, можно спросить о состоянии камер, событиях или отчёте за период."}
     results = []
     outcome = "routed"
@@ -802,7 +803,9 @@ def assistant_answer(payload, user, actor, dialogue, context):
             outcome = f"partial_{problem.status_code}"
         results.append(step)
         context = assistant.remember(actor, dialogue, context, step, searched=plan.action == "violations" or plan.section == "vehicle_search")
-    receipt = assistant_quality.offer(actor, mode, [plan.action for plan in plans], outcome, time.monotonic() - started)
+    receipt = assistant_quality.offer(actor, mode, [plan.action for plan in plans], outcome, time.monotonic() - started,
+                                      model_id=assistant.model_label(mode, payload.question),
+                                      instructions_version=assistant.INSTRUCTIONS_VERSION)
     return {"dialogue": dialogue, "mode": mode, "feedback_receipt": receipt,
             **({"notice": notice} if notice else {}),
             **(results[0] if len(results) == 1 else {"steps": results})}
@@ -818,9 +821,9 @@ def rate_assistant_response(payload: assistant_quality.Feedback, user=Depends(re
 @app.get("/api/admin/assistant-quality")
 def assistant_quality_summary(user=Depends(require_admin)):
     return {"instructions_version": assistant.INSTRUCTIONS_VERSION,
-            "items": db.query("SELECT mode, actions, outcome, rating, COUNT(*) AS count, "
+            "items": db.query("SELECT mode, actions, outcome, rating, model_id, instructions_version, COUNT(*) AS count, "
                               "ROUND(AVG(latency_ms),1) AS mean_latency_ms FROM assistant_feedback "
-                              "WHERE created_t >= ? GROUP BY mode,actions,outcome,rating ORDER BY count DESC",
+                              "WHERE created_t >= ? GROUP BY mode,actions,outcome,rating,model_id,instructions_version ORDER BY count DESC",
                               (time.time() - assistant_quality.RETENTION_SECONDS,))}
 
 

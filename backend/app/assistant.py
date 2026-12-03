@@ -539,8 +539,7 @@ def provider_plan(question: str, account: str, context: Context | None = None, r
         raise ProviderUnavailable
     key, model = settings
     reserve_call(account)
-    if len(question) >= 100 or re.search(r"\b(?:и|and)\b", question, flags=re.IGNORECASE):
-        model = os.getenv("ULYTAU_ASSISTANT_OPENAI_COMPLEX_MODEL", "").strip() or model
+    model = cloud_model_for(question, model)
     schema = Steps.model_json_schema()
     for definition in (schema, *schema.get("$defs", {}).values()):
         definition["required"] = list(definition["properties"])
@@ -570,3 +569,17 @@ def provider_plan(question: str, account: str, context: Context | None = None, r
         return Steps.model_validate_json(outputs[0]["arguments"]).steps
     except (OSError, ValueError, KeyError, TypeError):
         raise ProviderUnavailable from None
+
+
+def cloud_model_for(question, default):
+    if len(question) >= 100 or re.search(r"\b(?:и|and)\b", question, flags=re.IGNORECASE):
+        return os.getenv("ULYTAU_ASSISTANT_OPENAI_COMPLEX_MODEL", "").strip() or default
+    return default
+
+
+def model_label(mode, question):
+    if mode == "openai":
+        return cloud_model_for(question, os.getenv("ULYTAU_ASSISTANT_OPENAI_MODEL", "").strip())[:128]
+    if mode == "local_model":
+        return os.getenv("ULYTAU_ASSISTANT_LOCAL_MODEL", "").strip()[:128]
+    return "builtin"

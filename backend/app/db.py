@@ -31,7 +31,9 @@ CREATE TABLE IF NOT EXISTS assistant_feedback (
   outcome TEXT NOT NULL,
   latency_ms INTEGER NOT NULL,
   rating TEXT NOT NULL,
-  created_t REAL NOT NULL
+  created_t REAL NOT NULL,
+  model_id TEXT NOT NULL DEFAULT '',
+  instructions_version TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS revoked_web_sessions (
   token_digest TEXT PRIMARY KEY,
@@ -181,6 +183,8 @@ def _migrate(c: sqlite3.Connection) -> None:
                            "departed_t": "REAL"},
             "parkings": {"status": "TEXT NOT NULL DEFAULT 'completed'", "review_reason": "TEXT NOT NULL DEFAULT ''"},
             "episode_guards": {"released_t": "REAL"},
+            "assistant_feedback": {"model_id": "TEXT NOT NULL DEFAULT ''",
+                                   "instructions_version": "TEXT NOT NULL DEFAULT ''"},
             "telegram_card_drafts": {"report_kind": "TEXT NOT NULL DEFAULT ''",
                                      "manifest_json": "TEXT NOT NULL DEFAULT ''"},
         }.items():

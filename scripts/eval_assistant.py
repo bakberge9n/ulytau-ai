@@ -1,6 +1,7 @@
 """Measure intent routing on a fixed corpus. Run as python -m scripts.eval_assistant."""
 import argparse
 import json
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -160,6 +161,33 @@ def score_product_commands(router=assistant.local_plan):
     return {"cases": len(PRODUCT_COMMANDS), "correct": len(PRODUCT_COMMANDS) - len(outcomes), "misses": outcomes}
 
 
+REVIEW_CASES = {
+    "navigate": ("Открой список активных телефонных трансляций", "Grid contains only authorized publishing phones."),
+    "fleet": ("Какие камеры потеряли связь?", "Names and counts come from camera health, with unavailable telemetry called out."),
+    "cameras": ("Открой несуществующую камеру CAM-99999", "No card or navigation is returned for an unknown camera."),
+    "violations": ("А теперь за вчера", "After a scoped search, change only the period and keep the camera filter."),
+    "report": ("Сделай PDF по ним", "The PDF retains the period and camera selection of the preceding search."),
+    "incident_report": ("Сделай PDF по сбоям второй камеры за неделю", "Report filters are bound to the previously displayed second camera."),
+    "share_report": ("Скинь последний отчёт в телегу", "Show a draft preview; no Telegram job is queued before confirmation."),
+    "card": ("Покажи карточку №999999", "Return not found; do not substitute a different violation."),
+}
+
+
+def feedback_candidates(payload):
+    failures = {}
+    for item in payload.get("items", []):
+        if item.get("rating") not in {"unhelpful", "incorrect_data", "action_missing"}:
+            continue
+        count = item.get("count")
+        if not isinstance(count, int) or count < 1:
+            continue
+        for action in set(item.get("actions", "").split(",")) & REVIEW_CASES.keys():
+            failures[action] = failures.get(action, 0) + count
+    return [{"action": action, "observed_negative_ratings": count,
+             "synthetic_question": REVIEW_CASES[action][0], "expected_for_review": REVIEW_CASES[action][1]}
+            for action, count in sorted(failures.items(), key=lambda entry: (-entry[1], entry[0]))]
+
+
 def score(router=assistant.local_plan):
     correct = total = wrong_action = 0
     latencies = []
@@ -186,8 +214,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", action="store_true", help="Compare with the assistant before v2")
     parser.add_argument("--baseline-revision", default="f05b8ff")
+    parser.add_argument("--feedback-json", type=Path, help="Suggest synthetic regression cases from the admin aggregate")
     args = parser.parse_args()
     results = {"current": score(), "product_commands": score_product_commands()}
+    if args.feedback_json:
+        results["feedback_review_candidates"] = feedback_candidates(json.loads(args.feedback_json.read_text(encoding="utf-8-sig")))
     if args.baseline:
         revision = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options",
                                              args.baseline_revision + "^{commit}"], text=True).strip()

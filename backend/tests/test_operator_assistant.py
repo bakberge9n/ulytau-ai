@@ -253,7 +253,19 @@ def test_feedback_is_scoped_to_its_user_and_does_not_store_message_text():
         response = client.get("/api/admin/assistant-quality", headers=admin)
         item, = response.json()["items"]
         assert (item["rating"], item["count"], item["actions"]) == ("incorrect_data", 1, "navigate")
+        assert (item["model_id"], item["instructions_version"]) == ("builtin", assistant.INSTRUCTIONS_VERSION)
         assert "Открой карту" not in str(db.query("SELECT * FROM assistant_feedback"))
+
+
+def test_feedback_review_prioritizes_negative_actions_without_prompt_text():
+    from scripts.eval_assistant import feedback_candidates
+
+    issues = feedback_candidates({"items": [
+        {"actions": "navigate,report", "rating": "incorrect_data", "count": 2},
+        {"actions": "report", "rating": "action_missing", "count": 3},
+        {"actions": "fleet", "rating": "helpful", "count": 100},
+    ]})
+    assert [(item["action"], item["observed_negative_ratings"]) for item in issues] == [("report", 5), ("navigate", 2)]
 
 
 def test_provider_only_returns_validated_read_only_plans(monkeypatch):

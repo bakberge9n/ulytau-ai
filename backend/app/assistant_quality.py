@@ -23,11 +23,12 @@ _MAX_PENDING = 1024
 RETENTION_SECONDS = 90 * 86400
 
 
-def offer(actor, mode, actions, outcome, elapsed):
+def offer(actor, mode, actions, outcome, elapsed, *, model_id="builtin", instructions_version=""):
     receipt = secrets.token_urlsafe(24)
     started = time.monotonic()
     with _lock:
-        _pending[receipt] = (started, actor, mode, ",".join(actions), outcome, round(elapsed * 1000))
+        _pending[receipt] = (started, actor, mode, ",".join(actions), outcome, round(elapsed * 1000),
+                             model_id, instructions_version)
         while len(_pending) > _MAX_PENDING or started - next(iter(_pending.values()))[0] >= _TTL:
             _pending.popitem(last=False)
     return receipt
@@ -38,11 +39,12 @@ def submit(actor, feedback):
         entry = _pending.get(feedback.receipt)
     if entry is None or entry[1] != actor or time.monotonic() - entry[0] >= _TTL:
         return False
-    _, _, mode, actions, outcome, latency = entry
+    _, _, mode, actions, outcome, latency, model_id, instructions_version = entry
     now = time.time()
     with db.conn() as connection:
         connection.execute("DELETE FROM assistant_feedback WHERE created_t < ?", (now - RETENTION_SECONDS,))
         connection.execute("INSERT OR IGNORE INTO assistant_feedback "
-                           "(receipt,mode,actions,outcome,latency_ms,rating,created_t) VALUES(?,?,?,?,?,?,?)",
-                           (feedback.receipt, mode, actions, outcome, latency, feedback.rating, now))
+                           "(receipt,mode,actions,outcome,latency_ms,rating,created_t,model_id,instructions_version) "
+                           "VALUES(?,?,?,?,?,?,?,?,?)",
+                           (feedback.receipt, mode, actions, outcome, latency, feedback.rating, now, model_id, instructions_version))
     return True
