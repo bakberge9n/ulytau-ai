@@ -4,11 +4,12 @@
   'use strict';
   const REGION_BOUNDS = [[45.9996097, 62.9500893], [49.9381768, 72.1225863]];
   const CITY_CENTER = [47.79411, 67.70628];
-  const COLORS = {healthy: '#258367', offline: '#dc5963', attention: '#c58d36', unknown: '#738394'};
+  const COLORS = {healthy: '#258367', offline: '#dc5963'};
+  const MAP_HEALTH = {healthy: 'Работает', offline: 'Видео не подтверждено'};
   const HEALTH = {healthy: 'Работает', offline: 'Сбой', suspect: 'Проверяется сбой', recovering: 'Проверяется восстановление', starting: 'Запуск / ожидание', unknown: 'Состояние неизвестно', disabled: 'Отключена в настройках', maintenance: 'Обслуживание', unmonitored: 'Без мониторинга'};
   const PAGE_SIZE = 30;
   const CLUSTER_CELL_PX = 36;
-  const SYMBOLS = {healthy: '✓', offline: '!', attention: '◔', unknown: '?', inactive: '–'};
+  const SYMBOLS = {healthy: '✓', offline: '!'};
   const timestamp = value => new Intl.DateTimeFormat('ru-RU', {timeZone: 'Etc/GMT-5',
     dateStyle: 'short', timeStyle: 'medium'}).format(value) + ' (UTC+5)';
   const text = (tag, value, className) => {
@@ -19,8 +20,6 @@
   };
   const coordinates = c => typeof c?.latitude === 'number' && typeof c?.longitude === 'number' && Number.isFinite(c.latitude) && Number.isFinite(c.longitude) && Math.abs(c.latitude) <= 90 && Math.abs(c.longitude) <= 180;
   const stateOf = c => Object.hasOwn(HEALTH, c?.health?.state) ? c.health.state : 'unknown';
-  const groupOf = s => s === 'disabled' ? 'offline' : ['suspect', 'recovering', 'starting'].includes(s) ? 'attention' : ['maintenance', 'unmonitored'].includes(s) ? 'inactive' : s;
-  const colorOf = s => COLORS[groupOf(s)] || COLORS.unknown;
   const integer = value => Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0;
   function installStyles() {
     if (document.getElementById('regionMapStyles')) return;
@@ -56,11 +55,11 @@
       <div class="rm-heading"><div><div class="eyebrow">География сети</div><h3>Карта Ұлытауской области</h3><p class="rm-subtitle">Камеры всей сети, адреса и состояние. Масштаб карты и список камер управляются отдельно.</p></div><p id="mapCount" class="rm-count" aria-live="polite">Получаем камеры…</p></div>
       <div id="regionalMapError" class="error-box rm-map-error" role="alert" hidden></div>
       <div class="rm-tools"><label class="check"><input type="checkbox" id="mapTiles">Подложка OpenStreetMap</label><button id="mapRegion" class="btn secondary small" type="button">Область Ұлытау</button><button id="mapCity" class="btn secondary small" type="button">Жезқазған</button><button id="mapFit" class="btn secondary small" type="button" disabled>Все точки</button><button id="mapExpand" class="btn secondary small" type="button" aria-pressed="false">Развернуть</button><button id="mapCreate" class="btn small" type="button" hidden disabled>Добавить на карте</button></div>
-      <div class="rm-filters"><div><label for="mapQuery">Найти камеру или адрес на карте</label><input id="mapQuery" type="search" autocomplete="off" maxlength="100" placeholder="Номер камеры, улица или населённый пункт"></div><div><label for="mapHealth">Состояние на карте</label><select id="mapHealth"><option value="all">Все состояния</option><option value="offline">Сбой</option><option value="healthy">Работает</option><option value="attention">Проверка / запуск</option><option value="unknown">Неизвестно</option><option value="inactive">Мониторинг не активен</option><option value="unlocated">Без координат</option></select></div></div>
+      <div class="rm-filters"><div><label for="mapQuery">Найти камеру или адрес на карте</label><input id="mapQuery" type="search" autocomplete="off" maxlength="100" placeholder="Номер камеры, улица или населённый пункт"></div><div><label for="mapHealth">Фильтр карты</label><select id="mapHealth"><option value="all">Все камеры</option><option value="healthy">Работает</option><option value="offline">Видео не подтверждено</option><option value="unlocated">Без координат</option></select></div></div>
       <div id="mapPickHint" class="rm-pick" hidden><span id="mapPickText">Нажмите точку установки на карте. Затем заполните карточку камеры и сохраните её.</span><button id="mapPickCancel" type="button" class="btn secondary small">Отмена</button></div>
       <div class="rm-layout"><div class="rm-map-wrap"><div id="fleetMap" class="fleet-map" role="region" aria-label="Карта всех настроенных камер Ұлытауской области"></div></div><aside class="rm-sidebar" aria-label="Адреса камер на карте"><p id="mapListCount" class="rm-sidebar-heading">Камеры ещё не получены</p><div id="mapCameraList" class="rm-list"></div><div id="mapListPager" class="rm-pagination"></div></aside></div>
       <div id="mapEmpty" class="rm-empty" hidden></div>
-      <div class="rm-legend" aria-label="Цвета состояния камер"><span><i style="background:#258367"></i>Работает</span><span><i style="background:#dc5963"></i>Подтверждённый сбой</span><span><i style="background:#c58d36"></i>Проверка / запуск</span><span><i style="background:#738394"></i>Неизвестно / не активен</span></div>
+      <div class="rm-legend" aria-label="Цвета состояния камер"><span><i style="background:#258367"></i>Работает</span><span><i style="background:#dc5963"></i>Видео не подтверждено</span></div>
       <div class="map-status"><p id="mapStatus" class="notice" role="status">Подложка выключена. Камеры и контур области доступны без внешних запросов.</p><button id="mapRetryTiles" class="btn secondary small rm-refresh" type="button" hidden>Повторить загрузку подложки</button></div>
       <p class="rm-note">Подложка включается по вашему выбору. Её поставщик получает IP-адрес браузера, область просмотра и адрес сервера приложения. Номера автомобилей, адреса камер и видеокадры не отправляются.</p>
       <p class="rm-note">Контур: <a href="https://www.openstreetmap.org/relation/14312737" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors, ODbL</a> · обзорные границы, не кадастровая схема. <a href="https://www.geonames.org/1516589/zhezqazghan.html" target="_blank" rel="noopener noreferrer">Центр Жезқазғана: GeoNames</a>.</p>
@@ -74,12 +73,7 @@
       if (handler) el.addEventListener('click', handler);
       return el;
     };
-    const effectiveState = camera => {
-      if (M.stale) return 'unknown';
-      const state = stateOf(camera);
-      if (state === 'unknown' && camera.health?.incident_id && camera.health.reason !== 'monitor_unavailable') return 'offline';
-      return state;
-    };
+    const effectiveState = camera => !M.stale && stateOf(camera) === 'healthy' ? 'healthy' : 'offline';
     let retryOnShow = false;
     function hint(message) {
       $('mapEmpty').hidden = !message;
@@ -170,7 +164,7 @@
     function popup(camera) {
       const el = text('div', null, 'rm-popup');
       el.append(text('h4', camera.id), text('p', camera.address || 'Адрес не задан'));
-      el.append(text('p', HEALTH[effectiveState(camera)]));
+      el.append(text('p', MAP_HEALTH[effectiveState(camera)]));
       if (M.stale) el.append(text('p', 'Данные устарели. Последнее состояние: ' + HEALTH[stateOf(camera)] + '.'));
       if (Number.isFinite(camera.health?.updated_t)) el.append(text('p', 'Проверено ' + timestamp(camera.health.updated_t * 1000)));
       if (camera.health?.reason_text) el.append(text('p', camera.health.reason_text));
@@ -188,11 +182,11 @@
         item.classList.toggle('selected', camera.id === M.selected);
         const select = button('', () => showCamera(camera.id), 'rm-select');
         select.setAttribute('aria-label', 'Показать камеру ' + camera.id);
-        const health = groupOf(effectiveState(camera));
-        const dot = text('span', SYMBOLS[health], 'rm-health-symbol'); dot.style.color = colorOf(health); dot.setAttribute('aria-hidden', 'true');
+        const health = effectiveState(camera);
+        const dot = text('span', SYMBOLS[health], 'rm-health-symbol'); dot.style.color = COLORS[health]; dot.setAttribute('aria-hidden', 'true');
         select.append(dot, text('span', camera.id)); item.append(select);
         item.append(text('p', camera.address || 'Адрес не задан', 'rm-address'));
-        const state = M.stale ? 'Ранее: ' + HEALTH[stateOf(camera)] : HEALTH[effectiveState(camera)];
+        const state = MAP_HEALTH[health];
         item.append(text('p', state + (coordinates(camera) ? '' : ' · Без координат'), 'rm-health'));
         if (camera.phone_status && !M.stale && window.PhoneConsole) item.append(text('p', PhoneConsole.statusLabel(camera.phone_status), 'rm-health'));
         item.append(actions(camera, true)); list.append(item);
@@ -220,14 +214,14 @@
       } else if (!coordinates(camera)) hint('Камера ' + camera.id + ': координаты не заданы. Администратор может указать точку в списке камер.');
       return true;
     }
-    function clusterPopup(cameras, outages) {
+    function clusterPopup(cameras, unconfirmed) {
       const panel = text('div', null, 'rm-popup');
       panel.append(text('h4', 'Камеры рядом: ' + cameras.length));
-      if (outages) panel.append(text('p', 'Подтверждённые сбои: ' + outages));
+      if (unconfirmed) panel.append(text('p', 'Видео не подтверждено: ' + unconfirmed));
       const list = text('ul', null, 'rm-cluster-list');
       for (const camera of cameras) {
         const item = text('li');
-        item.append(button(camera.id + ' · ' + HEALTH[effectiveState(camera)], () => showCamera(camera.id, false)));
+        item.append(button(camera.id + ' · ' + MAP_HEALTH[effectiveState(camera)], () => showCamera(camera.id, false)));
         list.append(item);
       }
       panel.append(list);
@@ -240,28 +234,29 @@
       for (const camera of M.visible.filter(coordinates)) {
         const point = M.map.project([camera.latitude, camera.longitude], M.map.getZoom());
         const cell = Math.floor(point.x / CLUSTER_CELL_PX) + ':' + Math.floor(point.y / CLUSTER_CELL_PX);
-        if (!groups.has(cell)) groups.set(cell, []);
-        groups.get(cell).push(camera);
+        if (!groups.has(cell)) groups.set(cell, {healthy: [], offline: []});
+        groups.get(cell)[effectiveState(camera)].push(camera);
       }
-      for (const members of groups.values()) {
+      const markerGroups = [...groups.values()].flatMap(cell => Object.entries(cell)
+        .filter(([, members]) => members.length)
+        .map(([health, members]) => ({health, members, split: cell.healthy.length > 0 && cell.offline.length > 0})));
+      for (const {health, members, split} of markerGroups) {
         const clustered = members.length > 1;
-        const outages = members.filter(c => groupOf(effectiveState(c)) === 'offline').length;
-        const hasAttention = members.some(c => groupOf(effectiveState(c)) === 'attention');
-        const hasHealthy = members.some(c => effectiveState(c) === 'healthy');
+        const unconfirmed = health === 'offline' ? members.length : 0;
         const camera = members[0];
-        const health = clustered ? (outages ? 'offline' : hasAttention ? 'attention' : hasHealthy ? 'healthy' : 'unknown') : effectiveState(camera);
-        const group = groupOf(health);
-        const mark = text('span', clustered ? (outages ? '! ' : '') + members.length : SYMBOLS[group], 'rm-map-marker');
-        mark.style.backgroundColor = colorOf(health);
+        const mark = text('span', clustered ? (unconfirmed ? '! ' : '') + members.length : SYMBOLS[health], 'rm-map-marker');
+        mark.style.backgroundColor = COLORS[health];
         mark.dataset.health = health;
         const size = clustered ? 36 : 24;
-        const label = clustered ? 'Камеры: ' + members.length + ', сбоев: ' + outages
-          : camera.id + ' · ' + HEALTH[health] + ' · ' + (camera.address || 'Адрес не задан');
+        const label = clustered ? 'Камеры: ' + members.length + ', видео не подтверждено: ' + unconfirmed
+          : camera.id + ' · ' + MAP_HEALTH[health] + ' · ' + (camera.address || 'Адрес не задан');
         const lat = members.reduce((sum, cam) => sum + cam.latitude, 0) / members.length;
         const lon = members.reduce((sum, cam) => sum + cam.longitude, 0) / members.length;
-        const icon = window.L.divIcon({className: 'rm-pin', html: mark, iconSize: [size, size]});
-        const pin = window.L.marker([lat, lon], {icon, title: label, zIndexOffset: outages ? 1000 : 0});
-        if (clustered) pin.bindPopup(() => clusterPopup(members, outages));
+        const offset = split ? (health === 'healthy' ? 18 : -18) : 0;
+        const icon = window.L.divIcon({className: 'rm-pin', html: mark, iconSize: [size, size],
+          iconAnchor: [size / 2 + offset, size / 2]});
+        const pin = window.L.marker([lat, lon], {icon, title: label, zIndexOffset: unconfirmed ? 1000 : 0});
+        if (clustered) pin.bindPopup(() => clusterPopup(members, unconfirmed));
         else pin.on('click', () => showCamera(camera.id, false));
         pin.addTo(M.markers);
         const element = pin.getElement();
@@ -282,15 +277,11 @@
       const query = $('mapQuery').value.trim().toLocaleLowerCase();
       const selected = $('mapHealth').value;
       M.visible = M.all.filter(c => (!query || (c.id + ' ' + (c.address || '')).toLocaleLowerCase().includes(query)) &&
-        (selected === 'all' || (selected === 'unlocated' ? !coordinates(c) : groupOf(effectiveState(c)) === selected)));
+        (selected === 'all' || (selected === 'unlocated' ? !coordinates(c) : effectiveState(c) === selected)));
       renderMarkers(); renderList();
       const located = M.visible.filter(coordinates).length;
-      const counts = {healthy: 0, offline: 0, attention: 0, other: 0};
-      for (const camera of M.all) {
-        const group = groupOf(effectiveState(camera));
-        counts[Object.hasOwn(counts, group) ? group : 'other']++;
-      }
-      $('mapCount').textContent = `${located} на карте · ${M.visible.length - located} без координат · Всего: ${M.all.length} · ✓ ${counts.healthy} · ! ${counts.offline} · ◔ ${counts.attention} · ? ${counts.other}`;
+      const healthy = M.all.filter(camera => effectiveState(camera) === 'healthy').length;
+      $('mapCount').textContent = `${located} на карте · ${M.visible.length - located} без координат · Всего: ${M.all.length} · ✓ ${healthy} · ! ${M.all.length - healthy}`;
       $('mapFit').disabled = !located || !M.map;
       if (!M.loaded) hint('Список камер ещё не получен. Точки появятся после ответа системы.');
       else if (!M.all.length) hint('В системе пока нет камер. Администратор может добавить камеру и её точку на карте.');
