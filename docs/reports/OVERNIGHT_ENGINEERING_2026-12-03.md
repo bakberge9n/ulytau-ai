@@ -172,3 +172,11 @@
 - The isolated replay used the installed detector and OCR and recorded one fixation at the standard 120 + 60 seconds. The input was a still photo repeated as video, with an explicitly marked synthetic plate.
 - The physical iPhone filmed the same photo in a live stream. The operator API showed 386 analyzed frames and one violation, card #2. Detection took 120.1 seconds and fixation followed 60.3 seconds later. Both evidence JPEGs opened through the operator API. No notification was sent manually. No external recipients were enabled for the violation topic.
 - This scenario validates zone membership, timing and evidence capture from the phone. Street footage and departure were outside this check.
+
+
+## Staged departure on the same iPhone
+
+- Prepared a 168-second H.264 fixture as `data/local-assistant/car-zone-departure/yellow-line-departure.mp4`. The same car remains still for 142 seconds, moves right across the zone boundary and stays visible outside the zone.
+- Moved the test zone to match the yellow stripe in the iPhone frame. The live worker tracked the vehicle outside the zone and stored departed visit #4. The existing duplicate guard for violation #2 prevented a second violation during that stop. The observed departure released that guard.
+- The separate replay used the installed detector and OCR with its own settings and journal. It created one violation, detected at 120 seconds and cured 28 seconds later, with no fixation time or image.
+- A repeat from 00:00 on the iPhone is pending to validate the live journal transition. The staged fixture and the live observations represent a phone filming a monitor.
