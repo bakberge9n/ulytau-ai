@@ -17,13 +17,6 @@
     try {localStorage.setItem(key, JSON.stringify(device));} catch {}
   }
   const locationPath = camera => '/api/phone-cameras/' + encodeURIComponent(camera.camera_id) + '/location';
-  async function showLocationOption(camera) {
-    try {
-      const response = await fetch(locationPath(camera), {headers:{Authorization:'Bearer '+camera.token},
-        signal:AbortSignal.timeout(4000), cache:'no-store'});
-      get('location-option').hidden = device !== camera || response.status !== 204;
-    } catch {}
-  }
   function retry() {
     clearTimeout(reconnect);
     if (!requested) return;
@@ -133,8 +126,8 @@
       if (!device) {status('Откройте ссылку из QR-кода в разделе «Камеры и карта».'); return;}
       get('camera').textContent = 'Камера ' + device.camera_id;
       status('Разрешите доступ к камере.');
+      get('location-option').hidden = false;
       controls();
-      showLocationOption(device);
     } catch (error) {status(error.message);}
   }
   get('permission').onclick = camera;

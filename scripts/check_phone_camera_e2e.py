@@ -484,6 +484,9 @@ def run(args):
                     })(""" + json.dumps(browser_source) + ");"))
                     phone = phone_context.new_page()
                     phones.append(phone)
+                    if index == 1:
+                        phone.route("**/api/phone-cameras/*/location", lambda route:
+                                    route.abort() if route.request.method == "GET" else route.continue_())
                     phone.goto(decoded)
                     if index == 1:
                         phone.locator("#phone-location").click()
