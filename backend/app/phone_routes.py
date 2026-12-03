@@ -49,7 +49,7 @@ def build_router(require_user, require_operator):
             raise HTTPException(403)
         settings = _call(phone_media.require_settings)
         invitation = _call(phone_media.create_invite, user["sub"], payload.name.strip())
-        url = f"{settings.public_url}/app/phone.html#{invitation.token}"
+        url = f"{settings.public_url}/app/phone.html?v=3#{invitation.token}"
         image = BytesIO()
         qrcode.make(url, box_size=5, border=4).save(image, format="PNG")
         return {"camera_id": invitation.camera_id, "url": url, "expires_t": invitation.expires_t,

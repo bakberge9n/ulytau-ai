@@ -5,13 +5,14 @@
   const status = text => {get('status').textContent = text;};
   let device, stream, session, abort, wake, requested = false, reconnect, failures = 0;
   let starting = false, generation = 0;
-  let locating = false;
+  let locating = false, hasPublished = false;
   function controls() {
     get('permission').disabled = !device || requested;
     get('lens').disabled = !device || requested;
     get('start').disabled = !stream || requested;
     get('stop').disabled = !requested && !stream;
-    get('location').disabled = !device || locating;
+    get('location-option').hidden = !hasPublished;
+    get('location').disabled = !hasPublished || locating;
   }
   function save() {
     try {localStorage.setItem(key, JSON.stringify(device));} catch {}
@@ -73,6 +74,8 @@
           if (!requested || attempt !== generation) return;
           if (state === 'connected') {
             clearTimeout(reconnect); failures = 0; status('LIVE · Трансляция идёт');
+            hasPublished = true;
+            controls();
           } else if (['failed', 'disconnected'].includes(state)) retry();
         }});
       if (!requested || attempt !== generation) {await result.close(); return;}
@@ -96,6 +99,7 @@
   async function stop(show = true) {
     generation++;
     requested = false;
+    hasPublished = false;
     clearTimeout(reconnect);
     abort?.abort();
     stream?.getTracks().forEach(track => track.stop());
@@ -112,7 +116,7 @@
   }
   async function init() {
     const invitation = location.hash.slice(1);
-    if (invitation) history.replaceState(null, '', location.pathname);
+    if (invitation) history.replaceState(null, '', location.pathname + location.search);
     try {
       if (invitation) {
         const response = await PhoneRTC.checked(await fetch('/api/phone-cameras/claim', {
@@ -126,7 +130,6 @@
       if (!device) {status('Откройте ссылку из QR-кода в разделе «Камеры и карта».'); return;}
       get('camera').textContent = 'Камера ' + device.camera_id;
       status('Разрешите доступ к камере.');
-      get('location-option').hidden = false;
       controls();
     } catch (error) {status(error.message);}
   }
@@ -135,7 +138,7 @@
   get('start').onclick = () => {requested = true; start();};
   get('stop').onclick = () => stop();
   get('location').onclick = async () => {
-    if (!device || locating) return;
+    if (!hasPublished || locating) return;
     const result = get('location-status');
     if (!navigator.geolocation) {result.textContent = 'Браузер не поддерживает передачу геопозиции.';return;}
     const selected = device;

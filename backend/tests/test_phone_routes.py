@@ -41,7 +41,7 @@ def enroll(client, operator, name):
     assert response.status_code == 201, response.text
     body = response.json()
     url, invite = body["url"].split("#")
-    assert url == "https://guard.invalid/app/phone.html"
+    assert url == "https://guard.invalid/app/phone.html?v=3"
     assert b64decode(body["qr"].split(",")[1]).startswith(b"\x89PNG")
     claimed = client.post("/api/phone-cameras/claim", json={"token": invite})
     assert claimed.status_code == 200

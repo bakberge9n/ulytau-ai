@@ -488,19 +488,21 @@ def run(args):
                         phone.route("**/api/phone-cameras/*/location", lambda route:
                                     route.abort() if route.request.method == "GET" else route.continue_())
                     phone.goto(decoded)
+                    phone.locator("#phone-permission").click()
+                    expect(phone.locator("#phone-location")).to_be_hidden()
+                    with phone.expect_response(lambda result: result.url.endswith("/whip") and result.request.method == "POST",
+                                               timeout=30000) as publish:
+                        phone.locator("#phone-start").click()
+                    assert publish.value.status == 201, publish.value.text()
+                    expect(phone.locator("#phone-status")).to_contain_text("LIVE", timeout=25000)
+                    assert phone.url == decoded.split("#", 1)[0]
                     if index == 1:
                         phone.locator("#phone-location").click()
                         expect(phone.locator("#phone-location-status")).to_contain_text("Координаты сохранены")
                         mapped = page.evaluate("async () => (await request('/api/map/cameras')).json()")
                         located = next(item for item in mapped["items"] if item["id"] == ids[0])
                         assert (located["latitude"], located["longitude"]) == (47.8, 67.7)
-                        print("Phone shared one fixture location; operator map received it", flush=True)
-                    phone.locator("#phone-permission").click()
-                    with phone.expect_response(lambda result: result.url.endswith("/whip") and result.request.method == "POST",
-                                               timeout=30000) as publish:
-                        phone.locator("#phone-start").click()
-                    assert publish.value.status == 201, publish.value.text()
-                    expect(phone.locator("#phone-status")).to_contain_text("LIVE", timeout=25000)
+                        print("Phone shared one fixture location on the QR page after publishing; operator map received it", flush=True)
                 print("Both QR codes decoded and both phone WebRTC publishers are connected", flush=True)
                 settings = work / "config/settings.json"
                 raw = json.loads(settings.read_bytes())
