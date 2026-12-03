@@ -5,14 +5,24 @@
   const status = text => {get('status').textContent = text;};
   let device, stream, session, abort, wake, requested = false, reconnect, failures = 0;
   let starting = false, generation = 0;
+  let locating = false;
   function controls() {
     get('permission').disabled = !device || requested;
     get('lens').disabled = !device || requested;
     get('start').disabled = !stream || requested;
     get('stop').disabled = !requested && !stream;
+    get('location').disabled = !device || locating;
   }
   function save() {
     try {localStorage.setItem(key, JSON.stringify(device));} catch {}
+  }
+  const locationPath = camera => '/api/phone-cameras/' + encodeURIComponent(camera.camera_id) + '/location';
+  async function showLocationOption(camera) {
+    try {
+      const response = await fetch(locationPath(camera), {headers:{Authorization:'Bearer '+camera.token},
+        signal:AbortSignal.timeout(4000), cache:'no-store'});
+      get('location-option').hidden = device !== camera || response.status !== 204;
+    } catch {}
   }
   function retry() {
     clearTimeout(reconnect);
@@ -124,12 +134,35 @@
       get('camera').textContent = 'Камера ' + device.camera_id;
       status('Разрешите доступ к камере.');
       controls();
+      showLocationOption(device);
     } catch (error) {status(error.message);}
   }
   get('permission').onclick = camera;
   get('lens').onchange = () => {if (stream) camera();};
   get('start').onclick = () => {requested = true; start();};
   get('stop').onclick = () => stop();
+  get('location').onclick = async () => {
+    if (!device || locating) return;
+    const result = get('location-status');
+    if (!navigator.geolocation) {result.textContent = 'Браузер не поддерживает передачу геопозиции.';return;}
+    const selected = device;
+    locating = true; controls(); result.textContent = 'Запрашиваем геопозицию…';
+    try {
+      const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject,
+        {maximumAge: 0, timeout: 12000}));
+      if (device !== selected) return;
+      const {latitude, longitude} = position.coords;
+      const response = await PhoneRTC.checked(await fetch(locationPath(selected), {
+        method:'PUT', headers:{'Authorization':'Bearer '+selected.token,'Content-Type':'application/json'},
+        body:JSON.stringify({latitude,longitude}), signal:AbortSignal.timeout(8000),
+      }));
+      const value = await response.json();
+      result.textContent = value.monitoring_enabled ? 'Координаты сохранены. Включён контроль связи камеры.' : 'Координаты сохранены. Мониторинг выключен администратором.';
+    } catch (error) {
+      result.textContent = error.code === 1 ? 'Разрешите геопозицию для сайта и повторите.' :
+        error.code === 2 || error.code === 3 ? 'Не удалось получить координаты. Повторите попытку.' : error.message;
+    } finally {locating = false; controls();}
+  };
   addEventListener('offline', retry);
   addEventListener('online', () => {if (requested) retry();});
   addEventListener('pagehide', () => {stop(false);});

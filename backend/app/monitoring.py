@@ -174,7 +174,8 @@ def scan(*, now=None, statuses=None) -> dict:
     _, raw = config.load_snapshot()
     policy = settings(raw)
     kinds = configured_source_kinds(raw)
-    cameras = [dict(camera, configured_source_kind=kinds[camera['id']])
+    location_sharing = {camera['id'] for camera in raw.get('cameras', []) if camera.get('phone') and camera.get('phone_location_shared')}
+    cameras = [dict(camera, configured_source_kind=kinds[camera['id']], phone_location_shared=camera['id'] in location_sharing)
                for camera in config.public_settings(raw=raw).get('cameras', [])]
     if statuses is None:
         statuses = runtime.read_statuses(now=now, stale_after=policy['stale_after_sec'], include_revision=True)
@@ -199,6 +200,16 @@ def scan(*, now=None, statuses=None) -> dict:
                     c.execute('UPDATE camera_incidents SET closed_t=?,close_reason=? WHERE id=? AND closed_t IS NULL',
                               (now, excluded[1], h['incident_id']))
                     closed.append(h['incident_id'])
+                elif (excluded[0] == 'disabled' and h['state'] != 'disabled' and h['last_healthy_t'] is not None
+                      and camera.get('phone_location_shared') and camera.get('monitoring_enabled') and policy['enabled']):
+                    address = camera.get('address', '')
+                    address = address if isinstance(address, str) and not address.startswith('ENV:') else ''
+                    incident_id = c.execute(
+                        "INSERT INTO camera_incidents(camera_id,address,started_t,detected_t,last_healthy_t,reason,closed_t,close_reason) "
+                        "VALUES(?,?,?,?,?,'disabled',?,'disabled')",
+                        (camera_id, address, now, now, h['last_healthy_t'], now)).lastrowid
+                    outbox.enqueue_camera_incident(incident_id, commit=False)
+                    opened.append(incident_id)
                 h.update(state=excluded[0], reason=excluded[1], incident_id=None,
                          unhealthy_since=None, recovery_since=None, first_seen_t=now)
             else:

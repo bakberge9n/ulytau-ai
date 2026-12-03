@@ -73,6 +73,26 @@ def test_watchdog_restart_keeps_incident_and_debounce(watch):
     assert len(db.query('SELECT * FROM camera_incidents')) == 1
 
 
+def test_disabled_located_phone_queues_one_telegram_alert(watch):
+    camera = watch['cameras'][0]
+    camera.update(phone=True, phone_location_shared=True)
+    watch['notifications'] = {
+        'telegram_enabled': True, 'gmail_enabled': True,
+        'recipients': {'telegram': [{'id': 'tg', 'target': '12345', 'label': 'Telegram', 'topics': ['camera_offline']}],
+                       'gmail': [{'id': 'mail', 'target': 'test@example.org', 'label': 'Mail', 'topics': ['camera_offline']}]}}
+    config.save(watch)
+    scan(100)
+    assert health()['state'] == 'healthy'
+    camera['enabled'] = False
+    config.save(watch)
+    assert scan(101)['opened'] == [1]
+    assert scan(110)['opened'] == []
+    assert health()['state'] == 'disabled'
+    jobs = db.query('SELECT channel,topic,text FROM notification_jobs')
+    assert [(job['channel'], job['topic']) for job in jobs] == [('telegram', 'camera_offline')]
+    assert 'Камера отключена администратором' in jobs[0]['text']
+
+
 def test_heartbeat_disappearance_is_unknown_without_stream_incident(watch):
     runtime.write_status('CAM-01', 'running', now=100, detector_ready=True,
                          ocr_ready=True, source_kind='live',

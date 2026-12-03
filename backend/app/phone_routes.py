@@ -20,6 +20,12 @@ class ClaimInput(BaseModel):
     token: SecretStr
 
 
+class LocationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
 def _call(function, *args):
     try:
         return function(*args)
@@ -66,6 +72,31 @@ def build_router(require_user, require_operator):
         _call(phone_media.require_settings)
         if not phone_media.camera_available(camera_id):
             raise HTTPException(404, "Камера недоступна")
+
+    @router.get("/{camera_id}/location", status_code=204)
+    def location_supported(camera_id: str, owner=Depends(publisher)):
+        available(camera_id)
+        return Response(status_code=204)
+
+    @router.put("/{camera_id}/location")
+    def set_location(camera_id: str, payload: LocationInput, owner=Depends(publisher)):
+        available(camera_id)
+
+        def change(raw):
+            camera = next((item for item in raw.get("cameras", []) if item["id"] == owner and item.get("phone")), None)
+            if not camera or not camera.get("enabled", True) or camera.get("maintenance", False):
+                raise HTTPException(404, "Камера недоступна")
+            camera.update(latitude=round(payload.latitude, 6), longitude=round(payload.longitude, 6))
+            if not camera.get("phone_location_shared"):
+                camera.update(phone_location_shared=True, monitoring_enabled=True)
+            return {"ok": True, "monitoring_enabled": camera.get("monitoring_enabled", False)}
+
+        _, revision = config.raw_settings_snapshot()
+        try:
+            result, _ = config.mutate_raw_settings(change, revision)
+        except config.SettingsConflict:
+            raise HTTPException(409, "Настройки камеры изменились. Повторите передачу геопозиции.") from None
+        return result
 
     @router.get("/{camera_id}/diagnostics")
     def diagnostics(camera_id: str, user=Depends(require_user)):

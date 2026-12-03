@@ -19,7 +19,7 @@
   };
   const coordinates = c => typeof c?.latitude === 'number' && typeof c?.longitude === 'number' && Number.isFinite(c.latitude) && Number.isFinite(c.longitude) && Math.abs(c.latitude) <= 90 && Math.abs(c.longitude) <= 180;
   const stateOf = c => Object.hasOwn(HEALTH, c?.health?.state) ? c.health.state : 'unknown';
-  const groupOf = s => ['suspect', 'recovering', 'starting'].includes(s) ? 'attention' : ['disabled', 'maintenance', 'unmonitored'].includes(s) ? 'inactive' : s;
+  const groupOf = s => s === 'disabled' ? 'offline' : ['suspect', 'recovering', 'starting'].includes(s) ? 'attention' : ['maintenance', 'unmonitored'].includes(s) ? 'inactive' : s;
   const colorOf = s => COLORS[groupOf(s)] || COLORS.unknown;
   const integer = value => Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0;
   function installStyles() {
@@ -240,7 +240,7 @@
       }
       for (const members of groups.values()) {
         const clustered = members.length > 1;
-        const outages = members.filter(c => effectiveState(c) === 'offline').length;
+        const outages = members.filter(c => groupOf(effectiveState(c)) === 'offline').length;
         const hasAttention = members.some(c => groupOf(effectiveState(c)) === 'attention');
         const hasHealthy = members.some(c => effectiveState(c) === 'healthy');
         const camera = members[0];

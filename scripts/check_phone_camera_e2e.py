@@ -437,7 +437,8 @@ def run(args):
                     assert decoded == invitation["url"]
                     ids.append(invitation["camera_id"])
                     phone_context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844},
-                                                        permissions=["camera"])
+                                                        permissions=["camera", "geolocation"],
+                                                        geolocation={"latitude": 47.8, "longitude": 67.7})
                     if turn_port:
                         phone_context.add_init_script(RELAY_ONLY_CONTEXT)
                     browser_source = {"marker": "red" if index == 1 else "blue",
@@ -484,6 +485,13 @@ def run(args):
                     phone = phone_context.new_page()
                     phones.append(phone)
                     phone.goto(decoded)
+                    if index == 1:
+                        phone.locator("#phone-location").click()
+                        expect(phone.locator("#phone-location-status")).to_contain_text("Координаты сохранены")
+                        mapped = page.evaluate("async () => (await request('/api/map/cameras')).json()")
+                        located = next(item for item in mapped["items"] if item["id"] == ids[0])
+                        assert (located["latitude"], located["longitude"]) == (47.8, 67.7)
+                        print("Phone shared one fixture location; operator map received it", flush=True)
                     phone.locator("#phone-permission").click()
                     with phone.expect_response(lambda result: result.url.endswith("/whip") and result.request.method == "POST",
                                                timeout=30000) as publish:

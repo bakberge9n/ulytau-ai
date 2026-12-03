@@ -99,7 +99,7 @@ def camera_config_revision(camera_id: str, *, raw: dict | None = None) -> str:
         return 'removed'
     processing_camera = {'enabled': True, 'maintenance': False, 'fps_process': 5,
                          **{key: value for key, value in camera.items()
-                            if key not in {'latitude', 'longitude', 'monitoring_enabled', 'yellow_policy'}}}
+                            if key not in {'latitude', 'longitude', 'monitoring_enabled', 'yellow_policy', 'phone_location_shared'}}}
     data = {'camera': processing_camera,
             'zones': [zone for zone in raw.get('zones', []) if zone.get('camera_id') == camera_id],
             'recognition': raw.get('recognition', {}),

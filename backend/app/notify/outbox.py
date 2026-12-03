@@ -88,7 +88,8 @@ def _incident_duration(start, end):
     return " ".join(part for part in (f"{hours} ч" if hours else "", f"{minutes} мин" if minutes else "", f"{seconds} с") if part)
 
 
-def _queue(table, record_id, topic, text, image_path, parameters, *, commit=True):
+def _queue(table, record_id, topic, text, image_path, parameters, *, commit=True,
+           channels_to_send=("telegram", "gmail", "whatsapp", "email")):
     # CV workers can live for days: destinations and revocations must take
     # effect without restarting unrelated camera observations.
     cfg = settings.read_raw_notifications(refresh=True)
@@ -108,7 +109,7 @@ def _queue(table, record_id, topic, text, image_path, parameters, *, commit=True
         if c.execute("SELECT 1 FROM notification_jobs WHERE source_table=? AND source_id=? "
                      "AND (topic=? OR topic='') LIMIT 1", (table, record_id, topic)).fetchone():
             return
-        for channel in ("telegram", "gmail", "whatsapp", "email"):
+        for channel in channels_to_send:
             for recipient in settings.recipients_for(cfg, channel, topic):
                 payload = {}
                 if channel == "whatsapp":
@@ -158,6 +159,7 @@ def enqueue(table: str, record_id: int, text: str | None = None, image_path: str
 
 
 _INCIDENT_REASONS = {
+    "disabled": "Камера отключена в настройках",
     "stream_interrupted": "Источник перестал отдавать кадры",
     "stale_frame": "Устаревшие кадры",
     "stale": "Нет свежего подтверждения работы обработчика",
@@ -195,20 +197,24 @@ def enqueue_camera_incident(incident_id: int, *, recovered: bool = False, commit
         return
     camera, address = _public(row.get("camera_id")), _public(row.get("address"))
     topic = "camera_recovered" if recovered else "camera_offline"
-    heading = "🟢 Наблюдение камеры восстановлено" if recovered else "🔴 Обнаружен сбой наблюдения камеры"
+    disabled = row.get("reason") == "disabled" and not recovered
+    heading = ("🟢 Наблюдение камеры восстановлено" if recovered else
+               "🔴 Камера отключена администратором" if disabled else "🔴 Обнаружен сбой наблюдения камеры")
     stamp = _incident_stamp(row["closed_t"] if recovered else row["started_t"])
     reason = _INCIDENT_REASONS.get(row.get("reason"), "Нет достоверного рабочего наблюдения")
     elapsed = _incident_duration(row["started_t"], row["recovered_t"] if recovered else row["detected_t"])
     details = (f"Начало наблюдаемого сбоя: {_incident_stamp(row['started_t'])} · "
                f"Первые признаки восстановления: {_incident_stamp(row['recovered_t'])} · Продолжительность сбоя: {elapsed}" if recovered
-               else f"{reason} · Зарегистрирован: {_incident_stamp(row['detected_t'])} · Наблюдался к регистрации: {elapsed}")
+               else reason if disabled else
+               f"{reason} · Зарегистрирован: {_incident_stamp(row['detected_t'])} · Наблюдался к регистрации: {elapsed}")
     link = public_url("camera_incidents", incident_id)
     text = (f"{heading} · №{incident_id}\nКамера: {camera}\nАдрес: {address}\n"
-            f"{'Восстановление подтверждено' if recovered else 'Первый сбой замечен'}: {stamp}\n"
+            f"{'Восстановление подтверждено' if recovered else 'Отключена' if disabled else 'Первый сбой замечен'}: {stamp}\n"
             + details.replace(" · ", "\n"))
     text += f"\nКарточка: {link}" if link else "\nПубличный адрес карточки не настроен."
+    recipients = {"channels_to_send": ("telegram",)} if disabled else {}
     _queue("camera_incidents", incident_id, topic, text, "",
-           [heading, camera, address, stamp, details, link or "Адрес карточки не настроен"], commit=commit)
+           [heading, camera, address, stamp, details, link or "Адрес карточки не настроен"], commit=commit, **recipients)
 
 
 def summaries(table: str, record_id: int):

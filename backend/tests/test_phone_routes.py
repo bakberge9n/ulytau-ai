@@ -49,6 +49,27 @@ def enroll(client, operator, name):
     return body["camera_id"], {"Authorization": "Bearer " + claimed.json()["token"]}
 
 
+def test_phone_location_updates_only_its_camera_and_enables_monitoring(phone_api):
+    client, operator, admin, _ = phone_api
+    first, own = enroll(client, operator, "Mobile location")
+    second, other = enroll(client, operator, "Other phone")
+    route = f"/api/phone-cameras/{first}/location"
+    coordinates = {"latitude": 47.8053, "longitude": 67.7032}
+    old = runtime.camera_config_revision(first)
+    assert client.get(route, headers=own).status_code == 204
+    assert client.get(route, headers=other).status_code == 401
+    assert client.put(route, headers=other, json=coordinates).status_code == 401
+    assert client.put(route, headers=operator, json=coordinates).status_code == 401
+    assert client.put(route, headers=own, json={**coordinates, "latitude": 91}).status_code == 422
+    assert client.put(route, headers=own, json=coordinates).json() == {"ok": True, "monitoring_enabled": True}
+    assert runtime.camera_config_revision(first) == old
+    mapped = {item["id"]: item for item in client.get("/api/map/cameras", headers=operator).json()["items"]}
+    assert {name: mapped[first][name] for name in coordinates} == coordinates
+    assert mapped[second].get("latitude") is None
+    assert client.delete(f"/api/phone-cameras/{first}/connection", headers=admin).status_code == 204
+    assert client.put(route, headers=own, json=coordinates).status_code == 401
+
+
 def test_phone_offers_are_scoped_and_removal_revokes_and_closes(phone_api):
     client, operator, admin, calls = phone_api
     first, one = enroll(client, operator, "Первая")
