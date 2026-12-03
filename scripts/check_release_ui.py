@@ -178,6 +178,9 @@ def run(chromium: str | None, screenshots: Path | None):
                     page.locator("#statusFilter").select_option("fixed")
                     page.locator("#applyFilters").click()
                     expect(page.locator("#journalBody tr[data-record-id]")).to_have_count(1)
+                    page.locator("#tab-reports").click()
+                    expect(page.locator("#reportTools")).to_be_visible()
+                    expect(page.locator("#journalCard")).to_be_hidden()
                     for ext, button, signature in (("xlsx", "exportXlsx", b"PK"), ("pdf", "exportPdf", b"%PDF")):
                         with page.expect_download() as event:
                             page.locator("#" + button).click()
@@ -187,6 +190,12 @@ def run(chromium: str | None, screenshots: Path | None):
                         assert target.read_bytes().startswith(signature)
                     checks.append("authenticated_xlsx_and_pdf_downloads_for_applied_filters")
 
+                    page.go_back()
+                    expect(page.locator("#journalCard")).to_be_visible()
+                    page.go_forward()
+                    expect(page.locator("#reportTools")).to_be_visible()
+                    page.locator("#tab-yellow").click()
+                    page.locator("#cameraList").locator("..").locator("summary").click()
                     page.locator('[data-edit-zones="CAM-Y"]').click()
                     expect(page.locator("#zoneCanvas")).to_be_visible()
                     expect(page.locator("#zoneFrameTime")).to_contain_text("Сохранённый кадр")
@@ -194,6 +203,8 @@ def run(chromium: str | None, screenshots: Path | None):
                     malicious_name = '<img src=x onerror="window.zoneInjected=1">'
                     page.locator("#zoneName").fill(malicious_name)
                     for x, y in ((.1, .2), (.8, .2), (.8, .8)):
+                        if not page.locator("#zoneCoordinates").evaluate("(details) => details.open"):
+                            page.locator("#zoneCoordinates summary").click()
                         page.locator("#zoneX").fill(str(x))
                         page.locator("#zoneY").fill(str(y))
                         page.locator("#addZonePoint").click()
@@ -233,6 +244,8 @@ def run(chromium: str | None, screenshots: Path | None):
                     expect(canvas).to_be_visible()
                     page.locator("#newYellowLine").click()
                     for x, y in ((.25, .42), (.72, .42)):
+                        if not page.locator("#zoneCoordinates").evaluate("(details) => details.open"):
+                            page.locator("#zoneCoordinates summary").click()
                         page.locator("#zoneX").fill(str(x))
                         page.locator("#zoneY").fill(str(y))
                         page.locator("#addZonePoint").click()
@@ -265,6 +278,7 @@ def run(chromium: str | None, screenshots: Path | None):
 
                     page.locator("#tab-settings").click()
                     page.locator('[data-edit-camera="CAM-Y"]').click()
+                    page.locator('[data-camera-editor-pane="analysis"]').click()
                     policy = page.locator("#cameraYellowPolicy")
                     expect(policy).to_be_visible()
                     policy.locator("#cameraPolicy-threshold_n_sec").fill("75")
@@ -358,8 +372,8 @@ def run(chromium: str | None, screenshots: Path | None):
                     feedback_page.locator("#assistantToggle").click()
                     feedback_page.locator("#assistantQuestion").fill("Открой карту")
                     feedback_page.locator("#assistantQuestion").press("Enter")
-                    expect(feedback_page.locator("#assistantPanel")).to_be_hidden()
-                    feedback_page.locator("#assistantToggle").click()
+                    expect(feedback_page.locator("#regionalMapHost")).to_be_visible()
+                    expect(feedback_page.locator("#assistantPanel")).to_be_visible()
                     turn = feedback_page.locator(".assistant-turn").last
                     turn.get_by_text("Оценить ответ", exact=True).click()
                     turn.get_by_role("button", name="Помогло", exact=True).click()

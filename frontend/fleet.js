@@ -15,7 +15,6 @@
     inspector: 'Сотрудник, оформляющий штрафы · проверка материалов и подтверждение неустранённых нарушений. Решения сохраняются с именем учётной записи и временем.',
     admin: 'Администратор · камеры, зоны, пороги, сроки устранения и получатели уведомлений; проверка материалов.'
   };
-  const JOURNAL_DESCRIPTION = 'События, сохранённые обработчиком видео. Пустой журнал означает отсутствие записей, а не подтверждённое отсутствие нарушений.';
   let auditRequest = null;
   const F = {sessionVersion: 0, view: 'journal', controller: null, sequence: 0, timer: null, dialogController: null, dialogSequence: 0,
     actions: new Set(), caseCursors: [''], casePage: 0, caseNext: null, caseOffset: 0, caseNextOffset: null, caseFilters: {},
@@ -62,19 +61,18 @@
         <div><div id="caseSummary" class="fleet-toolbar muted small" aria-live="polite"></div><div id="caseList" class="case-grid"></div><section id="caseAttention" hidden><h3 style="margin:20px 0 12px">Материалы требуют внимания</h3><p class="fleet-help fleet-panel-note">Подтверждённые ранее материалы сейчас не удалось проверить целиком. Они не представлены как готовые карточки.</p><div id="caseAttentionList" class="case-grid"></div></section><div id="casePager" class="fleet-pager"></div></div>
       </div>
       <div id="camerasView" class="fleet-stack" hidden>
-        <div class="actions"><button id="openPhoneCameras" class="btn" type="button">+ Добавить камеру</button></div>
-        <section class="card"><div class="card-body">
-          <div class="fleet-toolbar"><div><h2>Состояние сети камер</h2><p id="monitorStatus" class="fleet-help">Состояние службы мониторинга ещё не получено.</p></div><button id="camerasRefresh" class="btn secondary small" type="button">Обновить</button></div>
-          <div id="fleetServiceSummary" class="fleet-service-grid fleet-panel-note"></div><form id="camerasFilter"><div class="fleet-controls">
+        <div class="actions"><button id="openPhoneCameras" class="btn" type="button">Подключение и трансляции</button><button id="openIncidents" class="btn secondary" type="button">Сбои камер</button><button id="camerasRefresh" class="btn secondary small" type="button">Обновить</button></div>
+        <section class="card" data-camera-pane="cameras"><div class="card-body">
+          <div class="fleet-toolbar"><div><h2>Список камер</h2><p id="monitorStatus" class="fleet-help">Состояние службы мониторинга ещё не получено.</p></div></div>
+          <details class="fleet-panel-note"><summary>Состояние служб</summary><div id="fleetServiceSummary" class="fleet-service-grid"></div></details><form id="camerasFilter"><div class="fleet-controls">
             <div><label for="cameraHealth">Состояние</label><select id="cameraHealth"><option value="all">Все состояния</option><option value="healthy">Работает</option><option value="offline">Сбой</option><option value="suspect">Проверяется сбой</option><option value="recovering">Проверяется восстановление</option><option value="unknown">Состояние неизвестно</option><option value="starting">Запуск / ожидание</option><option value="maintenance">Обслуживание</option><option value="disabled">Отключена в настройках</option><option value="unmonitored">Без мониторинга</option></select></div>
             <div><label for="cameraQuery">Камера или адрес</label><input id="cameraQuery" maxlength="100" placeholder="ID или часть адреса" autocomplete="off"></div>
             <div><label for="cameraPageSize">На странице</label><select id="cameraPageSize"><option value="20">20</option><option value="50">50</option><option value="100">100</option></select></div>
           </div><div class="filter-footer"><p class="fleet-help">Завершение обработки файла показывается отдельно от сбоя камеры. Отключённый мониторинг не подтверждает исправность.</p><button class="btn small" type="submit">Применить</button></div></form>
         </div></section>
-        <nav class="fleet-camera-nav actions" aria-label="Переход по экрану камер"><a href="#regionalMapHost">К карте</a><a href="#fleetCameraList">К камерам</a><a href="#cameraIncidentsSection">К сбоям</a></nav>
-        <section class="card"><div id="regionalMapHost" class="card-body"></div></section>
-        <section><div id="cameraListError" class="error-box fleet-error" role="alert" hidden></div><p id="fleetCameraSummary" class="muted small fleet-panel-note" aria-live="polite"></p><div id="fleetCameraList" class="camera-grid"></div><div id="cameraPager" class="fleet-pager"></div></section>
-        <section class="card" id="cameraIncidentsSection"><div class="card-head"><h2>Сбои и восстановление</h2></div><div class="card-body">
+        <section class="card" data-camera-pane="map"><div id="regionalMapHost" class="card-body"></div></section>
+        <section data-camera-pane="cameras"><div id="cameraListError" class="error-box fleet-error" role="alert" hidden></div><p id="fleetCameraSummary" class="muted small fleet-panel-note" aria-live="polite"></p><div id="fleetCameraList" class="camera-grid"></div><div id="cameraPager" class="fleet-pager"></div></section>
+        <section class="card" id="cameraIncidentsSection" data-camera-pane="incidents"><div class="card-head"><h2>Сбои и восстановление</h2></div><div class="card-body">
           <form id="incidentsFilter"><div class="fleet-controls">
             <div><label for="incidentCamera">Камера</label><select id="incidentCamera"><option value="">Все камеры</option></select></div>
             <div><label for="incidentStatus">Инциденты</label><select id="incidentStatus"><option value="all">Все</option><option value="open">Открытые</option><option value="closed">Закрытые</option></select></div>
@@ -85,9 +83,17 @@
           <p id="incidentUnreadSummary" class="muted small" aria-live="polite"></p><div id="incidentList" class="event-list"></div><div id="incidentPager" class="fleet-pager"></div>
         </div></section>
       </div>
+      <nav id="settingsNavigation" class="actions workspace-subnav" aria-label="Настройки" hidden>
+        <button class="btn secondary small" id="settingsCameras" type="button">Камеры</button>
+        <button class="btn secondary small" id="settingsAnalysis" type="button">Анализ и сроки</button>
+        <button class="btn secondary small" id="settingsNotifications" type="button">Оповещения</button>
+        <button class="btn secondary small" id="tab-team" type="button">Команда</button>
+        <button class="btn secondary small" id="tab-users" type="button">Пользователи</button>
+        <button class="btn secondary small" id="settingsSystem" type="button">Журнал действий</button>
+      </nav>
       <section id="usersView" hidden></section><div id="teamView" hidden></div>
       <div id="settingsView" class="settings-layout" hidden>
-        <section class="card full"><div class="card-head"><h2>Платформы уведомлений</h2><button id="reloadNotifications" class="btn secondary small" type="button">Загрузить сохранённое</button></div><div class="card-body">
+        <section class="card" data-settings-pane="notifications"><div class="card-head"><h2>Платформы уведомлений</h2><button id="reloadNotifications" class="btn secondary small" type="button">Загрузить сохранённое</button></div><div class="card-body">
           <div class="team-platform-link fleet-panel-note"><p class="fleet-help">Сотрудники, контакты и персональный выбор событий находятся в разделе «Команда».</p><button id="notificationsOpenTeam" class="btn secondary small" type="button">Открыть команду</button></div>
           <div class="team-platform-link fleet-panel-note"><p class="fleet-help">Уведомление о нарушении ставится в очередь после фиксации.</p><button id="notificationsOpenTiming" class="btn secondary small" type="button">Настроить время до фиксации</button></div>
           <p class="notice fleet-panel-note">Здесь включаются общие подключения для всей команды. Сохранение не отправляет тестовое сообщение. Секреты задаются в окружении сервера; в браузере они не вводятся.</p>
@@ -96,12 +102,12 @@
           <details id="legacyNotificationRoutes" class="legacy-routes" hidden><summary>Расширенные настройки: прежние ручные маршруты</summary><p class="notice team-legacy-notice">Для новых сотрудников используйте «Команду». При первом изменении команды прежние маршруты автоматически станут её записями, а этот редактор закроется.</p><form id="legacyNotificationForm"><div id="legacyNotificationChannels" class="channel-grid"></div><div class="filter-footer"><p class="fleet-help">Раздел сохраняет совместимость с ранее настроенными адресатами. Это отдельные правила доставки, пока команда ещё не сохранена.</p><button id="saveLegacyNotifications" class="btn secondary" type="submit" disabled>Сохранить ручные маршруты</button></div></form></details>
           <p id="teamManagedNotice" class="notice form-result" hidden>Получатели управляются в «Команде». Ручное редактирование маршрутов выключено, чтобы контакты не расходились.</p>
         </div></section>
-        <section class="card"><div class="card-head"><h2>Камеры и координаты</h2><button id="reloadCameraSettings" class="btn secondary small" type="button">Загрузить сохранённое</button></div><div class="card-body">
+        <section class="card" data-settings-pane="cameras"><div class="card-head"><h2>Камеры и координаты</h2><button id="reloadCameraSettings" class="btn secondary small" type="button">Загрузить сохранённое</button></div><div class="card-body">
           <p class="fleet-help fleet-panel-note">Камеры, зоны и события имеют устойчивые ID. История не удаляется при отключении камеры. Для потока указывается только имя локальной переменной окружения.</p>
           <form id="adminCameraFilter"><label for="adminCameraQuery">Найти камеру или адрес</label><input id="adminCameraQuery" maxlength="200" autocomplete="off"><div class="filter-footer"><button class="btn secondary small" type="submit">Найти</button><button id="newCamera" class="btn small" type="button" disabled>Добавить камеру</button></div></form>
           <div id="cameraSettingsError" class="error-box form-result" role="alert" hidden></div><div id="adminCameraList" class="admin-camera-list"></div><div id="adminCameraPager" class="fleet-pager"></div><div id="cameraEditor" class="camera-editor" hidden></div>
         </div></section>
-        <section class="card"><div class="card-head"><h2>Порог и сроки</h2></div><div class="card-body">
+        <section class="card" data-settings-pane="analysis"><div class="card-head"><h2>Порог и сроки</h2></div><div class="card-body">
           <p class="fleet-help fleet-panel-note">Результат сохранения покажет, каким обработчикам нужно обновить конфигурацию. Супервизор применяет такие изменения автоматически; при ручном запуске нужен перезапуск указанных камер.</p>
           <form id="processingForm"><div class="fleet-controls cols-2">
             <div><label for="settingThreshold">Порог остановки, с</label><input id="settingThreshold" type="number" min="1" max="86400" step="1" required aria-describedby="processingTiming"></div>
@@ -112,7 +118,7 @@
           </div><p id="processingTiming" class="fleet-help form-result" aria-live="polite">Фиксация происходит после порога остановки и срока на устранение.</p><div id="processingError" class="error-box form-result" role="alert" hidden></div><div class="filter-footer"><button id="saveProcessing" class="btn" type="submit" disabled>Сохранить параметры</button></div><p id="processingResult" class="success-box form-result" role="status" hidden></p></form>
           <div class="notice" style="margin-top:22px"><h3>Разделение доступа</h3><p class="fleet-help" style="margin-top:8px">Оператор ведёт журнал, ищет автомобили и смотрит аналитику. Сотрудник, оформляющий штрафы, проверяет и закрывает материалы. Администратор настраивает камеры, зоны, интервалы и получателей.</p></div>
         </div></section>
-        <details id="adminAudit" class="card full"><summary class="card-head"><strong>Журнал действий по событиям</strong></summary><div class="card-body">
+        <details id="adminAudit" class="card" data-settings-pane="system"><summary class="card-head"><strong>Журнал действий по событиям</strong></summary><div class="card-body">
           <button id="reloadAudit" class="btn secondary small" type="button">Обновить журнал</button>
           <p id="auditStatus" class="muted small" aria-live="polite"></p>
           <div class="table-wrap"><table><thead><tr><th>Время</th><th>Сотрудник</th><th>Действие</th><th>Запись</th><th>Примечание</th></tr></thead><tbody id="auditRows"></tbody></table></div>
@@ -129,7 +135,7 @@
   dialog.addEventListener('cancel', e => {e.preventDefault(); closeFleetDialog();});
   function closeFleetDialog(clearRoute = true) {
     if (clearRoute && F.incidentId && location.hash === '#/camera-incidents/' + F.incidentId) {
-      history.replaceState(null, '', location.pathname + location.search);
+      restoreWorkspaceRoute();
     }
     F.incidentId = null; F.pendingIncidentCamera = null;
     F.dialogSequence++; F.dialogController?.abort(); F.dialogController = null;
@@ -169,26 +175,48 @@
     }
     select.value = Array.from(select.options).some(option => option.value === choice) ? choice : '';
   }
-  function activate(view, keepIncidentRoute = false) {
-    if (!state.token || (['settings', 'team', 'users'].includes(view) && state.role !== 'admin')) return;
-    if (view !== 'settings') $('adminAudit').open = false;
+  const cameraViews = ['cameras', 'map', 'incidents'];
+  const settingsControls = {
+    cameras: 'settingsCameras', analysis: 'settingsAnalysis', notifications: 'settingsNotifications',
+    system: 'settingsSystem', team: 'tab-team', users: 'tab-users'
+  };
+  function activate(view, keepRoute = false, pane = 'cameras') {
+    const adminView = ['settings', 'team', 'users'].includes(view);
+    if (!state.token || (adminView && state.role !== 'admin')) return;
+    const cameraView = cameraViews.includes(view);
     window.TeamUI?.onLeave(); window.AccountsUI?.onLeave();
     if ($('cameraSourceUrl')) $('cameraSourceUrl').value = '';
-    stop(); cancelRequests(); closeCard(); closeFleetDialog(!keepIncidentRoute); closeZones();
-    F.view = view; $('journalArea').hidden = true; panel.hidden = false;
-    for (const item of ['cases', 'cameras', 'team', 'users', 'settings']) $(item + 'View').hidden = item !== view;
-    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === view));
+    stop(); cancelRequests(); closeCard(false); closeFleetDialog(false); closeZones();
+    F.view = cameraView ? 'cameras' : view;
+    $('journalArea').hidden = true; panel.hidden = view === 'home';
+    for (const item of ['cases', 'team', 'users', 'settings']) $(item + 'View').hidden = item !== view;
+    $('camerasView').hidden = !cameraView;
+    $('openPhoneCameras').hidden = view !== 'cameras';
+    $('openIncidents').hidden = view === 'incidents';
+    $('settingsNavigation').hidden = !adminView;
+    for (const section of panel.querySelectorAll('[data-camera-pane]')) section.hidden = section.dataset.cameraPane !== view;
+    for (const section of panel.querySelectorAll('[data-settings-pane]')) section.hidden = section.dataset.settingsPane !== pane;
+    for (const [name, id] of Object.entries(settingsControls)) {
+      $(id).setAttribute('aria-pressed', String(view === 'settings' ? name === pane : name === view));
+    }
+    const titles = {home: 'Главная', cases: 'Проверка событий', cameras: 'Камеры', map: 'Карта',
+      incidents: 'Сбои камер', team: 'Команда', users: 'Пользователи', settings: 'Настройки'};
+    $('pageTitle').textContent = titles[view]; $('pageDescription').textContent = '';
+    setWorkspace(view, keepRoute, view === 'settings' && pane !== 'cameras' ? pane : '');
+    if (!keepRoute) focusWorkspaceTitle();
     errorBox('requestError', ''); errorBox('fleetError', '');
-    const titles = {cases: 'Проверка событий', cameras: 'Камеры и карта', team: 'Команда', users: 'Пользователи системы', settings: 'Настройки системы'};
-    const descriptions = {cases: 'Актуальные материалы и отдельная история проверки каждого события. Объединение по точному подтверждённому ГРНЗ.', cameras: 'Доступность камер, адреса, время сбоя и восстановление. Состояние процесса не является измерением точности распознавания.', team: 'Контакты ответственных сотрудников и персональные правила уведомлений.', users: 'Личные учётные записи, роли и доступ сотрудников. Несколько пользователей каждой роли.', settings: 'Камеры, правила обработки и выбранные получатели. Доступно администратору.'};
-    $('pageTitle').textContent = titles[view]; $('pageDescription').textContent = descriptions[view];
+    if (view === 'home') {window.OperatorAssistant?.showHome(true); return;}
     for (const id of ['caseCamera', 'incidentCamera']) cameraOptions(id);
     if (view === 'cases') loadCases();
-    if (view === 'cameras') {ensureRegionMap(); F.regionMap?.invalidateSize(); loadCameras();}
+    if (cameraView) {
+      if (view === 'map') {ensureRegionMap(); F.regionMap?.invalidateSize();}
+      loadCameras();
+    }
     if (view === 'team') window.TeamUI?.onActivate();
     if (view === 'users') window.AccountsUI?.onActivate();
+    $('adminAudit').open = view === 'settings' && pane === 'system';
     if (view === 'settings' && !F.adminLoaded) return loadAdmin();
-    else if (view === 'settings' && F.notificationsStale) reloadNotificationSettings();
+    if (view === 'settings' && F.notificationsStale) return reloadNotificationSettings();
   }
   function onJournalSwitch(selected) {
     const resumed = F.view !== 'journal';
@@ -196,16 +224,16 @@
     $('adminAudit').open = false;
     if ($('cameraSourceUrl')) $('cameraSourceUrl').value = '';
     stop(); closeFleetDialog(); F.view = 'journal'; panel.hidden = true; $('journalArea').hidden = false;
-    for (const item of ['yellow', 'parking', 'cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + item).setAttribute('aria-selected', String(item === selected));
-    $('pageTitle').textContent = selected === 'yellow' ? 'Yellow Line Guard' : 'Smart Parking';
-    $('pageDescription').textContent = JOURNAL_DESCRIPTION;
+
+    $('pageTitle').textContent = selected === 'yellow' ? 'Журнал нарушений' : 'Парковки';
+    $('pageDescription').textContent = '';
     if (resumed) errorBox('requestError', '');
     return resumed;
   }
   function onLogin() {
     F.sessionVersion++;
     $('tab-users').hidden = state.role !== 'admin'; $('tab-settings').hidden = state.role !== 'admin'; $('tab-team').hidden = state.role !== 'admin'; $('roleSummary').textContent = ROLE_HELP[state.role] || '';
-    $('openPhoneCameras').textContent = state.role === 'inspector' ? 'Камеры смартфонов' : '+ Добавить камеру';
+    $('openPhoneCameras').textContent = state.role === 'inspector' ? 'Камеры смартфонов' : 'Подключение и трансляции';
     onJournalSwitch(state.module);
     for (const id of ['caseCamera', 'incidentCamera']) cameraOptions(id);
   }
@@ -549,23 +577,25 @@
     const card = node('article', null, 'fleet-camera'); card.dataset.cameraId = camera.id;
     const top = node('div', null, 'camera-head'); const kind = healthState(camera);
     top.append(node('h3', camera.id, 'camera-id'), badge(HEALTH[kind] || 'Состояние неизвестно', kind));
-    card.append(top, node('p', camera.address || 'Адрес не задан', 'camera-address'), node('p', healthReason(camera), 'fleet-help'));
+    card.append(top, node('p', camera.address || 'Адрес не задан', 'camera-address'));
+    const technical = node('details');
+    technical.append(node('summary', 'Состояние и сведения'), node('p', healthReason(camera), 'fleet-help'));
     const worker = camera.worker || {};
-    card.append(node('p', 'Обработчик: ' + (workerNames[worker.state] || 'состояние неизвестно') + '. Обновление: ' + formatDate(worker.updated_at) + '.', 'camera-preview-state'));
+    technical.append(node('p', 'Обработчик: ' + (workerNames[worker.state] || 'состояние неизвестно') + '. Обновление: ' + formatDate(worker.updated_at) + '.', 'camera-preview-state'));
     if (camera.phone_status && window.PhoneConsole) card.append(node('p', PhoneConsole.statusLabel(camera.phone_status), 'camera-preview-state'));
-    if (camera.health?.unhealthy_since) card.append(node('p', 'Нарушение работы наблюдается с: ' + formatDate(camera.health.unhealthy_since), 'camera-preview-state'));
-    card.append(node('p', camera.role === 'parking' ? 'Назначение: Smart Parking' : 'Назначение: Yellow Line Guard', 'camera-preview-state'));
+    if (camera.health?.unhealthy_since) technical.append(node('p', 'Нарушение работы наблюдается с: ' + formatDate(camera.health.unhealthy_since), 'camera-preview-state'));
+    technical.append(node('p', camera.role === 'parking' ? 'Назначение: Smart Parking' : 'Назначение: Yellow Line Guard', 'camera-preview-state'));
     const counts = camera.event_counts || {};
-    card.append(node('p', `Материалы: ${number(counts.confirmed_open)} подтверждённых неустранённых; ${number(counts.review_pending)} ждут сотрудника; ${number(counts.fixed)} машинных фиксаций за всё время.`, 'fleet-help'));
-    card.append(node('p', validCoordinate(camera) ? 'Координаты: ' + camera.latitude.toFixed(5) + ', ' + camera.longitude.toFixed(5) : 'Координаты не заданы. На карте эта камера не отображается.', 'camera-preview-state'));
+    technical.append(node('p', `Материалы: ${number(counts.confirmed_open)} подтверждённых неустранённых; ${number(counts.review_pending)} ждут сотрудника; ${number(counts.fixed)} машинных фиксаций за всё время.`, 'fleet-help'));
+    technical.append(node('p', validCoordinate(camera) ? 'Координаты: ' + camera.latitude.toFixed(5) + ', ' + camera.longitude.toFixed(5) : 'Координаты не заданы. На карте эта камера не отображается.', 'camera-preview-state'));
     const actions = node('div', null, 'actions');
     if (camera.phone) actions.append(button('Смотреть трансляцию', () => openPhoneCameras(camera.id)));
     actions.append(button('Кадр камеры', () => openCameraFrame(camera.id)), button('Журнал камеры', () => cameraJournal(camera)), button('Материалы', () => cameraCases(camera.id)));
-    if (validCoordinate(camera)) actions.append(button('На карте', () => {F.regionMap?.showCamera(camera.id); $('fleetMap')?.scrollIntoView({behavior: 'smooth', block: 'center'});}, 'btn secondary small'));
+    if (validCoordinate(camera)) actions.append(button('На карте', () => {activate('map'); focusMapCamera(camera.id);}, 'btn secondary small'));
     const incidents = button('История сбоев', () => showCameraIncidents(camera.id));
     actions.append(incidents);
     if (state.role === 'admin') {const zones = button('Настроить линии и зоны', () => openZones(camera.id)); zones.dataset.fleetEditZones = camera.id; actions.append(zones, button('Настроить камеру', () => openCameraSettings(camera.id)));}
-    card.append(actions); return card;
+    card.append(actions, technical); return card;
   }
   function cameraJournal(camera) {
     switchModule(camera.role === 'parking' ? 'parking' : 'yellow');
@@ -585,7 +615,7 @@
   }
   function cameraCases(cameraId) {activate('cases'); $('caseMode').value = 'current'; $('caseQuery').value = ''; $('caseFrom').value = ''; $('caseTo').value = ''; $('caseCamera').value = cameraId; caseModeChanged();}
   function showCameraIncidents(cameraId) {
-    if (dialog.open) closeFleetDialog();
+    activate('incidents');
     $('incidentCamera').value = cameraId;
     $('incidentStatus').value = 'all';
     $('incidentUnreadOnly').checked = false;
@@ -610,14 +640,14 @@
     card.append(dl); const open = button('Подробнее и уведомления', () => openIncident(item.id)); open.dataset.openIncident = item.id; card.append(open); return card;
   }
   function openIncidentRoute(id) {
-    if (F.view !== 'cameras') activate('cameras', true);
+    activate('incidents', true);
     openIncident(id, true);
   }
   async function openIncident(id, keepRoute = false) {
     closeFleetDialog(!keepRoute);
     closeCard(); closeZones();
     F.incidentId = id;
-    if (!keepRoute) history.replaceState(null, '', '#/camera-incidents/' + id);
+    if (!keepRoute) writeWorkspaceHash('#/camera-incidents/' + id);
     const controller = new AbortController(); F.dialogController = controller; const sequence = F.dialogSequence;
     dialogTitle.textContent = 'Сбой камеры №' + id; dialogBody.append(node('p', 'Загрузка…', 'muted')); dialog.showModal();
     try {
@@ -1043,15 +1073,35 @@
     const error = node('p', null, 'error-box form-result'); error.id = 'cameraEditError'; error.hidden = true; error.setAttribute('role', 'alert');
     const result = node('p', null, 'success-box form-result'); result.id = 'cameraEditResult'; result.hidden = true; result.setAttribute('role', 'status');
     const actions = node('div', null, 'actions'); const save = button('Сохранить камеру', null, 'btn'); save.type = 'submit'; save.id = 'saveCameraMetadata'; actions.append(save);
-    if (existing) {actions.append(button('Настроить линии и зоны', () => openZones(cameraId))); const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);}
+    if (existing) {const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);}
     form.append(help, error, actions, result); box.append(form); form.addEventListener('submit', saveCamera);
-    if (existing) {
-      renderSourceForm(box, cameraId);
-      if (camera.role === 'yellow_line') renderCameraYellowPolicy(box, cameraId);
-    }
+    if (existing) mountCameraEditorSections(box, form, cameraId, camera.role);
     else {const hint = node('p', 'Сначала сохраните камеру. Затем укажите адрес видеопотока, включите мониторинг и настройте зоны на её кадре.', 'notice form-result'); hint.id = 'newCameraHint'; box.append(hint);}
     restoreCameraDraft(draft);
     return true;
+  }
+  function mountCameraEditorSections(box, form, cameraId, role) {
+    const nav = node('div', null, 'actions workspace-subnav');
+    nav.setAttribute('aria-label', 'Раздел настройки камеры');
+    const source = node('section'), analysis = node('section');
+    const panes = {overview: form, source};
+    if (role === 'yellow_line') panes.analysis = analysis;
+    const labels = {overview: 'Камера', source: 'Подключение', analysis: 'Пороги ИИ'};
+    const openPane = name => {
+      for (const [key, pane] of Object.entries(panes)) pane.hidden = key !== name;
+      for (const control of nav.children) control.setAttribute('aria-pressed', String(control.dataset.cameraEditorPane === name));
+      if (name !== 'source' && $('cameraSourceUrl')) $('cameraSourceUrl').value = '';
+    };
+    for (const name of Object.keys(panes)) {
+      const control = button(labels[name], () => openPane(name));
+      control.dataset.cameraEditorPane = name;
+      nav.append(control);
+    }
+    nav.append(button('Линии и зоны', () => openZones(cameraId)));
+    form.before(nav); box.append(source, analysis);
+    renderSourceForm(source, cameraId);
+    if (panes.analysis) renderCameraYellowPolicy(analysis, cameraId);
+    openPane('overview');
   }
   async function renderCameraYellowPolicy(box, cameraId) {
     const version = F.editorVersion;
@@ -1195,10 +1245,12 @@
       $('cameraEditor').querySelector('h3').textContent = 'Камера · ' + cameraId;
       if (!$('deleteCamera')) {
         const actions = $('cameraMetadataForm').querySelector('.actions');
-        actions.append(button('Настроить линии и зоны', () => openZones(cameraId)));
         const remove = button('Удалить камеру', () => confirmDeleteCamera(cameraId), 'btn danger'); remove.id = 'deleteCamera'; actions.append(remove);
       }
-      if (!$('cameraSourceForm') && !$('phoneCameraSource')) {$('newCameraHint')?.remove(); renderSourceForm($('cameraEditor'), cameraId);}
+      if (!existingId) {
+        $('newCameraHint')?.remove();
+        mountCameraEditorSections($('cameraEditor'), $('cameraMetadataForm'), cameraId, camera.role);
+      }
       captureCameraDraft();
       $('cameraEditResult').textContent = 'Камера ' + cameraId + ' сохранена. ' + restartAdvice(result); $('cameraEditResult').hidden = false;
     } catch (problem) {if (actionValid(action) && editorVersion === F.editorVersion && problem.name !== 'AbortError') errorBox('cameraEditError', errorText(problem) + ' Черновик остаётся на экране; при конфликте загрузите сохранённую конфигурацию.');}
@@ -1237,17 +1289,16 @@
     finally {F.actions.delete(action.controller); unlock('processingError');}
   }
   function bind() {
+    for (const view of ['team', 'users']) $('tab-' + view).addEventListener('click', () => activate(view));
+    for (const pane of ['cameras', 'analysis', 'notifications', 'system']) {
+      $(settingsControls[pane]).addEventListener('click', () => activate('settings', false, pane));
+    }
     $('caseScope').textContent += ' Время браузера: ' + Intl.DateTimeFormat().resolvedOptions().timeZone + '.';
     $('casesFilter').addEventListener('submit', event => {event.preventDefault(); applyCaseFilters();});
     $('caseMode').addEventListener('change', caseModeChanged);
     $('casesRefresh').addEventListener('click', loadCases);
     $('camerasFilter').addEventListener('submit', event => {event.preventDefault(); applyCameraFilters();});
-    document.querySelector('.fleet-camera-nav').addEventListener('click', event => {
-      const link = event.target.closest('a');
-      if (!link) return;
-      event.preventDefault();
-      $(link.getAttribute('href').slice(1))?.scrollIntoView({behavior: 'smooth', block: 'start'});
-    });
+    $('openIncidents').addEventListener('click', () => activate('incidents'));
     $('incidentsFilter').addEventListener('submit', event => {event.preventDefault(); applyIncidentFilters();});
     $('adminAudit').addEventListener('toggle', () => {if ($('adminAudit').open) loadAudit();});
     $('reloadAudit').addEventListener('click', () => loadAudit());
@@ -1258,7 +1309,7 @@
     $('notificationForm').addEventListener('submit', saveNotificationSettings);
     $('legacyNotificationForm').addEventListener('submit', event => saveNotificationSettings(event, true));
     $('notificationsOpenTeam').addEventListener('click', () => activate('team'));
-    $('notificationsOpenTiming').addEventListener('click', () => $('settingThreshold').focus());
+    $('notificationsOpenTiming').addEventListener('click', async () => {await activate('settings', false, 'analysis'); $('settingThreshold').focus();});
     for (const id of ['settingThreshold', 'settingCure']) $(id).addEventListener('input', renderProcessingTiming);
     $('processingForm').addEventListener('submit', saveProcessing);
     $('reloadNotifications').addEventListener('click', reloadNotificationSettings);
@@ -1268,8 +1319,8 @@
       try {await fetchCameraSettings(ctx);} catch (problem) {failure(ctx, 'cameraSettingsError', problem);}
     });
     // Monitoring policy is separate from per-camera enable/maintenance flags.
-    const form = $('processingForm'); const monitor = node('section', null, 'action-panel');
-    monitor.append(node('h3', 'Контроль сбоев камер'));
+    const form = $('processingForm'); const monitor = node('details', null, 'action-panel');
+    monitor.append(node('summary', 'Контроль сбоев камер'));
     checkbox(monitor, 'Служба мониторинга включена в конфигурации', 'settingMonitoring', false);
     const fields = node('div', null, 'fleet-controls cols-2');
     field(fields, 'Кадр устарел через, с', 'settingStale', {type: 'number', min: 1, step: 1, required: true});
@@ -1279,7 +1330,9 @@
     monitor.append(fields, node('p', 'Эти интервалы подавляют кратковременные сбои и определяют момент уведомления. Сохранение флага не запускает службу на сервере.', 'fleet-help'));
     form.insertBefore(monitor, $('processingError'));
   }
-  for (const view of ['cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
+  build();
+  for (const view of ['home', 'cases', 'cameras', 'map', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
+  function focusMapCamera(id) {if (!F.regionMap?.showCamera(id)) F.pendingIncidentCamera = id;}
   window.addEventListener('beforeunload', () => {stop(); closeFleetDialog(false); F.regionMap?.destroy();});
   window.FleetUI = {active: () => F.view !== 'journal', open: activate, openIncidentRoute, openPhoneCameras, openCameraSettings,
     prepareCameraDeletion: async (id, inactiveOnly = null) => {
@@ -1287,8 +1340,6 @@
       await openCameraSettings(id);
       if (F.view === 'settings' && F.editedCamera === id) confirmDeleteCamera(id, inactiveOnly);
     },
-    focusMapCamera: id => {if (!F.regionMap?.showCamera(id)) F.pendingIncidentCamera = id;},
-    closeIncident: () => {if (F.incidentId) closeFleetDialog();},
+    focusMapCamera, closeIncident: clearRoute => {if (F.incidentId) closeFleetDialog(clearRoute);},
     invalidateNotifications: () => {F.notificationsStale = true;}, onLogin, onLogout, onJournalSwitch, renderReviewActions, renderServices};
-  build();
 })();

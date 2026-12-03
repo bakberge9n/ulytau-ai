@@ -85,6 +85,8 @@ def run(chromium: str | None, screenshots: Path | None):
                     expect(page.locator("#loginError")).to_be_visible()
                     page.locator("#password").fill("browser-test-password")
                     page.locator("#loginButton").click()
+                    expect(page.locator("#operatorOverview .overview-metrics button").first).to_be_visible()
+                    page.locator("#tab-yellow").click()
                     expect(page.locator('#journalCard[data-state="empty"]')).to_be_visible()
                     page.wait_for_timeout(5500)  # One full polling interval must stay empty.
                     expect(page.locator("#journalBody tr[data-record-id]")).to_have_count(0)
@@ -199,7 +201,7 @@ def run(chromium: str | None, screenshots: Path | None):
                     expect(page.locator("#cameraFilter")).to_be_disabled()
                     expect(page.locator("#settingsSummary dd")).to_have_text("Недоступны")
                     page.locator("#tab-parking").click()
-                    expect(page.locator("#pageTitle")).to_have_text("Smart Parking")
+                    expect(page.locator("#pageTitle")).to_have_text("Парковки")
                     expect(page.locator("#cameraList")).to_contain_text("Конфигурация недоступна")
                     expect(page.locator("#cameraCount")).to_have_text("—")
                     expect(page.locator("#cameraFilter")).to_be_disabled()

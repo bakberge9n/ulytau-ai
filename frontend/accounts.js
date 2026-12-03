@@ -254,18 +254,8 @@
   function onLogin() {
     A.session++; updateIdentity(); const workspace = $('roleWorkspace'); workspace.replaceChildren();
     $('tab-users').hidden = state.role !== 'admin';
-    const intro = node('div'); intro.append(node('div', 'Моё рабочее место', 'eyebrow'), node('h2', ROLES[state.role] || 'Пользователь'), node('p', DUTIES[state.role] || '')); workspace.append(intro);
-    const links = node('div', null, 'workspace-links');
-    const journal = () => switchModule('yellow');
-    const choices = state.role === 'admin' ? [['Камеры и карта', () => window.FleetUI?.open('cameras')], ['Пользователи', () => window.FleetUI?.open('users')], ['Контакты команды', () => window.FleetUI?.open('team')], ['Правила и зоны', () => window.FleetUI?.open('settings')]]
-      : state.role === 'inspector' ? [['Проверить карточки', () => window.FleetUI?.open('cases')], ['Камеры и карта', () => window.FleetUI?.open('cameras')], ['Журнал событий', journal]]
-      : [['Журнал и события', journal], ['Найти автомобиль', () => {journal(); $('plateFilter').focus();}], ['Аналитика', () => {journal(); $('stats').scrollIntoView({behavior: 'smooth', block: 'center'});}], ['Камеры и карта', () => window.FleetUI?.open('cameras')]];
-    for (const [label, handler] of choices) links.append(button(label, handler)); workspace.append(links);
-    if (!recordRoute()) {
-      if (state.role === 'admin') window.FleetUI?.open('cameras');
-      else if (state.role === 'inspector') window.FleetUI?.open('cases');
-      else journal();
-    }
+    const intro = node('div'); intro.append(node('h2', ROLES[state.role] || 'Пользователь'), node('p', DUTIES[state.role] || ''));
+    workspace.append(intro);
   }
   function onActivate() {if (state.role !== 'admin') return; A.active = true; if (!$('accountsList')) build(); loadDirectory();}
   function onLeave() {

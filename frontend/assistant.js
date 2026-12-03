@@ -43,12 +43,12 @@
   ];
   const sections = {
     cameras: ['Камеры', 'tab-cameras', 'fleetCameraList'],
-    map: ['Карта', 'tab-cameras', 'regionalMapHost'],
+    map: ['Карта', 'tab-map', 'regionalMapHost'],
     violations: ['Журнал нарушений', 'tab-yellow', 'journalCard'],
     vehicle_search: ['Поиск по номеру', 'tab-yellow', 'plateFilter'],
     reviews: ['Проверка событий', 'tab-cases', 'casesFilter'],
     incidents: ['Сбои камер', 'tab-cameras', 'cameraIncidentsSection'],
-    reports: ['Экспорт отчётов', 'tab-yellow', 'exportPdf'],
+    reports: ['Экспорт отчётов', 'tab-reports', 'exportPdf'],
     timing: ['Время до фиксации', 'tab-settings', 'notificationsOpenTiming'],
     add_camera: ['Управление камерами', 'tab-settings', 'newCamera'],
     streams: ['Открыть трансляции', 'tab-cameras', 'openPhoneCameras'],
@@ -78,9 +78,8 @@
   function go(section, {cameraId = '', cameraState = '', reviewMode = '', streamIds = null, plate = '', inactiveOnly = null} = {}) {
     const destination = sections[section];
     if (!destination || $(destination[1]).hidden) return;
-    setOpen(false);
-    hideOverview();
-    $(destination[1]).click();
+    if (section === 'incidents') window.FleetUI?.open('incidents');
+    else $(destination[1]).click();
     if (section === 'map' && cameraId) window.FleetUI?.focusMapCamera(cameraId);
     if ((section === 'cameras' || section === 'zones') && (cameraId || cameraState)) {
       $('cameraQuery').value = cameraId;
@@ -116,43 +115,27 @@
     openCard(id);
   }
 
-  const overviewToggle = action('Обзор', openOverview);
-  overviewToggle.setAttribute('aria-expanded', 'false');
-  overviewToggle.setAttribute('aria-controls', 'operatorOverview');
-  toggle.before(overviewToggle);
-  const overview = node('section', null, 'card assistant-panel');
+  const overview = node('section', null, 'card workspace-overview');
   overview.id = 'operatorOverview';
   overview.hidden = true;
   overview.setAttribute('aria-labelledby', 'overviewTitle');
   const overviewHeader = node('div', null, 'card-head');
-  const overviewTitle = node('h2', 'Рабочее место оператора');
+  const overviewTitle = node('h2', 'Камеры и события');
   overviewTitle.id = 'overviewTitle';
   const overviewControls = node('div', null, 'actions');
-  const overviewClose = action('Закрыть', () => {hideOverview(); overviewToggle.focus();});
-  overviewControls.append(action('Обновить', loadOverview), overviewClose);
+  overviewControls.append(action('Обновить', loadOverview));
   overviewHeader.append(overviewTitle, overviewControls);
   const overviewBody = node('div', null, 'card-body assistant-body');
   overviewBody.setAttribute('aria-live', 'polite');
   overview.append(overviewHeader, overviewBody);
-  panel.before(overview);
+  $('roleWorkspace').after(overview);
 
-  function openOverview() {
-    if (!overview.hidden) {
-      hideOverview();
-      return;
-    }
-    setOpen(false);
-    overview.hidden = false;
-    overviewToggle.setAttribute('aria-expanded', 'true');
-    loadOverview();
-  }
-
-  function hideOverview() {
+  function showHome(open) {
     overviewRequest?.abort();
     overviewRequest = null;
-    overview.hidden = true;
-    overviewToggle.setAttribute('aria-expanded', 'false');
-    overviewBody.replaceChildren();
+    overview.hidden = !open;
+    if (open) loadOverview();
+    else overviewBody.replaceChildren();
   }
 
   async function loadOverview() {
@@ -165,7 +148,7 @@
       if (overviewRequest !== controller) return;
       const metrics = node('div', null, 'overview-metrics');
       const links = [
-        ['Камер в системе', data.cameras, 'cameras'], ['Работают', data.online, 'cameras'],
+        ['Камер в системе', data.cameras, 'cameras'], ['Работают', data.online, 'cameras', {cameraState: 'healthy'}],
         ['Нет связи', data.offline, 'cameras', {cameraState: 'offline'}],
         ['Отключены в настройках', data.disabled, 'cameras', {cameraState: 'disabled'}],
         ['Анализируют видео', data.analyzing, 'cameras'],
@@ -173,18 +156,17 @@
         ['Ожидают проверки', data.pending, 'reviews', {reviewMode: 'pending'}]
       ];
       for (const [label, value, target, filters] of links) {
-        metrics.append(action(`${value} · ${label}`, () => go(target, filters)));
+        const metric = action('', () => go(target, filters));
+        metric.append(node('strong', String(value)), node('span', label));
+        metrics.append(metric);
       }
-      const shortcuts = node('div', null, 'actions');
-      for (const [label, target] of [['Карта', 'map'], ['Нарушения', 'violations'], ['Отчёты', 'reports']]) {
-        shortcuts.append(action(label, () => go(target)));
-      }
-      overviewBody.replaceChildren(metrics, shortcuts, node('h3', 'Последние события'));
+      const latest = node('div', null, 'overview-latest');
+      overviewBody.replaceChildren(metrics, node('h3', 'Последние события'), latest);
       for (const event of data.latest) {
-        overviewBody.append(action(`№${event.id} · ${statuses[event.status] || 'Статус неизвестен'} · ${event.camera_id || 'Камера неизвестна'}`,
+        latest.append(action(`№${event.id} · ${statuses[event.status] || 'Статус неизвестен'} · ${event.address || event.camera_id || 'Камера неизвестна'}`,
           () => openEvent(event.id)));
       }
-      if (!data.latest.length) overviewBody.append(node('p', 'В журнале пока нет событий.', 'muted small'));
+      if (!data.latest.length) latest.append(node('p', 'В журнале пока нет событий.', 'muted small'));
     } catch (error) {
       if (overviewRequest === controller && error.name !== 'AbortError') {
         overviewBody.replaceChildren(node('p', error.message, 'error-box'));
@@ -353,7 +335,6 @@
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     if (!open) return;
-    hideOverview();
     $('assistantQuestion').focus();
     if (availability) return;
     const controller = new AbortController();
@@ -412,13 +393,12 @@
     $('assistantStatus').textContent = '';
     showError('');
   }
-  window.OperatorAssistant = {reset() {
+  window.OperatorAssistant = {showHome, reset() {
     window.AssistantTelegram.reset();
     clearDialogue();
     availability?.abort();
     availability = null;
     setOpen(false);
-    hideOverview();
     $('assistantModelOption').hidden = true;
   }};
 })();

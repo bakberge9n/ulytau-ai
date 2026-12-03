@@ -148,7 +148,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                         expect(page.locator("#userLabel")).to_contain_text(name)
 
                     def users():
-                        page.locator("#tab-users").click(); expect(page.locator("#accountsAdd")).to_be_enabled()
+                        page.locator("#tab-settings").click(); page.locator("#tab-users").click(); expect(page.locator("#accountsAdd")).to_be_enabled()
 
                     def edit(name):
                         page.locator(f'[data-edit-account="{name}"]').click(); expect(page.locator("#accountUsername")).to_have_value(name)
@@ -177,7 +177,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                         assert abs(metrics["png_height"] - metrics["height"]) <= 2, metrics
                         (screenshots / (Path(name).stem + ".layout.json")).write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
-                    for name, view in (("dispatch_a", "journalArea"), ("reviewer_a", "casesView"), ("supervisor_b", "camerasView")):
+                    for name, view in (("dispatch_a", "operatorOverview"), ("reviewer_a", "casesView"), ("supervisor_b", "operatorOverview")):
                         login(name); expect(page.locator("#" + view)).to_be_visible()
                         if name == "reviewer_a":
                             expect(page.locator("#caseMode")).to_have_value("current")
@@ -185,6 +185,8 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                         if name != "supervisor_b":
                             for tab in ("users", "team", "settings"): expect(page.locator("#tab-" + tab)).to_be_hidden()
                         page.locator("#tab-cameras").click(); expect(page.locator("#camerasView")).to_be_visible()
+                        expect(page.locator("#regionalMapHost")).to_be_hidden()
+                        page.locator("#tab-map").click()
                         expect(page.locator("#regionalMapHost")).to_be_visible()
                         page.locator("#logoutButton").click(); no_secrets_in_app()
                     checks.append("role_specific_default_workspaces_personal_identity_all_role_cameras_and_map")
@@ -192,8 +194,8 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     # Invalid or unsupported fragments must not suppress a role's
                     # landing page; a supported numeric link keeps its priority.
                     for fragment, name, view in (("#/cases/123", "reviewer_a", "casesView"),
-                            ("#/violations/not-a-number", "supervisor_b", "camerasView"),
-                            ("#/parkings/99999999999999999999", "supervisor_b", "camerasView")):
+                            ("#/violations/not-a-number", "supervisor_b", "operatorOverview"),
+                            ("#/parkings/99999999999999999999", "supervisor_b", "operatorOverview")):
                         page.evaluate("fragment => history.replaceState(null, '', location.pathname + fragment)", fragment)
                         login(name); expect(page.locator("#" + view)).to_be_visible()
                         expect(page.locator("#recordDialog")).not_to_be_visible(); page.locator("#logoutButton").click()
@@ -228,9 +230,10 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                         if not held_settings:
                             held_settings.append((route, route.fetch()))
                         else: route.continue_()
+                    login("dispatch_a")
                     page.route("**/api/settings", delayed_settings)
-                    page.locator("#username").fill("dispatch_a"); page.locator("#password").fill(passwords["dispatch_a"])
-                    page.locator("#loginButton").click(); expect(page.locator("#dashboard")).to_be_visible()
+                    with page.expect_request("**/api/settings"):
+                        page.evaluate("() => { void loadSettings().catch(() => {}); }")
                     page.locator("#logoutButton").click(); login("reviewer_a"); assert len(held_settings) == 1
                     held_settings[0][0].fulfill(response=held_settings[0][1])
                     page.wait_for_timeout(50)
@@ -305,7 +308,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator("#accountOwnRepeat").fill("synthetic-new-own-password"); page.locator("#accountProfileSave").click()
                     expect(page.locator("#loginScreen")).to_be_visible(); expect(page.locator("#loginError")).to_contain_text("Пароль изменён"); no_secrets_in_app()
                     rejected(401, "/api/me", tokens["dispatch_b"])
-                    login("dispatch_b", "synthetic-new-own-password"); expect(page.locator("#journalArea")).to_be_visible()
+                    login("dispatch_b", "synthetic-new-own-password"); expect(page.locator("#operatorOverview")).to_be_visible()
                     page.locator("#profileButton").click(); expect(page.locator("#accountProfileSave")).to_be_enabled()
                     page.locator("#accountOwnPassword").fill("synthetic-profile-clear-password"); page.locator("#accountProfileClose").click()
                     expect(page.locator("#accountProfileDialog")).not_to_be_visible(); no_secrets_in_app()

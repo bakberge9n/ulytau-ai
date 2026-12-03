@@ -199,7 +199,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     for role in ("operator", "inspector"):
                         login(role); expect(page.locator("#tab-team")).to_be_hidden(); assert "person01@example.invalid" not in page.content()
                         page.locator("#logoutButton").click()
-                    login("admin"); page.locator("#tab-team").click()
+                    login("admin"); page.locator("#tab-settings").click(); page.locator("#tab-team").click()
                     expect(page.locator("#teamRefresh")).to_be_enabled()
                     expect(page.locator("#teamList [data-team-member]")).to_have_count(12)
                     page.locator('[data-team-page="next"]').click(); expect(page.locator("#teamList [data-team-member]")).to_have_count(2)
@@ -264,7 +264,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator("#teamName").fill("Локальный черновик техника")
                     filter_team("person02"); page.locator(f'[data-team-edit="{members[1]["id"]}"]').click()
                     page.locator("#teamName").fill("Другой локальный черновик")
-                    page.locator("#tab-yellow").click(); page.locator("#tab-team").click(); expect(page.locator("#teamRefresh")).to_be_enabled()
+                    page.locator("#tab-yellow").click(); page.locator("#tab-settings").click(); page.locator("#tab-team").click(); expect(page.locator("#teamRefresh")).to_be_enabled()
                     expect(page.locator("#teamName")).to_have_value("Другой локальный черновик")
                     filter_team("synthetic-person"); page.locator(f'[data-team-edit="{primary_id}"]').click()
                     expect(page.locator("#teamName")).to_have_value("Локальный черновик техника")
@@ -317,7 +317,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     with page.expect_request(lambda request: request.url.endswith("/api/admin/team/" + primary_id) and request.method == "PUT"):
                         page.locator("#teamSave").click()
                     expect(page.locator("#teamSave")).to_be_disabled()
-                    page.locator("#tab-yellow").click(); page.locator("#tab-team").click()
+                    page.locator("#tab-yellow").click(); page.locator("#tab-settings").click(); page.locator("#tab-team").click()
                     expect(page.locator("#teamNotice")).to_contain_text("Изменения могли сохраниться")
                     expect(page.locator("#teamSave")).to_be_disabled()
                     for pending in held:
@@ -331,7 +331,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     directory, _ = api("/api/admin/team", admin); assert not any(item["id"] == primary_id for item in directory["members"])
                     checks.append("duplicate_contact_validation_interrupted_save_outcome_and_explicit_delete_confirmation")
 
-                    page.locator("#tab-settings").click(); expect(page.locator("#saveNotifications")).to_be_enabled()
+                    page.locator("#settingsNotifications").click(); expect(page.locator("#saveNotifications")).to_be_enabled()
                     expect(page.locator("#legacyNotificationRoutes")).to_be_hidden()
                     expect(page.locator("#legacyNotificationChannels input")).to_have_count(0)
                     expect(page.locator("#teamManagedNotice")).to_be_visible()

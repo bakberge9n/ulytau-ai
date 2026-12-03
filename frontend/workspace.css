@@ -1,0 +1,126 @@
+/* Workspace navigation and progressive disclosure. */
+.workspace-nav {
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 18px;
+}
+.workspace-nav .tab {
+  flex: 0 0 auto;
+  min-height: 40px;
+  white-space: nowrap;
+}
+.workspace-subnav {
+  margin-bottom: 14px;
+}
+.workspace-subnav button[aria-pressed="true"] {
+  border-color: var(--teal);
+  background: #23413f;
+  color: #e8fffa;
+}
+.page-intro {
+  margin-bottom: 15px;
+  align-items: end;
+}
+.page-intro .eyebrow, #roleSummary, #pageDescription:empty {
+  display: none;
+}
+.page-intro h1 {
+  margin: 0;
+}
+#pageTitle:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 4px;
+}
+#dashboard:not([data-workspace="home"]) #roleWorkspace,
+#dashboard:not([data-workspace="yellow"]):not([data-workspace="parking"]):not([data-workspace="reports"]) .page-intro .statusline {
+  display: none;
+}
+#roleWorkspace {
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+#journalArea > .card {
+  margin-bottom: 12px;
+}
+#journalAnalytics .stats {
+  margin: 0 0 12px;
+}
+#journalAnalytics #hourlyCard {
+  margin-top: 12px;
+}
+#dashboard[data-workspace="reports"] #journalArea > .content-grid {
+  display: none;
+}
+#settingsView {
+  grid-template-columns: minmax(0, 1fr);
+}
+#settingsView [data-settings-pane] {
+  min-width: 0;
+}
+#camerasView [data-camera-pane="map"] {
+  min-width: 0;
+}
+.fleet-camera > details {
+  color: var(--muted);
+  font-size: .875rem;
+}
+.fleet-camera > details > summary {
+  min-height: 36px;
+  align-content: center;
+}
+#zoneDialog .zone-controls > details {
+  display: block;
+}
+#zoneDialog .coordinate-fields {
+  margin: 8px 0;
+}
+.overview-metrics button {
+  min-height: 72px;
+  white-space: normal;
+  display: grid;
+  place-content: center start;
+  justify-items: start;
+  gap: 3px;
+}
+.overview-metrics strong {
+  font-size: 1.45rem;
+  line-height: 1.15;
+  color: var(--teal);
+}
+.workspace-overview .overview-latest {
+  display: grid;
+  gap: 8px;
+  justify-items: stretch;
+}
+.workspace-overview .overview-latest button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .workspace-nav .tab, .workspace-subnav .btn {
+    min-height: 44px;
+  }
+  .page-intro {
+    align-items: start;
+  }
+}
+@media (max-width: 540px) {
+  .workspace-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .workspace-nav .tab {
+    padding-inline: 6px;
+    white-space: normal;
+    text-align: left;
+  }
+  .shell :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  #assistantPanel {
+    inset-block-end: max(8px, env(safe-area-inset-bottom));
+  }
+}

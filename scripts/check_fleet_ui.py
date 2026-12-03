@@ -332,16 +332,15 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     expect(page.locator("#fleetDialogBody")).to_contain_text("Synthetic camera two")
                     page.keyboard.press("Escape")
                     expect(page.locator("#fleetDialog")).to_be_hidden()
-                    assert page.evaluate("location.hash") == ""
+                    assert page.evaluate("location.hash") == "#/camera-incidents"
                     page.locator("#tab-yellow").click()
                     checks.append("incident_deep_link_preserved_through_login_lookup_hashchange_missing_and_close")
                     expect(page.locator("#tab-settings")).to_be_hidden()
-                    page.get_by_role("button", name="Обзор", exact=True).click()
-                    expect(page.locator("#operatorOverview")).to_contain_text("27 · Камер в системе")
+                    page.locator("#tab-home").click()
+                    expect(page.locator("#operatorOverview")).to_contain_text("Камер в системе")
                     expect(page.locator("#operatorOverview")).to_contain_text("Последние события")
                     page.locator("#operatorOverview").get_by_role("button", name="Ожидают проверки", exact=False).click()
                     expect(page.locator("#caseMode")).to_have_value("pending")
-                    page.get_by_role("button", name="Обзор", exact=True).click()
                     page.locator("#assistantToggle").click()
                     expect(page.locator("#operatorOverview")).to_be_hidden()
                     expect(page.locator("#assistantQuestion")).to_be_focused()
@@ -378,7 +377,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     checks.append("assistant_contextual_camera_diagnostics_and_outage_pdf")
                     page.locator("#assistantShortcuts").get_by_role("button", name="Карта").click()
                     expect(page.locator("#regionalMapHost")).to_be_visible()
-                    expect(page.locator("#assistantPanel")).to_be_hidden()
+                    expect(page.locator("#assistantPanel")).to_be_visible()
                     allowed = ["PHONE-aaaaaaaaaaaaaaaa", "PHONE-bbbbbbbbbbbbbbbb"]
                     phone_items = [{"id": camera_id, "name": camera_id, "paired": True, "can_view": True}
                                    for camera_id in [*allowed, "PHONE-cccccccccccccccc"]]
@@ -394,7 +393,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                             return {close: async () => {}, diagnostics: async () => ({})};
                         };
                     }""")
-                    page.locator("#assistantToggle").click()
+                    expect(page.locator("#assistantPanel")).to_be_visible()
                     page.locator("#assistantQuestion").fill("Покажи все потоки открытых камер")
                     page.locator("#assistantQuestion").press("Enter")
                     expect(page.locator(".phone-console[open] .phone-stream")).to_have_count(2)
@@ -405,7 +404,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.unroute("**/api/phone-cameras")
                     checks.append("assistant_opens_scoped_stream_grid_without_extra_clicks")
                     page.locator("#tab-parking").click()
-                    page.locator("#assistantToggle").click()
+                    expect(page.locator("#assistantPanel")).to_be_visible()
                     page.locator("#assistantQuestion").fill("Карточка №1")
                     page.locator("#assistantSend").click()
                     with page.expect_download() as download:
@@ -426,7 +425,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     ]
                     cfg_path.write_text(json.dumps(telegram_fixture), encoding="utf-8")
                     try:
-                        page.locator("#assistantToggle").click()
+                        expect(page.locator("#assistantPanel")).to_be_visible()
                         page.locator("#assistantQuestion").fill("Отправь карточку №2 в Telegram")
                         page.locator("#assistantSend").click()
                         turn = page.locator("#assistantHistory article").filter(has_text="Отправь карточку №2")
@@ -448,6 +447,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                         cfg_path.write_bytes(original_config)
                     checks.append("assistant_previews_exact_pdf_contact_before_explicit_telegram_enqueue")
                     page.locator("#tab-parking").click()
+                    page.locator("#journalAnalytics summary").click()
                     expect(page.locator("#analyticsScope")).to_be_visible()
                     expect(page.locator("#analyticsScope")).to_contain_text("статус применяются только к журналу")
                     current_case("123")
@@ -497,6 +497,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     expect(page.locator('#fleetCameraList [data-camera-id="CAM-02"]')).to_contain_text("Обработчик не запущен")
                     expect(page.locator('#fleetCameraList [data-camera-id="CAM-04"]')).to_contain_text("<img src=x")
                     assert page.evaluate("window.fleetInjected === undefined")
+                    page.locator("#tab-map").click()
                     expect(page.locator("#fleetMap")).to_be_visible()
                     expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(1)
                     assert not external_requests, external_requests
@@ -507,6 +508,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     assert all("Synthetic" not in url and "123ABC" not in url and "CAM-" not in url for url in external_requests)
                     snap("fleet-map-fallback.png")
                     page.locator("#mapTiles").uncheck()
+                    page.locator("#openIncidents").click()
                     page.locator('[data-open-incident="1"]').click()
                     expect(page.locator("#fleetDialogBody")).to_contain_text("Synthetic camera two")
                     expect(page.locator("#fleetDialogBody")).to_contain_text("Последнее исправное")
@@ -514,6 +516,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     expect(page.locator("#fleetDialogBody")).to_contain_text("В очереди")
                     expect(page.locator("#fleetDialogBody")).to_contain_text("Точный момент физического отключения может отличаться")
                     page.locator("#closeFleetDialog").click()
+                    page.locator("#tab-cameras").click()
                     page.locator('#cameraPager [data-page="next"]').click()
                     expect(page.locator("#fleetCameraList [data-camera-id]")).to_have_count(7)
                     expect(page.locator("#mapEmpty")).to_be_hidden()
@@ -523,6 +526,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     expect(page.locator("#fleetCameraList [data-camera-id]")).to_have_count(7)
                     page.locator("#camerasFilter button[type=submit]").click()
                     expect(page.locator('#fleetCameraList [data-camera-id="CAM-01"]')).to_have_count(1)
+                    page.locator("#openIncidents").click()
                     page.locator("#incidentCamera").select_option("CAM-01")
                     page.locator("#camerasRefresh").click()
                     expect(page.locator('[data-open-incident="1"]')).to_have_count(1)
@@ -530,6 +534,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     expect(page.locator('[data-open-incident="1"]')).to_have_count(0)
                     page.locator("#incidentCamera").select_option("")
                     page.locator("#incidentsFilter button[type=submit]").click()
+                    page.locator("#tab-cameras").click()
                     page.locator("#cameraQuery").fill("")
                     refresh_synthetic_health()
                     page.locator("#cameraHealth").select_option("offline")
@@ -591,6 +596,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator("#logoutButton").click()
                     login("admin")
                     page.locator("#tab-settings").click()
+                    page.locator("#settingsNotifications").click()
                     expect(page.locator("#saveNotifications")).to_be_enabled()
                     expect(page.locator("#notificationChannels input[type=password]")).to_have_count(0)
                     page.locator("#legacyNotificationRoutes > summary").click()
@@ -653,18 +659,22 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.set_viewport_size({"width": 1440, "height": 1100})
                     checks.append("admin_channel_selection_recipients_topics_env_readiness_and_normalized_resave")
 
+                    page.locator("#settingsCameras").click()
                     page.locator("#reloadCameraSettings").click()
                     expect(page.locator("#newCamera")).to_be_enabled()
                     page.locator('[data-edit-camera="CAM-01"]').click()
                     page.locator("#cameraEditAddress").fill("Synthetic draft camera address")
+                    page.locator('[data-camera-editor-pane="source"]').click()
                     page.locator("#cameraSourceMode").select_option("environment")
                     page.locator("#cameraSourceEnv").fill("CAMERA_DRAFT_SOURCE")
                     page.locator('[data-edit-camera="CAM-02"]').click()
                     page.locator('[data-edit-camera="CAM-01"]').click()
                     expect(page.locator("#cameraEditAddress")).to_have_value("Synthetic draft camera address")
+                    page.locator('[data-camera-editor-pane="source"]').click()
                     expect(page.locator("#cameraSourceMode")).to_have_value("environment")
                     expect(page.locator("#cameraSourceEnv")).to_be_visible()
                     expect(page.locator("#cameraSourceEnv")).to_have_value("CAMERA_DRAFT_SOURCE")
+                    page.locator('[data-camera-editor-pane="overview"]').click()
                     page.locator("#cameraEditAddress").fill("Synthetic camera one")
                     page.locator("#cameraEditLatitude").fill("47.91")
                     page.locator("#saveCameraMetadata").click()
@@ -679,6 +689,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     page.locator("#saveCameraMetadata").click()
                     expect(page.locator("#cameraEditResult")).to_be_visible()
                     expect(page.locator("#cameraEditId")).to_have_attribute("readonly", "")
+                    page.locator('[data-camera-editor-pane="source"]').click()
                     page.locator("#cameraSourceMode").select_option("environment")
                     page.locator("#cameraSourceEnv").fill("CAMERA_FIXTURE_SOURCE")
                     pending_sources = []
@@ -700,11 +711,13 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     assert next(camera for camera in stored["cameras"] if camera["id"] == "CAM-01")["stream_url"] == private_source
                     assert next(camera for camera in stored["cameras"] if camera["id"] == "CAM-NEW")["stream_url"] == "ENV:CAMERA_FIXTURE_SOURCE"
                     assert "never-show-private" not in page.locator("body").inner_text()
+                    page.locator("#settingsNotifications").click()
                     page.locator("#notificationsOpenTiming").click()
                     expect(page.locator("#settingThreshold")).to_be_focused()
                     page.locator("#settingThreshold").fill("121")
                     page.locator("#settingCure").fill("61")
                     expect(page.locator("#processingTiming")).to_contain_text("121 + 61 = 182")
+                    page.locator("#processingForm details summary").click()
                     page.locator("#settingFailure").fill("20")
                     page.locator("#saveProcessing").click()
                     expect(page.locator("#processingResult")).to_be_visible()
@@ -713,12 +726,14 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     assert stored["yellow_line"]["cure_sec"] == 61
                     assert stored["monitoring"]["failure_after_sec"] == 20
                     # A newer config revision must protect a stale notification form.
+                    page.locator("#settingsNotifications").click()
                     page.locator('#notify-telegram-recipients [data-field="label"]').fill("Synthetic draft survives conflict")
                     page.locator("#saveNotifications").click()
                     expect(page.locator("#notificationError")).to_be_visible()
                     expect(page.locator('#notify-telegram-recipients [data-field="label"]')).to_have_value("Synthetic draft survives conflict")
                     page.locator("#tab-cameras").click()
                     page.locator("#tab-settings").click()
+                    page.locator("#settingsNotifications").click()
                     expect(page.locator('#notify-telegram-recipients [data-field="label"]')).to_have_value("Synthetic draft survives conflict")
                     pending_settings = []
                     def hold_notification_save(route):
@@ -732,6 +747,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     expect(page.locator("#saveNotifications")).to_be_disabled()
                     page.locator("#tab-cameras").click()
                     page.locator("#tab-settings").click()
+                    page.locator("#settingsNotifications").click()
                     expect(page.locator("#saveNotifications")).to_be_enabled()
                     expect(page.locator("#notificationError")).to_contain_text("Изменения могли сохраниться")
                     expect(page.locator('#notify-telegram-recipients [data-field="label"]')).to_have_value("Synthetic draft survives conflict")

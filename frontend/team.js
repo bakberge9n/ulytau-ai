@@ -33,7 +33,7 @@
         </div></section>
         <section id="teamEditor" class="card team-editor" aria-labelledby="teamEditorTitle"><div class="card-head"><div><h2 id="teamEditorTitle">Новый сотрудник</h2><p id="teamDraftState" class="team-draft-status" role="status">Заполните имя и контакты.</p></div><button id="teamCloseEditor" class="btn secondary small" type="button">Закрыть</button></div><div id="teamEditorBody" class="card-body"></div></section>
       </div>`;
-    $('teamOpenPlatforms').addEventListener('click', () => window.FleetUI.open('settings'));
+    $('teamOpenPlatforms').addEventListener('click', () => window.FleetUI.open('settings', false, 'notifications'));
     for (const [value, label] of Object.entries(ROLES)) {const option = node('option', label); option.value = value; $('teamRoleFilter').append(option);}
     $('teamAdd').addEventListener('click', () => openEditor('__new__'));
     $('teamCloseEditor').addEventListener('click', () => {if (T.busy) return; captureDraft(); T.selected = null; renderEditor(); renderList();});

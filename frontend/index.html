@@ -24,6 +24,7 @@
 <link rel="stylesheet" href="/app/vendor/leaflet-1.9.4/leaflet.css">
 <link rel="stylesheet" href="/app/fleet.css">
 <link rel="stylesheet" href="/app/accounts.css">
+<link rel="stylesheet" href="/app/workspace.css">
 </head>
 <body>
 <section class="login-screen" id="loginScreen">
@@ -50,12 +51,25 @@
     <div class="top-actions"><span id="connectionStatus" class="pill warn" role="status">API: подключение</span><span class="muted small user-label" id="userLabel"></span><button class="btn secondary small" id="profileButton" type="button">Мой профиль</button><button class="btn secondary small" id="logoutButton">Выйти</button></div>
   </header>
   <main class="shell">
+    <nav class="tabs workspace-nav" aria-label="Раздел системы">
+      <button class="tab" id="tab-home" type="button">Главная</button>
+      <button class="tab" id="tab-cameras" type="button">Камеры</button>
+      <button class="tab" id="tab-map" type="button">Карта</button>
+      <button class="tab" id="tab-yellow" type="button">Нарушения</button>
+      <button class="tab" id="tab-parking" type="button">Парковки</button>
+      <button class="tab" id="tab-cases" type="button">Проверка событий</button>
+      <button class="tab" id="tab-reports" type="button">Отчёты</button>
+      <button class="tab" id="tab-settings" type="button" hidden>Настройки</button>
+    </nav>
     <div class="page-intro"><div><div class="eyebrow">Мониторинг · Ұлытау</div><h1 id="pageTitle">Yellow Line Guard</h1><p class="muted small" id="pageDescription">События, сохранённые обработчиком видео. Пустой журнал означает отсутствие записей, а не подтверждённое отсутствие нарушений.</p></div><div class="statusline"><span class="status-dot" id="updateDot"></span><span id="lastUpdated">Данные ещё не загружены</span></div></div>
     <p id="roleSummary" class="role-summary muted small"></p>
     <section id="roleWorkspace" class="role-workspace" aria-label="Моё рабочее место"></section>
-    <nav class="tabs" aria-label="Раздел системы"><button class="tab" id="tab-yellow" aria-selected="true" type="button">Нарушения</button><button class="tab" id="tab-parking" aria-selected="false" type="button">Парковки</button><button class="tab" id="tab-cases" aria-selected="false" type="button">Проверка событий</button><button class="tab" id="tab-cameras" aria-selected="false" type="button">Камеры и карта</button><button class="tab" id="tab-team" aria-selected="false" type="button" hidden>Команда</button><button class="tab" id="tab-users" aria-selected="false" type="button" hidden>Пользователи</button><button class="tab" id="tab-settings" aria-selected="false" type="button" hidden>Настройки</button></nav>
     <div class="error-box" id="requestError" role="alert" hidden></div>
     <div id="journalArea">
+    <div id="reportMode" class="actions workspace-subnav" hidden aria-label="Тип отчёта">
+      <button class="btn secondary small" type="button" id="reportViolations">Нарушения</button>
+      <button class="btn secondary small" type="button" id="reportParking">Парковки</button>
+    </div>
     <section class="card" aria-label="Фильтры">
       <form id="filterForm" class="card-body">
         <div class="filters">
@@ -68,12 +82,16 @@
         <div class="filter-footer"><p class="muted small" id="timezoneHint"></p><div class="actions"><button class="btn secondary small" id="resetFilters" type="button">Сбросить</button><button class="btn small" id="applyFilters" type="submit">Применить</button></div></div>
       </form>
     </section>
+    <section class="card" id="reportTools" hidden><div class="card-head"><h2>Скачать отчёт</h2><div class="actions" id="reportDownloads"></div></div><p class="card-body muted small">Экспорт по применённым фильтрам · до 10 000 записей</p></section>
+    <details class="card" id="journalAnalytics"><summary class="card-head"><strong>Статистика</strong></summary><div class="card-body">
     <section class="stats" id="stats" aria-label="Сводные показатели"></section>
     <p class="muted small analytics-scope" id="analyticsScope">Сводные показатели рассчитаны по выбранному периоду и камере. Поиск по номеру и статус применяются только к журналу.</p>
+        <section class="card" id="hourlyCard"><div class="card-head"><h3>Зафиксированные нарушения по часу UTC</h3></div><div class="card-body"><div class="bars" id="hourBars" aria-label="Распределение нарушений по часам"></div><p class="muted small" id="hourlyNote" style="margin-top:10px">Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.</p></div><div class="card-head"><h3>Зафиксированные нарушения по камерам</h3></div><div class="card-body"><dl class="summary-list" id="cameraAnalytics"></dl></div></section>
+    </div></details>
     <div class="content-grid">
       <div class="stack">
         <section class="card" id="journalCard" data-state="loading">
-          <div class="card-head"><h2 id="journalTitle">Журнал нарушений</h2><div><div class="actions"><button class="btn secondary small" id="exportXlsx" type="button">Excel</button><button class="btn secondary small" id="exportPdf" type="button">PDF</button><button class="btn secondary small" id="refreshButton" type="button">Обновить</button></div><p class="export-caption">Экспорт применённых фильтров · до 10 000 записей</p></div></div>
+          <div class="card-head"><h2 id="journalTitle">Журнал нарушений</h2><div><div class="actions" id="journalDownloads"><button class="btn secondary small" id="exportXlsx" type="button">Excel</button><button class="btn secondary small" id="exportPdf" type="button">PDF</button><button class="btn secondary small" id="refreshButton" type="button">Обновить</button></div><p class="export-caption">Экспорт применённых фильтров · до 10 000 записей</p></div></div>
           <div class="table-wrap"><table id="journal"><thead id="journalHead"></thead><tbody id="journalBody"></tbody></table></div>
           <div class="journal-foot" id="journalSummary">Ожидание данных API.</div>
           <nav class="fleet-pager" id="journalPager" aria-label="Страницы журнала" hidden><span id="journalPageLabel" class="muted small" aria-live="polite"></span><div class="actions"><button id="journalPrevious" class="btn secondary small" type="button">Назад</button><button id="journalNext" class="btn secondary small" type="button">Ранее</button></div></nav>
@@ -84,13 +102,13 @@
             <div class="table-wrap"><table><thead><tr><th>ГРНЗ</th><th>Место</th><th>Первое наблюдение</th><th>Выезд</th><th>В зоне</th><th>Статус</th><th>Кадры</th></tr></thead><tbody id="visitRows"></tbody></table></div>
           </div>
         </details>
-        <section class="card" id="hourlyCard"><div class="card-head"><h3>Зафиксированные нарушения по часу UTC</h3></div><div class="card-body"><div class="bars" id="hourBars" aria-label="Распределение нарушений по часам"></div><p class="muted small" id="hourlyNote" style="margin-top:10px">Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.</p></div><div class="card-head"><h3>Зафиксированные нарушения по камерам</h3></div><div class="card-body"><dl class="summary-list" id="cameraAnalytics"></dl></div></section>
+
       </div>
       <aside class="stack side-grid">
         <section class="card" id="violationAlerts"><div class="card-head"><h3>Лента оповещений</h3><span id="violationUnread" class="muted small" aria-live="polite"></span></div><div class="card-body" id="violationAlertList"><p class="muted small">Ожидание данных API.</p></div></section>
-        <section class="card"><div class="card-head"><h3>Готовность системы</h3></div><div class="card-body"><div class="service"><p class="service-title">Обработчик видео и CV</p><p class="service-note" id="workerSummary">Состояние обработчиков ещё не получено.</p></div><div class="service"><p class="service-title">Telegram / WhatsApp / Gmail</p><p class="service-note" id="deliverySummary">Доставка не подтверждена. Ожидание состояния очереди.</p></div><div class="service"><p class="service-title">Службы сети камер</p><div class="service-note" id="serviceSummary">Состояние служб ещё не получено.</div></div><div class="service"><p class="service-title">Настройки и зоны</p><p class="service-note" id="zoneHelp">Администратор может редактировать зоны по последнему полученному кадру камеры.</p><p class="runtime-stamp" id="runtimeUpdated">Состояние системы ещё не загружено.</p></div></div></section>
-        <section class="card"><div class="card-head"><h3>Камеры из конфигурации</h3><span class="muted small" id="cameraCount">—</span></div><div class="card-body" id="cameraList"><p class="muted small">Ожидание конфигурации.</p></div></section>
-        <section class="card"><div class="card-head"><h3>Параметры обработки</h3></div><div class="card-body"><dl class="summary-list" id="settingsSummary"></dl><p class="muted small" style="margin-top:13px">После изменения зон проверьте состояние обработчика. Работающий процесс должен перечитать конфигурацию при перезапуске.</p></div></section>
+        <details class="card"><summary class="card-head"><h3>Готовность системы</h3></summary><div class="card-body"><div class="service"><p class="service-title">Обработчик видео и CV</p><p class="service-note" id="workerSummary">Состояние обработчиков ещё не получено.</p></div><div class="service"><p class="service-title">Telegram / WhatsApp / Gmail</p><p class="service-note" id="deliverySummary">Доставка не подтверждена. Ожидание состояния очереди.</p></div><div class="service"><p class="service-title">Службы сети камер</p><div class="service-note" id="serviceSummary">Состояние служб ещё не получено.</div></div><div class="service"><p class="service-title">Настройки и зоны</p><p class="service-note" id="zoneHelp">Администратор может редактировать зоны по последнему полученному кадру камеры.</p><p class="runtime-stamp" id="runtimeUpdated">Состояние системы ещё не загружено.</p></div></div></details>
+        <details class="card"><summary class="card-head"><h3>Камеры из конфигурации</h3><span class="muted small" id="cameraCount">—</span></summary><div class="card-body" id="cameraList"><p class="muted small">Ожидание конфигурации.</p></div></details>
+        <details class="card"><summary class="card-head"><h3>Параметры обработки</h3></summary><div class="card-body"><dl class="summary-list" id="settingsSummary"></dl><p class="muted small" style="margin-top:13px">После изменения зон проверьте состояние обработчика. Работающий процесс должен перечитать конфигурацию при перезапуске.</p></div></details>
       </aside>
     </div>
     </div>
@@ -99,7 +117,7 @@
   </main>
 </div>
 <dialog id="recordDialog" aria-labelledby="recordTitle"><div class="dialog-head"><h2 id="recordTitle">Карточка события</h2><button class="btn secondary small" id="closeCardButton" type="button" aria-label="Закрыть карточку">Закрыть</button></div><div class="dialog-body" id="recordBody"></div></dialog>
-<dialog id="zoneDialog" aria-labelledby="zoneTitle"><div class="dialog-head"><h2 id="zoneTitle">Линии и зоны камеры</h2><button class="btn secondary small" id="closeZones" type="button">Закрыть</button></div><div class="dialog-body"><div class="error-box" id="zoneError" role="alert" hidden></div><div class="success-box" id="zoneSuccess" role="status" hidden></div><p class="notice" id="zoneHint" style="margin-bottom:16px">Редактирование по последнему реальному кадру. Изменения применяются только кнопкой «Сохранить зоны».</p><div class="zone-layout"><div><div class="zone-canvas-wrap"><p class="muted small" id="zoneFramePlaceholder">Загрузка кадра камеры…</p><canvas id="zoneCanvas" hidden tabindex="0" aria-label="Кадр камеры с границами зон" aria-describedby="zoneInstructions"></canvas></div><p class="runtime-stamp" id="zoneFrameTime"></p><p class="muted small zone-progress" id="zoneInstructions">Выберите зону. Нажимайте на кадр, чтобы добавить вершины, либо задавайте координаты от 0 до 1 в полях справа. Для изменения существующего контура сначала очистите его.</p><p class="small zone-progress" id="zonePointCount"></p></div><div class="zone-controls"><div class="wide"><label for="zoneSelect">Зона этой камеры</label><select id="zoneSelect"></select></div><div class="actions wide"><button class="btn secondary small" id="newZone" type="button">Добавить зону</button><button class="btn secondary small" id="newYellowLine" type="button">Добавить жёлтую линию</button><button class="btn secondary small danger" id="deleteZone" type="button">Удалить фигуру</button></div><div class="wide"><label for="zoneName">Название</label><input id="zoneName" maxlength="200"></div><div class="wide"><label for="zoneKind">Назначение</label><select id="zoneKind"><option value="forbidden">Запрет остановки</option><option value="paid">Платная парковка</option></select></div><div class="actions wide"><button class="btn secondary small" id="undoZonePoint" type="button">Отменить изменение</button><button class="btn secondary small" id="clearZonePoints" type="button">Очистить контур</button><button class="btn secondary small" id="moveZone" type="button" aria-pressed="false">Переместить фигуру</button><button class="btn secondary small" id="resetZoneDraft" type="button">Сбросить черновик</button><button class="btn secondary small" id="restorePreviousZones" type="button" disabled>Загрузить предыдущую версию</button></div><div class="coordinate-fields wide"><div><label for="zoneX">Координата X</label><input id="zoneX" type="number" min="0" max="1" step="0.001" value="0.5"></div><div><label for="zoneY">Координата Y</label><input id="zoneY" type="number" min="0" max="1" step="0.001" value="0.5"></div></div><button class="btn secondary small wide" id="addZonePoint" type="button">Добавить координату</button><button class="btn wide" id="saveZones" type="button" disabled>Сохранить зоны</button></div></div></div></dialog>
+<dialog id="zoneDialog" aria-labelledby="zoneTitle"><div class="dialog-head"><h2 id="zoneTitle">Линии и зоны камеры</h2><button class="btn secondary small" id="closeZones" type="button">Закрыть</button></div><div class="dialog-body"><div class="error-box" id="zoneError" role="alert" hidden></div><div class="success-box" id="zoneSuccess" role="status" hidden></div><p class="notice" id="zoneHint" style="margin-bottom:16px">Редактирование по последнему реальному кадру. Изменения применяются только кнопкой «Сохранить зоны».</p><div class="zone-layout"><div><div class="zone-canvas-wrap"><p class="muted small" id="zoneFramePlaceholder">Загрузка кадра камеры…</p><canvas id="zoneCanvas" hidden tabindex="0" aria-label="Кадр камеры с границами зон" aria-describedby="zoneInstructions"></canvas></div><p class="runtime-stamp" id="zoneFrameTime"></p><p class="muted small zone-progress" id="zoneInstructions">Выберите зону. Нажимайте на кадр, чтобы добавить вершины, либо задавайте координаты от 0 до 1 в полях справа. Для изменения существующего контура сначала очистите его.</p><p class="small zone-progress" id="zonePointCount"></p></div><div class="zone-controls"><div class="wide"><label for="zoneSelect">Зона этой камеры</label><select id="zoneSelect"></select></div><div class="actions wide"><button class="btn secondary small" id="newZone" type="button">Добавить зону</button><button class="btn secondary small" id="newYellowLine" type="button">Добавить жёлтую линию</button><button class="btn secondary small danger" id="deleteZone" type="button">Удалить фигуру</button></div><div class="wide"><label for="zoneName">Название</label><input id="zoneName" maxlength="200"></div><div class="wide"><label for="zoneKind">Назначение</label><select id="zoneKind"><option value="forbidden">Запрет остановки</option><option value="paid">Платная парковка</option></select></div><div class="actions wide"><button class="btn secondary small" id="undoZonePoint" type="button">Отменить изменение</button><button class="btn secondary small" id="clearZonePoints" type="button">Очистить контур</button><button class="btn secondary small" id="moveZone" type="button" aria-pressed="false">Переместить фигуру</button><button class="btn secondary small" id="resetZoneDraft" type="button">Сбросить черновик</button><button class="btn secondary small" id="restorePreviousZones" type="button" disabled>Загрузить предыдущую версию</button></div><details id="zoneCoordinates" class="wide"><summary>Координаты вручную</summary><div class="coordinate-fields wide"><div><label for="zoneX">Координата X</label><input id="zoneX" type="number" min="0" max="1" step="0.001" value="0.5"></div><div><label for="zoneY">Координата Y</label><input id="zoneY" type="number" min="0" max="1" step="0.001" value="0.5"></div></div><button class="btn secondary small wide" id="addZonePoint" type="button">Добавить координату</button></details><button class="btn wide" id="saveZones" type="button" disabled>Сохранить зоны</button></div></div></div></dialog>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -135,7 +153,7 @@ async function request(path,options={}){
 async function jsonRequest(path,options){const response=await request(path,options);try{return await response.json();}catch(error){throw new Error('API вернул некорректный ответ. Откройте интерфейс через FastAPI.');}}
 function cancelRequests(){clearTimeout(state.timer);state.timer=null;state.requestId++;if(state.requestController)state.requestController.abort();state.requestController=null;}
 function revokeImages(){for(const url of state.objectUrls)URL.revokeObjectURL(url);state.objectUrls=[];}
-function closeCard(clearRoute=true){if(clearRoute&&!state.sharedCardId&&/^#\/(violations|parkings)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
+function closeCard(clearRoute=true){if(clearRoute&&!state.sharedCardId&&/^#\/(violations|parkings)\/\d+$/.test(location.hash))restoreWorkspaceRoute();state.cardId++;if(state.cardController)state.cardController.abort();state.cardController=null;if($('recordDialog').open)$('recordDialog').close();revokeImages();$('recordBody').replaceChildren();}
 function logout(message='',keepRoute=false){
   const token=state.token;
   window.PhoneConsole?.close();
@@ -145,9 +163,10 @@ function logout(message='',keepRoute=false){
   $('visitArchive').open=false;clearVisitArchive();
   resetJournalPage();
   $('filterForm').reset();state.filters={};
+  for(const key of Object.keys(journalDrafts))delete journalDrafts[key];
   window.FleetUI?.onLogout();
   cancelRequests();closeCard(false);closeZones();if(state.exportController)state.exportController.abort();state.system=null;state.settingsVersion=null;state.token='';state.username='';state.displayName='';state.userId='';state.accountVersion=null;state.role='';state.records=[];state.analytics=null;state.settings=null;state.lastUpdated=null;
-  if(!keepRoute&&/^#\/(violations|parkings|camera-incidents)\/\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);
+  if(!keepRoute&&location.hash)history.replaceState(null,'',location.pathname+location.search);
   state.sharedCardId=null;$('sharedCardWorkspace').hidden=true;$('dashboard').hidden=true;$('loginScreen').hidden=false;$('password').value='';$('userLabel').textContent='';$('journalBody').replaceChildren();$('stats').replaceChildren();$('cameraList').replaceChildren();$('settingsSummary').replaceChildren();renderViolationAlerts();showError('loginError',message);$('password').focus();
 }
 function expireSession(){logout('Сессия завершена или доступ отозван. Войдите снова.',true);}
@@ -174,8 +193,8 @@ $('loginForm').addEventListener('submit',async event=>{
     if(sessionId!==state.sessionId||!state.token)return;
     $('loginScreen').hidden=true;$('dashboard').hidden=false;
     $('userLabel').textContent=state.displayName+' · '+state.username+' · '+(roleNames[state.role]||state.role);$('lastUpdated').textContent='Данные ещё не загружены';showError('requestError','');setConnection('warn','API: загрузка');renderEmpty('Загрузка событий','Получаем записи из базы сервера.');renderStats(null);renderHours(null);
-    window.FleetUI?.onLogin();window.AccountsUI?.onLogin();refresh();followDeepLink();
-  }catch(error){if(sessionId!==state.sessionId||error.name==='AbortError')return;if(state.token){$('loginScreen').hidden=true;$('dashboard').hidden=false;window.FleetUI?.onLogin();window.AccountsUI?.onLogin();showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');refresh();followDeepLink();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Обратитесь к администратору команды.':errorText(error));}
+    window.FleetUI?.onLogin();window.AccountsUI?.onLogin();setConnection('live','API: подключено');followDeepLink();
+  }catch(error){if(sessionId!==state.sessionId||error.name==='AbortError')return;if(state.token){$('loginScreen').hidden=true;$('dashboard').hidden=false;window.FleetUI?.onLogin();window.AccountsUI?.onLogin();showError('requestError',errorText(error));renderCameras();renderSettings();setConnection('error','API: ошибка');followDeepLink();}else showError('loginError',error instanceof TypeError?'Сервер API недоступен. Обратитесь к администратору команды.':errorText(error));}
   finally{if(sessionId===state.sessionId){state.loginController=null;$('password').value='';button.disabled=false;button.textContent='Войти';}}
 });
 async function loadSettings(){
@@ -317,17 +336,34 @@ function renderStats(data){
   for(const [camera,count] of counts)breakdown.append(node('dt',camera),node('dd',formatNumber(count)));
 }
 function renderHours(data){$('hourlyCard').hidden=state.module!=='yellow';const el=$('hourBars');el.replaceChildren();if(!data){$('hourlyNote').textContent='Данные графика ещё не загружены.';return;}$('hourlyNote').textContent='Группировка по часу UTC. Даты в журнале и карточке показаны в часовом поясе браузера.';const values=Array.from({length:24},(_,hour)=>number(data?.by_hour?.[String(hour)]));const max=Math.max(1,...values);for(let hour=0;hour<24;hour++){const wrap=node('div',null,'hour-column');wrap.title=`${hour}:00 — ${values[hour]}`;const bar=node('div',null,'hour-bar');bar.style.height=(values[hour]/max*70)+'px';const label=node('span',hour%3===0?String(hour):'','hour-label');wrap.append(bar,label);el.append(wrap);}}
-function switchModule(selected,keepRoute=false){
+function switchModule(selected,keepRoute=false,report=false){
+  const prior=state.module;
+  if (prior!==selected) journalDrafts[prior]=readJournalDraft();
   const resumed=window.FleetUI?.onJournalSwitch(selected);
-  if(state.module===selected){if(resumed)refresh();return;}closeCard(!keepRoute);cancelRequests();if(state.exportController)state.exportController.abort();state.module=selected;state.cameraPage=0;state.records=[];state.analytics=null;state.lastUpdated=null;resetJournalPage();
+  setWorkspace(report?'reports':selected,keepRoute||prior!==selected);
+  if(state.module===selected){if(resumed||!state.lastUpdated)refresh();if(!keepRoute)focusWorkspaceTitle();return;}closeCard(!keepRoute);cancelRequests();if(state.exportController)state.exportController.abort();state.module=selected;state.cameraPage=0;state.records=[];state.analytics=null;state.lastUpdated=null;resetJournalPage();
   $('visitArchive').hidden=selected!=='yellow';$('visitArchive').open=false;clearVisitArchive();
-  $('tab-yellow').setAttribute('aria-selected',String(selected==='yellow'));$('tab-parking').setAttribute('aria-selected',String(selected==='parking'));$('pageTitle').textContent=selected==='yellow'?'Yellow Line Guard':'Smart Parking';$('journalTitle').textContent=selected==='yellow'?'Журнал нарушений':'Журнал парковок';$('statusFilterWrap').hidden=false;renderStatusOptions();$('hourlyCard').hidden=selected!=='yellow';$('lastUpdated').textContent='Данные ещё не загружены';$('cameraFilter').value='';renderCameras();renderSettings();renderStats(null);renderHours(null);renderViolationAlerts();renderEmpty('Загрузка событий','Получаем записи выбранного модуля.');applyFilters();
+  $('tab-yellow').setAttribute('aria-selected',String(selected==='yellow'));$('tab-parking').setAttribute('aria-selected',String(selected==='parking'));$('pageTitle').textContent=report?'Отчёты':selected==='yellow'?'Журнал нарушений':'Парковки';$('journalTitle').textContent=selected==='yellow'?'Журнал нарушений':'Журнал парковок';$('statusFilterWrap').hidden=false;renderStatusOptions();$('hourlyCard').hidden=selected!=='yellow';$('lastUpdated').textContent='Данные ещё не загружены';$('cameraFilter').value='';renderCameras();writeJournalDraft(journalDrafts[selected]);renderSettings();renderStats(null);renderHours(null);renderViolationAlerts();renderEmpty('Загрузка событий','Получаем записи выбранного модуля.');applyFilters();
+  setWorkspace(report?'reports':selected,keepRoute);
+  if(!keepRoute)focusWorkspaceTitle();
 }
-$('tab-yellow').addEventListener('click',()=>switchModule('yellow'));$('tab-parking').addEventListener('click',()=>switchModule('parking'));
-$('logoutButton').addEventListener('click',()=>logout());$('closeCardButton').addEventListener('click',closeCard);$('recordDialog').addEventListener('cancel',event=>{event.preventDefault();closeCard();});$('recordDialog').addEventListener('click',event=>{if(event.target===$('recordDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeCard();}});
+const journalDrafts={};
+const journalFields=['plateFilter','cameraFilter','statusFilter','fromTime','toTime'];
+function readJournalDraft(){return journalFields.map(id=>$(id).value);}
+function writeJournalDraft(values=[]){journalFields.forEach((id,i)=>$(id).value=values[i]||'');}
+$('tab-yellow').addEventListener('click',()=>switchModule('yellow'));
+$('tab-parking').addEventListener('click',()=>switchModule('parking'));
+$('tab-reports').addEventListener('click',()=>switchModule(state.module,false,true));
+$('reportViolations').addEventListener('click',()=>switchModule('yellow',false,true));
+$('reportParking').addEventListener('click',()=>switchModule('parking',false,true));
+$('logoutButton').addEventListener('click',()=>logout());$('closeCardButton').addEventListener('click',dismissRecord);$('recordDialog').addEventListener('cancel',event=>{event.preventDefault();dismissRecord();});$('recordDialog').addEventListener('click',event=>{if(event.target===$('recordDialog')){const r=event.target.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dismissRecord();}});
+function dismissRecord(){
+  if(!state.sharedCardId && history.state?.openedFrom===workspaceHash){closeCard(false);history.back();}
+  else closeCard();
+}
 function detail(dl,key,value){dl.append(node('dt',key),node('dd',value??'—'));}
 async function openCard(id,{acknowledgeAlert=false}={}){
-  closeCard(false);const cardVersion=++state.cardId,selectedModule=state.module;history.replaceState(null,'',`#/${selectedModule==='yellow'?'violations':'parkings'}/${id}`);const controller=new AbortController();state.cardController=controller;const base=selectedModule==='yellow'?'/api/violations':'/api/parkings';
+  closeCard(false);const cardVersion=++state.cardId,selectedModule=state.module;writeWorkspaceHash(`#/${selectedModule==='yellow'?'violations':'parkings'}/${id}`);const controller=new AbortController();state.cardController=controller;const base=selectedModule==='yellow'?'/api/violations':'/api/parkings';
   $('recordTitle').textContent='Карточка №'+id;$('recordBody').append(node('p','Загрузка записи…','muted'));$('recordDialog').showModal();
   try{
     const record=await jsonRequest(base+'/'+encodeURIComponent(id),{signal:controller.signal});if(cardVersion!==state.cardId||!state.token)return;const body=$('recordBody');body.replaceChildren();const dl=node('dl',null,'details');
@@ -468,14 +504,58 @@ function renderNotifications(body,record,selectedModule,cardVersion){
   }
 }
 function recordRoute(){const match=location.hash.match(/^#\/(violations|parkings|camera-incidents)\/([1-9]\d*)$/);if(!match)return null;const id=Number(match[2]);return Number.isSafeInteger(id)?{type:match[1],id}:null;}
+const workspacePaths={home:'home',cameras:'cameras',map:'map',incidents:'camera-incidents',
+  yellow:'violations',parking:'parkings',reports:'reports',cases:'review',settings:'settings',
+  users:'settings/users',team:'settings/team'};
+let workspaceHash='#/home';
+function writeWorkspaceHash(hash,replace=false){
+  if(location.hash===hash)return;
+  const record = /^#\/(violations|parkings|camera-incidents)\/\d+$/.test(hash);
+  history[replace?'replaceState':'pushState'](record ? {openedFrom: location.hash} : null,'',hash);
+}
+function restoreWorkspaceRoute(){writeWorkspaceHash(workspaceHash,true);}
+function setWorkspace(view,keepRoute=false,pane=''){
+  $('dashboard').dataset.workspace=view;
+  const primary=['team','users'].includes(view)?'settings':view;
+  for(const tab of document.querySelectorAll('.workspace-nav .tab')){
+    const active=tab.id==='tab-'+primary;
+    tab.setAttribute('aria-selected',String(active));
+    if(active)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');
+  }
+  const reports=view==='reports';
+  $('reportTools').hidden=$('reportMode').hidden=!reports;
+  $('reportDownloads').hidden=!reports;
+  for(const id of ['exportXlsx','exportPdf']) {
+    const target=$(reports?'reportDownloads':'journalDownloads');
+    if($(id).parentElement!==target)target.insertBefore($(id),reports?null:$('refreshButton'));
+  }
+  $('reportViolations').setAttribute('aria-pressed',String(state.module==='yellow'));
+  $('reportParking').setAttribute('aria-pressed',String(state.module==='parking'));
+  if(reports)$('pageTitle').textContent='Отчёты';
+  if(view!=='home')window.OperatorAssistant?.showHome(false);
+  const suffix=pane?'/'+pane:reports&&state.module==='parking'?'/parking':'';
+  workspaceHash='#/'+workspacePaths[view]+suffix;
+  if(!keepRoute)writeWorkspaceHash(workspaceHash);
+}
+function focusWorkspaceTitle(){
+  const title=$('pageTitle');title.tabIndex=-1;title.focus({preventScroll:true});window.scrollTo(0,0);
+}
 function followDeepLink(){
   if(!state.token)return;
   const route=recordRoute();
   if(state.sharedCardId){if(route?.type==='violations'&&route.id===state.sharedCardId)openCard(route.id);else closeCard(false);return;}
   if(route?.type==='camera-incidents'){window.FleetUI?.openIncidentRoute(route.id);return;}
-  window.FleetUI?.closeIncident();
-  if(route){switchModule(route.type==='violations'?'yellow':'parking',true);openCard(route.id);}
-  else if($('recordDialog').open)closeCard(false);
+  window.FleetUI?.closeIncident(false);
+  if(route){switchModule(route.type==='violations'?'yellow':'parking',true);openCard(route.id);return;}
+  if($('recordDialog').open)closeCard(false);
+  const path=location.hash.slice(2);
+  if(['reports','reports/parking'].includes(path)){switchModule(path.endsWith('/parking')?'parking':'yellow',true,true);return;}
+  if(['violations','parkings'].includes(path)){switchModule(path==='parkings'?'parking':'yellow',true);return;}
+  const settingsPane=path.match(/^settings\/(notifications|analysis|system)$/)?.[1];
+  const view=settingsPane?'settings':Object.keys(workspacePaths).find(key=>workspacePaths[key]===path);
+  const fallback=state.role==='inspector'?'cases':'home';
+  const allowed=view&&(!['settings','team','users'].includes(view)||state.role==='admin');
+  window.FleetUI?.open(allowed?view:fallback,Boolean(allowed),settingsPane);
 }
 window.addEventListener('hashchange',followDeepLink);
 
@@ -615,10 +695,10 @@ window.addEventListener('beforeunload',()=>{cancelRequests();revokeImages();clos
 <link rel="stylesheet" href="/app/phone.css">
 <script src="/app/phone-rtc.js"></script>
 <script src="/app/phone-console.js?v=3"></script>
-<script src="/app/fleet.js?v=4"></script>
-<script src="/app/team.js"></script>
+<script src="/app/fleet.js?v=5"></script>
+<script src="/app/team.js?v=2"></script>
 <script src="/app/accounts.js"></script>
 <script src="/app/assistant-telegram.js"></script>
-<script src="/app/assistant.js?v=5"></script>
+<script src="/app/assistant.js?v=6"></script>
 </body>
 </html>

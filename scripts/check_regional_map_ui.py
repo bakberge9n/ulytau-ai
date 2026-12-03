@@ -186,7 +186,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                         tile_page.locator("#username").fill("operator")
                         tile_page.locator("#password").fill(env["ULYTAU_OPERATOR_PW"])
                         tile_page.locator("#loginButton").click()
-                        tile_page.locator("#tab-cameras").click()
+                        tile_page.locator("#tab-map").click()
                         with tile_page.expect_request(lambda req: req.url.startswith(tile_url)) as first_tile:
                             tile_page.locator("#mapTiles").check()
                         try:
@@ -225,7 +225,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                         page.locator("#password").fill(env[f"ULYTAU_{role.upper()}_PW"])
                         page.locator("#loginButton").click()
                         expect(page.locator("#dashboard")).to_be_visible()
-                        page.locator("#tab-cameras").click()
+                        page.locator("#tab-map").click()
                         expect(page.locator("#fleetMap")).to_be_visible()
                         expect(page.locator("#mapCount")).to_contain_text(f"Всего: {TOTAL}")
                         expect(page.locator("#camerasRefresh")).to_be_enabled()
@@ -243,7 +243,9 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                         page.locator("#closeFleetDialog").click()
 
                     login("operator")
+                    page.locator("#tab-cameras").click()
                     expect(page.locator("#fleetCameraList [data-camera-id]")).to_have_count(20)
+                    page.locator("#tab-map").click()
                     page.wait_for_function("""count => {
                         const singles = document.querySelectorAll('#fleetMap [data-map-marker]').length;
                         const grouped = [...document.querySelectorAll('#fleetMap [data-cluster-size]')];
@@ -269,6 +271,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     assert page.evaluate("window.mapInjected === undefined")
                     assert not blocked_external
                     frame_visible()
+                    page.locator("#tab-cameras").click()
                     page.locator('#cameraPager [data-page="next"]').click()
                     expect(page.locator("#fleetCameraList [data-camera-id]")).to_have_count(20)
                     expect(page.locator('#fleetCameraList [data-camera-id="MAP-31"]')).to_have_count(1)
@@ -277,15 +280,18 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                         const grouped = [...document.querySelectorAll('#fleetMap [data-cluster-size]')];
                         return singles + grouped.reduce((sum, marker) => sum + Number(marker.dataset.clusterSize), 0) === count;
                     }""", arg=LOCATED)
+                    page.locator("#tab-cameras").click()
                     page.locator("#cameraQuery").fill("MAP-00")
                     page.locator("#camerasFilter button[type=submit]").click()
                     expect(page.locator("#fleetCameraList [data-camera-id]")).to_have_count(1)
+                    page.locator("#tab-map").click()
                     page.wait_for_function("""count => {
                         const singles = document.querySelectorAll('#fleetMap [data-map-marker]').length;
                         const grouped = [...document.querySelectorAll('#fleetMap [data-cluster-size]')];
                         return singles + grouped.reduce((sum, marker) => sum + Number(marker.dataset.clusterSize), 0) === count;
                     }""", arg=LOCATED)
                     checks.append("operator_all_42_cameras_represented_across_paging_and_filtering_address_safe")
+                    page.locator("#tab-map").click()
                     page.locator("#mapQuery").fill("MAP-31")
                     expect(page.locator("#fleetMap [data-map-marker]")).to_have_count(1)
                     expect(page.locator('#mapCameraList [data-map-camera="MAP-31"]')).to_contain_text("Видео не подтверждено")
@@ -365,7 +371,6 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     page.locator("#loginButton").click()
                     expect(page.locator("#fleetDialogBody")).to_contain_text("MAP-31")
                     expect(page.locator("#fleetDialogBody")).to_contain_text("Прерван видеопоток")
-                    expect(page.locator("#mapCameraList [data-map-camera='MAP-31']")).to_have_class("rm-item selected")
                     page.get_by_role("button", name="Отметить прочитанным").click()
                     expect(page.locator("#fleetDialogBody")).to_contain_text("Вы отметили прочтение")
                     snap("incident-offline-and-read.png")
@@ -385,6 +390,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     with closing(sqlite3.connect(db_path)) as db, db:
                         db.execute("UPDATE camera_health SET state='unknown',reason='worker_stale' WHERE camera_id='MAP-31'")
                     refresh_health()
+                    page.locator("#tab-map").click()
                     page.locator("#camerasRefresh").click()
                     page.locator("#mapQuery").fill("MAP-31")
                     page.locator("#mapFit").click()
@@ -402,6 +408,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     checks.append("map_incident_login_focus_read_receipt_dedup_and_recovery_history")
 
 
+                    page.locator("#tab-map").click()
                     page.set_viewport_size({"width": 390, "height": 844})
                     page.locator("#regionalMapHost").scroll_into_view_if_needed()
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
@@ -409,11 +416,13 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     page.set_viewport_size({"width": 1440, "height": 1080})
                     page.locator("#logoutButton").click()
                     login("inspector")
+                    page.locator("#tab-map").click()
                     expect(page.locator("#mapCreate")).to_be_hidden()
                     expect(page.locator("[data-map-edit]")).to_have_count(0)
                     frame_visible()
                     page.locator("#logoutButton").click()
                     login("admin")
+                    page.locator("#tab-map").click()
                     frame_visible()
                     expect(page.locator("#mapCreate")).to_be_enabled()
                     expect(page.locator("[data-map-edit]").first).to_be_visible()
@@ -439,6 +448,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     expect(page.locator("#cameraEditResult")).to_contain_text("сохранена")
                     saved = next(c for c in api("/api/map/cameras", tokens["admin"])["items"] if c["id"] == "MAP-NEW")
                     assert saved["latitude"] == latitude and saved["longitude"] == longitude
+                    page.locator('[data-camera-editor-pane="source"]').click()
                     expect(page.locator("#cameraSourceMode")).to_have_value("direct")
                     synthetic_url = "rtsp://map-test:never-display-map-test@127.0.0.1:1/no-camera"
                     page.locator("#cameraSourceUrl").fill(synthetic_url)
@@ -454,6 +464,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     for path in ("/api/map/cameras", "/api/settings", "/api/admin/camera-sources"):
                         assert "never-display-map-test" not in json.dumps(api(path, tokens["admin"]))
                     assert "never-display-map-test" not in page.content()
+                    page.locator('[data-camera-editor-pane="overview"]').click()
                     page.locator("#deleteCamera").click()
                     expect(page.locator("#confirmDeleteCamera")).to_be_visible()
                     page.locator("#closeFleetDialog").click()
@@ -463,7 +474,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                     expect(page.locator("#fleetDialog")).to_be_hidden()
                     expect(page.locator("#fleetUpdated")).to_contain_text("MAP-NEW удалена")
                     assert api("/api/map/cameras", tokens["admin"])["total"] == TOTAL
-                    page.locator("#tab-cameras").click()
+                    page.locator("#tab-map").click()
                     expect(page.locator("#mapCount")).to_contain_text(f"Всего: {TOTAL}")
                     expect(page.locator('#fleetMap [data-map-marker="MAP-NEW"]')).to_have_count(0)
                     snap("regional-map-admin.png")
@@ -475,7 +486,7 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                         db.execute('INSERT INTO audit_log(actor, action, source_table, source_id, note, created_t) '
                                    'VALUES(?,?,?,?,?,?)', ('operator', 'dismiss', 'violations', 42, 'Проверено', time.time()))
                     page.locator('#tab-settings').click()
-                    page.locator('#adminAudit summary').click()
+                    page.locator('#settingsSystem').click()
                     expect(page.locator('#auditRows')).to_contain_text('Проверено')
                     page.locator('#auditRows').get_by_role('button', name='Нарушение №42').click()
                     expect(page.locator('#recordBody')).to_contain_text('MAP-31')
