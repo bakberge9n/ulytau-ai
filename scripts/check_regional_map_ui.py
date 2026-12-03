@@ -377,6 +377,14 @@ def run(chromium: str | None = None, screenshots: Path | None = None,
                         expect(page.locator('#incidentList [data-incident-id="1"]')).to_have_count(1)
                         expect(page.locator("#camerasRefresh")).to_be_enabled()
                     with closing(sqlite3.connect(db_path)) as db, db:
+                        db.execute("UPDATE camera_health SET state='unknown',reason='worker_stale' WHERE camera_id='MAP-31'")
+                    refresh_health()
+                    page.locator("#camerasRefresh").click()
+                    page.locator("#mapQuery").fill("MAP-31")
+                    page.locator("#mapFit").click()
+                    expect(page.locator('#fleetMap [data-map-marker="MAP-31"] [data-health="offline"]')).to_be_visible()
+                    page.locator("#mapQuery").fill("")
+                    with closing(sqlite3.connect(db_path)) as db, db:
                         stamp = time.time()
                         db.execute("UPDATE camera_health SET state='healthy',incident_id=NULL,reason='',updated_t=? WHERE camera_id='MAP-31'", (stamp,))
                         db.execute("UPDATE camera_incidents SET recovered_t=?,closed_t=?,close_reason='recovered' WHERE id=1", (stamp-10,stamp))

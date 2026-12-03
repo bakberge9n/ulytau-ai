@@ -399,3 +399,27 @@ def test_second_supervisor_cannot_spawn_or_overwrite_existing_service_status(app
     assert exc.value.code == 2 and calls == []
     assert db.query("SELECT state,updated_t FROM service_heartbeats WHERE name='fleet'") == [
         {"state": "running", "updated_t": 123}]
+
+
+def test_isolated_supervisor_restarts_only_selected_camera(app_state, monkeypatch):
+    clock, spawn = Clock(), Spawner()
+    raw = {"cameras": [camera("CAM-A"), camera("CAM-B")]}
+
+    def run(value, stop_event):
+        value.config_reader = lambda: raw
+        value.clock = clock
+        assert value.step()["started"] == ["CAM-B"]
+        spawn.processes[0].returncode = 4
+        assert value.step()["started"] == []
+        clock.sleep(value.restart_base)
+        assert value.step()["started"] == ["CAM-B"]
+        value.close()
+
+    monkeypatch.setattr(fleet.subprocess, "Popen", spawn)
+    monkeypatch.setattr(fleet.FleetSupervisor, "run", run)
+    monitoring.service_heartbeat("fleet", now=123, state="error", detail="capacity_exceeded")
+    with runtime.camera_lock("__fleet_supervisor__"):
+        fleet.main(["--isolated", "--camera", "CAM-B", "--max-workers", "1"])
+    assert len(spawn.calls) == 2 and all("--camera=CAM-B" in cmd for cmd, _ in spawn.calls)
+    assert db.query("SELECT state,updated_t FROM service_heartbeats WHERE name='fleet'") == [
+        {"state": "error", "updated_t": 123}]

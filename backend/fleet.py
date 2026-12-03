@@ -298,14 +298,18 @@ class FleetSupervisor:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera", action="append", help="Selected configured camera ID; repeat for a subset")
+    parser.add_argument("--isolated", action="store_true", help="Supervise one camera alongside the main fleet")
     parser.add_argument("--max-workers", type=int, default=None, help="Explicit simultaneous worker limit (default 4)")
     parser.add_argument("--poll-seconds", type=float, default=2.0, help="Config/process polling interval, 0.1–10 seconds")
     args = parser.parse_args(argv)
+    if args.isolated and (not args.camera or len(args.camera) != 1):
+        parser.error("--isolated requires exactly one --camera")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         maximum = int(os.environ.get("ULYTAU_MAX_WORKERS", "4")) if args.max_workers is None else args.max_workers
         auth.validate_configuration()
-        supervisor = FleetSupervisor(cameras=args.camera, max_workers=maximum, poll_seconds=args.poll_seconds)
+        supervisor = FleetSupervisor(cameras=args.camera, max_workers=maximum, poll_seconds=args.poll_seconds,
+                                     heartbeat=(lambda *_args, **_kwargs: None) if args.isolated else None)
     except (ValueError, TypeError):
         logger.error("Fleet startup rejected: configuration_error")
         raise SystemExit(2) from None
@@ -321,7 +325,8 @@ def main(argv=None):
             signal.signal(number, lambda signum, frame: stop_event.set())
     locked = False
     try:
-        with runtime.camera_lock("__fleet_supervisor__"):
+        lock_key = "__isolated_fleet__:" + args.camera[0] if args.isolated else "__fleet_supervisor__"
+        with runtime.camera_lock(lock_key):
             locked = True
             supervisor.run(stop_event)
     except (FleetConfigurationError, OSError, sqlite3.Error, RuntimeError) as exc:

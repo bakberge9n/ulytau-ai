@@ -74,7 +74,12 @@
       if (handler) el.addEventListener('click', handler);
       return el;
     };
-    const effectiveState = camera => M.stale ? 'unknown' : stateOf(camera);
+    const effectiveState = camera => {
+      if (M.stale) return 'unknown';
+      const state = stateOf(camera);
+      if (state === 'unknown' && camera.health?.incident_id && camera.health.reason !== 'monitor_unavailable') return 'offline';
+      return state;
+    };
     let retryOnShow = false;
     function hint(message) {
       $('mapEmpty').hidden = !message;
