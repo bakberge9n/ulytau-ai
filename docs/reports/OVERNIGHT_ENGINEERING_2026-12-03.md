@@ -164,3 +164,11 @@
 
 - Пользователь подтвердил список из трёх камер, предложенный помощником под администратором. Удалены только iPhone - LAN и Android QR recovery после повторной серверной проверки. iPhone QR recovery 2 пропущен: сервер не подтвердил неактивность в момент операции.
 - После удаления на карте остались пять камер. Остальные записи не менялись. История нарушений, парковок и сбоев из резервной копии сохранена. Перед удалением проверена резервная копия `data/local-assistant/assistant-inactive-confirm/backup-20261203-115929`.
+
+
+## Live iPhone test with a marked vehicle photo
+
+- Saved the forbidden zone `TEST-MONITOR-CAR-STOP` on iPhone 17 Pro under the wheels in the framed photo. Only that camera's settings changed. Services and other streams were left running.
+- The isolated replay used the installed detector and OCR and recorded one fixation at the standard 120 + 60 seconds. The input was a still photo repeated as video, with an explicitly marked synthetic plate.
+- The physical iPhone filmed the same photo in a live stream. The operator API showed 386 analyzed frames and one violation, card #2. Detection took 120.1 seconds and fixation followed 60.3 seconds later. Both evidence JPEGs opened through the operator API. No notification was sent manually. No external recipients were enabled for the violation topic.
+- This scenario validates zone membership, timing and evidence capture from the phone. Street footage and departure were outside this check.
