@@ -90,7 +90,7 @@ def create_invite(actor: str, name: str) -> phone_pairing.Invitation:
     def add_camera(raw):
         raw.setdefault("cameras", []).append({
             "id": camera_id, "address": name, "role": "yellow_line", "fps_process": 2,
-            "enabled": True, "monitoring_enabled": False, "phone": True,
+            "enabled": True, "monitoring_enabled": True, "phone": True, "phone_location_shared": False,
             "stream_url": cfg.rtsp_source(camera_id),
         })
 
@@ -111,6 +111,13 @@ def create_invite(actor: str, name: str) -> phone_pairing.Invitation:
 def phone_cameras() -> dict:
     return {camera["id"]: camera for camera in config.raw_settings().get("cameras", [])
             if camera.get("phone") is True and CAMERA_ID.fullmatch(camera["id"])}
+
+
+def publishing_camera_ids() -> set[str]:
+    return {row["camera_id"] for row in db.query(
+        "SELECT DISTINCT camera_id FROM phone_media_sessions "
+        "WHERE kind='whip' AND upstream IS NOT NULL AND started_t>?",
+        (time.time() - SESSION_TTL,))}
 
 
 def camera_available(camera_id: str) -> bool:

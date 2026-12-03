@@ -424,3 +424,35 @@ def test_isolated_supervisor_restarts_only_selected_camera(app_state, monkeypatc
     assert len(spawn.calls) == 2 and all("--camera=CAM-B" in cmd for cmd, _ in spawn.calls)
     assert db.query("SELECT state,updated_t FROM service_heartbeats WHERE name='fleet'") == [
         {"state": "error", "updated_t": 123}]
+
+
+def test_phone_pool_discovers_publishers_and_recovers_independently(app_state, monkeypatch):
+    from backend.app import phone_media, phone_pairing
+
+    first, second, waiting, occupied = [f"PHONE-{letter * 16}" for letter in "ABCD"]
+    raw = {"cameras": [camera("CAM-FIXED"), *(camera(key, phone=True) for key in (first, second, waiting, occupied))]}
+    active = {first, second, waiting, occupied}
+    monkeypatch.setattr(phone_pairing, "paired_camera_ids", lambda: {first, second, waiting, occupied})
+    monkeypatch.setattr(phone_media, "publishing_camera_ids", lambda: active)
+    raw["cameras"].insert(0, raw["cameras"].pop())
+    pool, clock, spawn, _ = supervisor(raw, phones=True, max_workers=2, restart_max=8)
+    with runtime.camera_lock(occupied):
+        assert pool.step()["started"] == [first, second]
+        left, right = spawn.processes
+        active.remove(first)
+        assert pool.step()["stopped"] == []  # Give the worker time to record the failure.
+        left.returncode = 4
+        assert pool.step()["started"] == [waiting]
+        assert right.poll() is None and right.signals == []
+        active.add(first)
+        assert pool.step()["started"] == []  # Never preempt an assigned publisher.
+        spawn.processes[-1].returncode = 4
+        active.remove(waiting)
+        clock.sleep(2)
+        assert pool.step()["started"] == [first]
+        assert right.poll() is None and right.signals == []
+        spawn.processes[-1].returncode = 4
+        assert pool.step()["started"] == []
+        clock.sleep(2)
+        assert pool.step()["started"] == [first]
+        pool.close()

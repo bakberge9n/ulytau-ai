@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 
-from backend.app import auth, config, monitoring, phone_pairing, runtime
+from backend.app import auth, config, monitoring, phone_media, phone_pairing, runtime
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -46,7 +46,7 @@ class ManagedCamera:
 
 
 class FleetSupervisor:
-    def __init__(self, *, cameras=None, max_workers=4, poll_seconds=2.0,
+    def __init__(self, *, cameras=None, phones=False, max_workers=4, poll_seconds=2.0,
                  restart_base=2.0, restart_max=60.0, stable_seconds=60.0,
                  shutdown_grace=10.0, kill_grace=5.0,
                  config_reader=None, spawn=None, clock=None, sleep=None, heartbeat=None):
@@ -66,6 +66,7 @@ class FleetSupervisor:
                                      or any(not self._valid_id(item) for item in selected)):
             raise FleetConfigurationError()
         self.selected = selected
+        self.phones = phones
         self.max_workers, self.poll_seconds = max_workers, poll_seconds
         self.restart_base, self.restart_max = restart_base, restart_max
         self.stable_seconds, self.shutdown_grace, self.kill_grace = stable_seconds, shutdown_grace, kill_grace
@@ -104,6 +105,7 @@ class FleetSupervisor:
                 raise FleetConfigurationError()
             seen, desired = set(), {}
             paired_phones = None
+            publishing = phone_media.publishing_camera_ids() if self.phones else None
             for camera in cameras:
                 if not isinstance(camera, dict) or not self._valid_id(camera.get("id")):
                     raise FleetConfigurationError()
@@ -116,6 +118,8 @@ class FleetSupervisor:
                     raise FleetConfigurationError()
                 if self.selected is not None and identifier not in self.selected:
                     continue
+                if self.phones and camera.get("phone") is not True:
+                    continue
                 if camera.get("enabled", True) and not camera.get("maintenance", False):
                     preview_only = False
                     if camera.get("phone") is True:
@@ -123,15 +127,36 @@ class FleetSupervisor:
                             paired_phones = phone_pairing.paired_camera_ids()
                         if identifier not in paired_phones:
                             continue
+                        if self.phones and not self._phone_eligible(identifier, publishing):
+                            continue
                         preview_only = not runtime.camera_has_analysis_zone(camera, raw)
                     desired[identifier] = runtime.camera_config_revision(identifier, raw=raw), preview_only
             if self.selected is not None and not set(self.selected).issubset(seen):
                 raise FleetConfigurationError()
+            if self.phones:
+                # Keep assigned live workers. Extra phones wait for a free slot.
+                ordered = dict.fromkeys([*self.children, *desired])
+                admitted = [key for key in ordered if key in desired][:self.max_workers]
+                return {key: desired[key] for key in admitted}
             return desired
         except FleetConfigurationError:
             raise
         except (ValueError, TypeError, KeyError, AttributeError):
             raise FleetConfigurationError() from None
+
+    def _phone_eligible(self, identifier, publishing):
+        entry = self.children.get(identifier)
+        if entry and entry.process is not None and entry.process.poll() is None:
+            return True  # Let the worker observe and record the interruption.
+        if identifier not in publishing:
+            return False
+        try:
+            with runtime.camera_lock(identifier):
+                return True
+        except RuntimeError:
+            # Existing fleet workers keep their ownership. The worker also
+            # takes the lock itself to handle a concurrent launch safely.
+            return False
 
     def _backoff(self, identifier, entry, *, code):
         # A bounded exponent prevents a long-running offline camera accumulating
@@ -299,18 +324,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera", action="append", help="Selected configured camera ID; repeat for a subset")
     parser.add_argument("--isolated", action="store_true", help="Supervise one camera alongside the main fleet")
+    parser.add_argument("--phones", action="store_true", help="Supervise publishing QR phone cameras alongside the main fleet")
     parser.add_argument("--max-workers", type=int, default=None, help="Explicit simultaneous worker limit (default 4)")
     parser.add_argument("--poll-seconds", type=float, default=2.0, help="Config/process polling interval, 0.1–10 seconds")
     args = parser.parse_args(argv)
     if args.isolated and (not args.camera or len(args.camera) != 1):
         parser.error("--isolated requires exactly one --camera")
+    if args.phones and (args.isolated or args.camera):
+        parser.error("--phones discovers cameras automatically")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         maximum = int(os.environ.get("ULYTAU_MAX_WORKERS", "4")) if args.max_workers is None else args.max_workers
         auth.validate_configuration()
-        supervisor = FleetSupervisor(cameras=args.camera, max_workers=maximum, poll_seconds=args.poll_seconds,
-                                     restart_max=8.0 if args.isolated else 60.0,
-                                     heartbeat=(lambda *_args, **_kwargs: None) if args.isolated else None)
+        separate = args.isolated or args.phones
+        supervisor = FleetSupervisor(cameras=args.camera, phones=args.phones, max_workers=maximum,
+                                     poll_seconds=args.poll_seconds, restart_max=8.0 if separate else 60.0,
+                                     heartbeat=(lambda *_args, **_kwargs: None) if separate else None)
     except (ValueError, TypeError):
         logger.error("Fleet startup rejected: configuration_error")
         raise SystemExit(2) from None
@@ -327,6 +356,8 @@ def main(argv=None):
     locked = False
     try:
         lock_key = "__isolated_fleet__:" + args.camera[0] if args.isolated else "__fleet_supervisor__"
+        if args.phones:
+            lock_key = "__phone_fleet_supervisor__"
         with runtime.camera_lock(lock_key):
             locked = True
             supervisor.run(stop_event)

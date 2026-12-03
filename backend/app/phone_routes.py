@@ -87,8 +87,9 @@ def build_router(require_user, require_operator):
             if not camera or not camera.get("enabled", True) or camera.get("maintenance", False):
                 raise HTTPException(404, "Камера недоступна")
             camera.update(latitude=round(payload.latitude, 6), longitude=round(payload.longitude, 6))
-            if not camera.get("phone_location_shared"):
-                camera.update(phone_location_shared=True, monitoring_enabled=True)
+            if "phone_location_shared" not in camera:
+                camera["monitoring_enabled"] = True  # Preserve first-share behavior for legacy enrollment.
+            camera["phone_location_shared"] = True
             return {"ok": True, "monitoring_enabled": camera.get("monitoring_enabled", False)}
 
         _, revision = config.raw_settings_snapshot()

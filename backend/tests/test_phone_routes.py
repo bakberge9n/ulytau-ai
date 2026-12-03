@@ -49,13 +49,14 @@ def enroll(client, operator, name):
     return body["camera_id"], {"Authorization": "Bearer " + claimed.json()["token"]}
 
 
-def test_phone_location_updates_only_its_camera_and_enables_monitoring(phone_api):
+def test_phone_starts_monitored_and_location_updates_only_its_camera(phone_api):
     client, operator, admin, _ = phone_api
     first, own = enroll(client, operator, "Mobile location")
     second, other = enroll(client, operator, "Other phone")
     route = f"/api/phone-cameras/{first}/location"
     coordinates = {"latitude": 47.8053, "longitude": 67.7032}
     old = runtime.camera_config_revision(first)
+    assert next(x for x in client.get("/api/map/cameras", headers=operator).json()["items"] if x["id"] == first)["monitoring_enabled"] is True
     assert client.get(route, headers=own).status_code == 204
     assert client.get(route, headers=other).status_code == 401
     assert client.put(route, headers=other, json=coordinates).status_code == 401
@@ -68,6 +69,21 @@ def test_phone_location_updates_only_its_camera_and_enables_monitoring(phone_api
     assert mapped[second].get("latitude") is None
     assert client.delete(f"/api/phone-cameras/{first}/connection", headers=admin).status_code == 204
     assert client.put(route, headers=own, json=coordinates).status_code == 401
+
+
+def test_phone_first_location_respects_disabled_monitoring(phone_api):
+    client, operator, admin, _ = phone_api
+    camera, own = enroll(client, operator, "Location with monitoring disabled")
+    settings = client.get("/api/settings", headers=admin)
+    cameras = settings.json()["cameras"]
+    next(item for item in cameras if item["id"] == camera)["monitoring_enabled"] = False
+    changed = client.put("/api/settings", headers=admin | {"If-Match": settings.headers["etag"]},
+                         json={"cameras": cameras})
+    assert changed.status_code == 200
+    result = client.put(f"/api/phone-cameras/{camera}/location", headers=own,
+                        json={"latitude": 47.8, "longitude": 67.7})
+    assert result.status_code == 200
+    assert result.json() == {"ok": True, "monitoring_enabled": False}
 
 
 def test_phone_offers_are_scoped_and_removal_revokes_and_closes(phone_api):
