@@ -717,12 +717,13 @@ def prepare_telegram_report(payload: TelegramReportIn, user=Depends(require_oper
 
 @app.get("/api/assistant")
 def assistant_status(user=Depends(require_user)):
+    cloud = assistant.provider_config() is not None
     try:
         if assistant.local_model_config():
-            return {"model_available": True, "local_model": True}
+            return {"model_available": True, "local_model": True, "cloud_opt_in_available": cloud}
     except assistant.ProviderUnavailable:
-        return {"model_available": False}
-    return {"model_available": assistant.provider_config() is not None}
+        pass
+    return {"model_available": cloud}
 
 
 @app.get("/api/operator-overview")
@@ -752,23 +753,39 @@ def operator_overview(user=Depends(require_user)):
 
 @app.post("/api/assistant")
 def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
-    started = time.monotonic()
     actor = telegram_card_actor(user)
-    dialogue, context = assistant.dialogue_context(actor, payload.dialogue)
+    try:
+        with assistant.dialogue_turn(actor, payload.dialogue) as (dialogue, context):
+            return assistant_answer(payload, user, actor, dialogue, context)
+    except assistant.DialogueBusy:
+        raise HTTPException(409, "Предыдущий запрос этого диалога ещё выполняется.") from None
+
+
+def assistant_answer(payload, user, actor, dialogue, context):
+    started = time.monotonic()
     plans = assistant.local_steps(payload.question)
     mode = "local"
-    if not plans:
-        try:
-            if assistant.local_model_config():
-                plans = assistant.local_model_plan(payload.question, context)
-                mode = "local_model"
-            elif payload.use_model:
-                plans = assistant.provider_plan(payload.question, actor, context)
+    notice = None
+    sensitive = any(
+        plan.action in {"share_report", "share_card", "stop_sharing"} or plan.section in {"delete_camera", "camera_settings"}
+        for plan in plans
+    ) or bool(re.search(r"секрет|парол|токен|api key|private key", payload.question, re.I))
+    try:
+        if payload.use_model and assistant.provider_config() and not sensitive:
+            try:
+                plans = assistant.provider_plan(payload.question, actor, context, user["role"])
                 mode = "openai"
-        except assistant.ProviderUnavailable:
-            raise HTTPException(503, "Модель недоступна. Попробуйте одну из быстрых команд.") from None
-        except assistant.ProviderLimit:
-            raise HTTPException(429, "Лимит запросов к модели исчерпан. Быстрые команды доступны.") from None
+            except (assistant.ProviderUnavailable, assistant.ProviderLimit):
+                if not plans:
+                    raise
+                notice = "Расширенный режим временно недоступен. Использована встроенная команда."
+        elif not plans and not sensitive and assistant.local_model_config():
+            plans = assistant.local_model_plan(payload.question, context, user["role"])
+            mode = "local_model"
+    except assistant.ProviderUnavailable:
+        raise HTTPException(503, "Помощник временно недоступен. Быстрые команды доступны.") from None
+    except assistant.ProviderLimit:
+        raise HTTPException(429, "Лимит запросов исчерпан. Быстрые команды доступны.") from None
     if not plans:
         return {"dialogue": dialogue, "mode": mode,
                 "feedback_receipt": assistant_quality.offer(actor, mode, [], "clarification", time.monotonic() - started),
@@ -784,9 +801,10 @@ def assistant_ask(payload: assistant.Ask, user=Depends(require_user)):
             step = {"message": problem.detail}
             outcome = f"partial_{problem.status_code}"
         results.append(step)
-        context = assistant.remember(actor, dialogue, context, step, searched=plan.action == "violations")
+        context = assistant.remember(actor, dialogue, context, step, searched=plan.action == "violations" or plan.section == "vehicle_search")
     receipt = assistant_quality.offer(actor, mode, [plan.action for plan in plans], outcome, time.monotonic() - started)
     return {"dialogue": dialogue, "mode": mode, "feedback_receipt": receipt,
+            **({"notice": notice} if notice else {}),
             **(results[0] if len(results) == 1 else {"steps": results})}
 
 
@@ -799,7 +817,8 @@ def rate_assistant_response(payload: assistant_quality.Feedback, user=Depends(re
 
 @app.get("/api/admin/assistant-quality")
 def assistant_quality_summary(user=Depends(require_admin)):
-    return {"items": db.query("SELECT mode, actions, outcome, rating, COUNT(*) AS count, "
+    return {"instructions_version": assistant.INSTRUCTIONS_VERSION,
+            "items": db.query("SELECT mode, actions, outcome, rating, COUNT(*) AS count, "
                               "ROUND(AVG(latency_ms),1) AS mean_latency_ms FROM assistant_feedback "
                               "WHERE created_t >= ? GROUP BY mode,actions,outcome,rating ORDER BY count DESC",
                               (time.time() - assistant_quality.RETENTION_SECONDS,))}
@@ -816,6 +835,15 @@ def assistant_execute(plan, user, context):
         return {"message": "Уточните цель запроса. Помощник читает данные и готовит документы. Отправка карточки доступна после отдельного подтверждения."}
     if plan.action == "stop_sharing":
         return {"message": "Эта команда не ставит документы в очередь. Открытый черновик можно закрыть кнопкой «Отмена»."}
+    if plan.reference == "reperiod_search":
+        previous = context.search
+        if plan.action != "violations" or not previous or previous.get("kind") == "plate_search":
+            return {"message": "Сначала найдите нарушения, у которых хотите изменить период."}
+        camera_id = previous.get("camera_id")
+        camera_ids = previous.get("camera_ids") or []
+        plan = plan.model_copy(update={"reference": None, "camera_query": camera_id or None,
+                                      "camera_queries": camera_ids, "all_cameras": not (camera_id or camera_ids),
+                                      "event_status": previous["status"], "confirmed_only": previous["confirmed_only"]})
     if plan.action in ("share_report", "share_card"):
         require_operator(user)
     share_card = plan.action == "share_card"
@@ -829,18 +857,20 @@ def assistant_execute(plan, user, context):
         if not scope:
             return {"message": "В этом диалоге такого отчёта пока нет."}
         if plan.action == "share_report":
+            if scope["kind"] == "parkings":
+                return {"message": "Отчёт по парковкам доступен для скачивания из системы."}
             return {"message": "Откройте предпросмотр этого отчёта и выберите получателя.", "pdf": scope, "share_only": True}
         filters = report_filters(scope["from_t"], scope["to_t"], scope["camera_id"], scope.get("camera_ids"),
                                  operator_scope=True)
         if scope["kind"] == "incidents":
             _, manifest = build_incident_report(filters, include_manifest=True)
         else:
-            _, manifest = build_journal_report("violations", "pdf", filters, status=scope["status"],
+            _, manifest = build_journal_report(scope["kind"], "pdf", filters, status=scope["status"],
                                                confirmed_only=scope["confirmed_only"], include_manifest=True)
         return {"message": "Состав отчёта по текущим данным.", "pdf": scope, "report_manifest": manifest}
     if plan.reference == "rescope_report":
         previous = context.report or context.search
-        if not previous or plan.action != "report":
+        if not previous or plan.action != "report" or previous.get("kind") == "plate_search":
             return {"message": "Сначала укажите период и тип отчёта."}
         camera = ""
         if not plan.all_cameras:
@@ -864,9 +894,15 @@ def assistant_execute(plan, user, context):
                 return {"message": "Уточните действие с документом."}
             if context.document is None:
                 return {"message": "Сначала подготовьте документ, который хотите отправить."}
+            if context.document.get("kind") == "parkings":
+                return {"message": "Отчёт по парковкам доступен для скачивания из системы."}
             return {"message": "Проверьте последний подготовленный PDF и выберите получателя.",
                     "pdf": context.document, "share_only": True}
         scope = context.search if plan.reference == "search" else context.report or context.search
+        if scope and scope.get("kind") == "plate_search":
+            return {"message": "Можно скачать PDF отдельного события из результатов поиска по номеру."}
+        if scope and scope["kind"] == "parkings" and plan.action == "share_report":
+            return {"message": "Отчёт по парковкам доступен для скачивания из системы."}
         if not scope or (not scope["camera_id"] and not scope.get("camera_ids") and scope["from_t"] is None):
             return {"message": "Сначала укажите, за какой период или по какой камере нужен отчёт."}
         message = ("Откройте подготовку отправки, чтобы выбрать контакт и посмотреть PDF."
@@ -883,7 +919,7 @@ def assistant_execute(plan, user, context):
         plan = plan.model_copy(update={"camera_query": camera})
     result = {"all_cameras": True} if plan.all_cameras else {}
     if plan.action == "navigate":
-        if plan.section in ("timing", "add_camera", "zones", "delete_camera"):
+        if plan.section in ("timing", "add_camera", "zones", "delete_camera", "camera_settings"):
             require_admin(user)
         if plan.section == "phone_pairing":
             require_operator(user)
@@ -895,11 +931,45 @@ def assistant_execute(plan, user, context):
                     return {"message": "Телефонные камеры на этом стенде выключены."}
             except phone_media.MediaError as error:
                 raise HTTPException(error.status, str(error)) from None
-        if plan.section == "delete_camera" and not plan.camera_query:
-            return {"message": "Укажите ID камеры. Удаление требует отдельного подтверждения."}
-        if plan.section not in ("map", "streams", "zones", "delete_camera") or not (plan.camera_query or plan.camera_queries):
-            return {"message": "Можно перейти к нужному разделу.", "section": plan.section,
-                    **({"all_cameras": True} if plan.all_cameras else {})}
+        if plan.section == "vehicle_search" and plan.plate_query:
+            page = journal_page("violations", "detected_t", report_filters(None, None, "", None, operator_scope=True),
+                                plan.plate_query, "", 8, None)
+            return {"message": "Открываю журнал с поиском по номеру.", "section": "vehicle_search", "auto_open": True,
+                    "plate_query": plan.plate_query, "search_scope": {"kind": "plate_search"},
+                    "events": [assistant_event(row) for row in page["items"]], "more": page["next_before"] is not None}
+        if plan.section == "streams" and not (plan.camera_query or plan.camera_queries):
+            publishing = phone_media.publishing_camera_ids()
+            choices = [item["id"] for item in phone_media.inventory(user) if item["can_view"] and item["id"] in publishing]
+            if not choices:
+                return {"message": "Сейчас нет доступных телефонных трансляций."}
+            if plan.all_cameras:
+                return {"message": f"Открываю сетку доступных потоков: {len(choices)}.", "section": "streams",
+                        "stream_ids": choices, "camera_ids": choices, "auto_open": True}
+            if len(choices) == 1:
+                plan = plan.model_copy(update={"camera_query": choices[0]})
+            else:
+                rows = build_camera_inventory(limit=None, camera_ids=choices)["items"]
+                return {"message": "Выберите трансляцию.", "choice_section": "streams",
+                        "cameras": [assistant_camera(row) for row in rows]}
+        if plan.section in ("zones", "delete_camera", "camera_settings") and not (plan.camera_query or plan.camera_queries):
+            choices = context.cameras or tuple(report_camera_catalog())
+            if plan.ordinal:
+                selected = choices[plan.ordinal - 1] if plan.ordinal <= len(choices) else None
+                if not selected:
+                    return {"message": "В списке нет этой позиции. Укажите ID камеры."}
+                plan = plan.model_copy(update={"camera_query": selected})
+            elif len(choices) == 1:
+                plan = plan.model_copy(update={"camera_query": choices[0]})
+            else:
+                rows = build_camera_inventory(limit=8)["items"]
+                return {"message": "Выберите камеру.", "choice_section": plan.section,
+                        "cameras": [assistant_camera(row) for row in rows]}
+        if plan.section not in ("map", "streams", "zones", "delete_camera", "camera_settings") or not (plan.camera_query or plan.camera_queries):
+            messages = {"phone_pairing": "Открываю форму выдачи QR. Введите название камеры.",
+                        "vehicle_search": "Открываю поиск по номеру в журнале нарушений.",
+                        "timing": "Открываю настройки времени стоянки.", "add_camera": "Открываю форму добавления камеры."}
+            return {"message": messages.get(plan.section, "Открываю выбранный раздел."), "section": plan.section,
+                    "auto_open": True, **({"all_cameras": True} if plan.all_cameras else {})}
 
     camera_id = ""
     camera_ids = []
@@ -930,13 +1000,26 @@ def assistant_execute(plan, user, context):
             camera_ids = list(matched)
             result["camera_ids"] = camera_ids
     if plan.action == "navigate":
-        if plan.section in ("streams", "zones", "delete_camera"):
+        if plan.section == "streams":
+            if camera_id and not matched[camera_id].get("phone"):
+                return {**result, "message": "Для этой камеры доступен просмотр кадра в списке камер.", "section": "cameras"}
+            publishing = phone_media.publishing_camera_ids()
+            visible = {item["id"] for item in phone_media.inventory(user) if item["can_view"]}
+            available = [identifier for identifier in matched if identifier in visible and identifier in publishing]
+            if not available:
+                return {"message": "У выбранных камер сейчас нет доступной трансляции."}
+            if len(available) > 1:
+                return {"message": f"Открываю доступные трансляции: {len(available)}.", "section": "streams",
+                        "stream_ids": available, "camera_ids": available, "auto_open": True}
+            return {"message": "Открываю трансляцию камеры.", "section": "streams",
+                    "camera_id": available[0], "auto_open": True}
+        if plan.section in ("zones", "delete_camera", "camera_settings"):
             if not camera_id:
                 return {"message": "Укажите одну камеру, чтобы открыть её действия."}
-            if plan.section == "streams" and not matched[camera_id].get("phone"):
-                return {**result, "message": "Для этой камеры доступен просмотр кадра в списке камер.", "section": "cameras"}
-            return {**result, "message": "Откройте нужное действие. Изменения требуют подтверждения в интерфейсе.",
-                    "section": plan.section}
+            messages = {"zones": "Открываю редактор линий и зон.",
+                        "camera_settings": "Открываю настройки камеры. Изменения применятся после сохранения.",
+                        "delete_camera": "Открываю настройки выбранной камеры. Для удаления потребуется отдельное подтверждение."}
+            return {**result, "message": messages[plan.section], "section": plan.section, "auto_open": True}
         if camera_ids:
             rows = build_camera_inventory(limit=None, camera_ids=camera_ids)["items"]
             choices = [assistant_camera(row) for row in rows]
@@ -946,11 +1029,23 @@ def assistant_execute(plan, user, context):
         camera = matched[camera_id]
         if not camera_id or camera.get("latitude") is None or camera.get("longitude") is None:
             return {**result, "message": "Для этой камеры нет координат на карте.", "section": "cameras"}
-        return {**result, "message": f"Камера {camera_id} на карте.", "section": "map"}
+        return {**result, "message": f"Открываю камеру {camera_id} на карте.", "section": "map", "auto_open": True}
     if plan.action == "fleet":
         items = build_camera_inventory(limit=None, camera_ids=camera_ids or ([camera_id] if camera_id else ()))["items"]
         if plan.phones_only:
             items = [row for row in items if row.get("phone")]
+        if plan.camera_detail == "outage_rank":
+            start, end = assistant.period_bounds("week" if plan.period == "all" else plan.period)
+            counts = db.query("SELECT camera_id,COUNT(*) AS outages FROM camera_incidents "
+                              "WHERE detected_t>=? AND detected_t<? AND reason!='disabled' GROUP BY camera_id "
+                              "ORDER BY outages DESC,camera_id", (start, end))
+            cameras = {row["id"]: row for row in items}
+            ranked = [{**assistant_camera(cameras[row["camera_id"]]), "outages": row["outages"]}
+                      for row in counts if row["camera_id"] in cameras]
+            interval = f"{datetime.fromtimestamp(start, assistant.LOCAL_ZONE):%d.%m.%Y} — {datetime.fromtimestamp(end - 1, assistant.LOCAL_ZONE):%d.%m.%Y}"
+            return {"message": f"Сбои по зарегистрированным инцидентам за {interval}." if ranked else
+                               f"За {interval} подтверждённых сбоев в выбранных камерах нет.",
+                    "cameras": ranked[:8], "more": len(ranked) > 8}
         visible = [assistant_camera(row) for row in items]
         online = sum(row["state"] == "healthy" for row in visible)
         offline = sum(row["state"] == "offline" for row in visible)
@@ -984,7 +1079,7 @@ def assistant_execute(plan, user, context):
                 "more": not camera_id and inventory["total"] > len(items)}
 
     start, end = assistant.period_bounds(plan.period)
-    scoped = plan.action in ("violations", "report", "incident_report", "share_report")
+    scoped = plan.action in ("violations", "report", "incident_report", "parking_report", "share_report")
     filters = report_filters(start, end, camera_id, camera_ids, operator_scope=scoped)
     camera_scope = {"camera_id": camera_id, "operator_scope": scoped,
                     **({"camera_ids": camera_ids} if camera_ids else {})}
@@ -1006,13 +1101,14 @@ def assistant_execute(plan, user, context):
             message += " Для расчёта длительности в карточке недостаточно наблюдений."
         return {**result, "message": message,
                 "events": [assistant_event(row)], "pdf": {"event_id": vid}, **({"share_only": True} if share_card else {})}
-    if plan.action in ("report", "incident_report", "share_report"):
+    if plan.action in ("report", "incident_report", "parking_report", "share_report"):
         if start is None and not filters.has_cameras:
             raise HTTPException(422, "Укажите период или камеру для отчёта")
         incidents = plan.action == "incident_report"
-        scope = {"kind": "incidents" if incidents else "violations", "period": plan.period, "from_t": start, "to_t": end,
-                 **camera_scope, "status": "" if incidents else plan.event_status,
-                 "confirmed_only": False if incidents else plan.confirmed_only}
+        parking = plan.action == "parking_report"
+        scope = {"kind": "incidents" if incidents else "parkings" if parking else "violations", "period": plan.period,
+                 "from_t": start, "to_t": end, **camera_scope, "status": "" if incidents or parking else plan.event_status,
+                 "confirmed_only": not (incidents or parking) and plan.confirmed_only}
         message = ("Проверьте период. Затем выберите сохранённого получателя и откройте PDF для подтверждения отправки."
                    if plan.action == "share_report" else "PDF будет сформирован по выбранным фильтрам при скачивании.")
         return {**result, "message": message,

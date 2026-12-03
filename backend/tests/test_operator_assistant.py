@@ -3,11 +3,12 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import assistant, auth, db, reports
+from backend.app import assistant, auth, config, db, phone_media, reports
 from backend.app.main import app
-from backend.tests.test_api import login, violation_row
+from backend.tests.test_api import login, parking_row, violation_row
 
 
 def ask(client, headers, question, **extra):
@@ -40,6 +41,65 @@ def test_operator_searches_real_records_and_downloads_protected_pdfs():
         assert "pdf" not in ask(client, headers, "Сделай PDF камеры 1 за 12 ноября").json()
 
 
+def test_period_followup_preserves_camera_and_plate_search_cannot_broaden_pdf():
+    with TestClient(app) as client:
+        actor = login(client)
+        today, _ = assistant.period_bounds("today")
+        yesterday, _ = assistant.period_bounds("yesterday")
+        violation_row(camera_id="CAM-01", detected_t=today + 30)
+        matching = violation_row(camera_id="CAM-01", detected_t=yesterday + 30, plate="743BMT1")
+        violation_row(camera_id="CAM-02", detected_t=yesterday + 30, plate="999ABC20")
+        initial = ask(client, actor, "Покажи нарушения по камере 1 за сегодня").json()
+        previous = ask(client, actor, "А теперь за вчера", dialogue=initial["dialogue"]).json()
+        assert [row["id"] for row in previous["events"]] == [matching]
+        plate = ask(client, actor, "Найди автомобиль по номеру 743BMT1", dialogue=previous["dialogue"]).json()
+        assert (plate["section"], plate["plate_query"]) == ("vehicle_search", "743BMT1")
+        assert [row["id"] for row in plate["events"]] == [matching]
+        assert "pdf" not in ask(client, actor, "Сделай по ним PDF", dialogue=plate["dialogue"]).json()
+
+
+def test_open_turn_excludes_concurrent_updates_and_cannot_revive_cleared_context():
+    with assistant.dialogue_turn("fixture-actor", None) as (key, context):
+        assistant.remember("fixture-actor", key, context, {"camera_id": "CAM-01"})
+    with assistant.dialogue_turn("fixture-actor", key) as (_, context):
+        assert context.camera == "CAM-01"
+        with pytest.raises(assistant.DialogueBusy):
+            with assistant.dialogue_turn("fixture-actor", key):
+                pass
+        assistant.forget("fixture-actor", key)
+        assistant.remember("fixture-actor", key, context, {"camera_id": "CAM-02"})
+    with assistant.dialogue_turn("fixture-actor", key) as (next_key, context):
+        assert next_key != key and context.camera is None
+
+
+def test_parking_report_uses_parking_data_and_does_not_substitute_another_report():
+    with TestClient(app) as client:
+        actor = login(client)
+        today, _ = assistant.period_bounds("today")
+        parking_row(enter_t=today + 30)
+        answer = ask(client, actor, "Сделай статистику стоянок").json()
+        pdf = answer["pdf"]
+        assert pdf["kind"] == "parkings" and pdf["period"] == "today"
+        filters = {key: value for key, value in pdf.items() if key in ("from_t", "to_t", "operator_scope")}
+        exported = client.get("/api/reports/parkings.pdf", params=filters, headers=actor)
+        assert exported.content.startswith(b"%PDF-")
+        assert "pdf" not in ask(client, actor, "Скинь его в телегу", dialogue=answer["dialogue"]).json()
+
+
+def test_assistant_ranks_confirmed_outages_without_counting_admin_disables():
+    with TestClient(app) as client:
+        actor = login(client)
+        now = time.time()
+        events = [("CAM-01", "stale_frame"), ("CAM-01", "stream_interrupted"),
+                  ("CAM-02", "stale_frame"), ("CAM-02", "disabled")]
+        for index, (camera, reason) in enumerate(events, start=1):
+            stamp = now - index * 120
+            db.insert("camera_incidents", {"camera_id": camera, "started_t": stamp, "detected_t": stamp + 15,
+                                          "closed_t": stamp + 45, "reason": reason})
+        answer = ask(client, actor, "Какая камера чаще всего не работает?").json()
+        assert [(item["id"], item["outages"]) for item in answer["cameras"]] == [("CAM-01", 2), ("CAM-02", 1)]
+
+
 def test_roles_and_no_implicit_provider_call(monkeypatch):
     def blocked(*args):
         raise AssertionError("Provider called without consent")
@@ -58,6 +118,51 @@ def test_roles_and_no_implicit_provider_call(monkeypatch):
         assert ask(client, operator, "Что тут доступно?").json()["mode"] == "local"
 
 
+def test_opted_in_cloud_takes_open_question_when_local_model_is_present(monkeypatch):
+    seen = []
+    monkeypatch.setattr(assistant, "provider_config", lambda: ("fixture", "model"))
+    monkeypatch.setattr(assistant, "local_model_config", lambda: ("local", "http://127.0.0.1", ""))
+
+    def cloud(question, actor, context, role):
+        assert role == "operator"
+        seen.append(question)
+        if len(seen) == 2:
+            raise assistant.ProviderUnavailable
+        return [assistant.Plan(action="navigate", section="map")]
+
+    monkeypatch.setattr(assistant, "provider_plan", cloud)
+    with TestClient(app) as client:
+        operator = login(client)
+        assert client.get("/api/assistant", headers=operator).json()["cloud_opt_in_available"]
+        question = "Мне бы взглянуть, где стоят точки наблюдения."
+        assert ask(client, operator, question).json()["mode"] == "local"
+        answer = ask(client, operator, question, use_model=True).json()
+        assert (answer["mode"], answer["section"], answer["auto_open"]) == ("openai", "map", True)
+        fallback = ask(client, operator, question, use_model=True).json()
+        assert fallback["mode"] == "local" and "notice" in fallback
+        assert seen == [question, question]
+
+
+def test_stream_actions_use_real_permitted_publishers_and_only_auto_open_an_unambiguous_camera(monkeypatch):
+    monkeypatch.setenv("ULYTAU_PHONE_ENABLED", "1")
+    monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://camera.example.test")
+    visible, unavailable = "PHONE-visible", "PHONE-locked"
+    monkeypatch.setattr(phone_media, "publishing_camera_ids", lambda: {visible, unavailable})
+    monkeypatch.setattr(phone_media, "inventory", lambda user: [
+        {"id": visible, "can_view": True}, {"id": unavailable, "can_view": False}])
+    settings = config.raw_settings()
+    cameras = settings["cameras"]
+    cameras[0].update(id=visible, phone=True)
+    monkeypatch.setattr(config, "public_settings", lambda *args, **kwargs: settings)
+    with TestClient(app) as client:
+        operator = login(client)
+        grid = ask(client, operator, "Покажи все потоки открытых камер").json()
+        assert (grid["section"], grid["stream_ids"], grid["auto_open"]) == ("streams", [visible], True)
+        one = ask(client, operator, "Открой подключённую камеру").json()
+        assert (one["section"], one["camera_id"], one["auto_open"]) == ("streams", visible, True)
+        assert ask(client, operator, "Удали вторую камеру").status_code == 403
+
+
 def test_camera_tool_choices_use_server_rbac_and_never_mutate_settings(monkeypatch):
     monkeypatch.setenv("ULYTAU_PHONE_ENABLED", "1")
     monkeypatch.setenv("ULYTAU_PUBLIC_URL", "https://camera.example.test")
@@ -67,7 +172,7 @@ def test_camera_tool_choices_use_server_rbac_and_never_mutate_settings(monkeypat
         admin = login(client, "admin")
         inspector = login(client, "inspector")
         before = client.get("/api/settings", headers=admin).headers["etag"]
-        assert ask(client, operator, "Открой все потоки").json()["section"] == "streams"
+        assert ask(client, operator, "Открой все потоки").json()["message"] == "Сейчас нет доступных телефонных трансляций."
         assert ask(client, operator, "Дай QR для новой камеры").json()["section"] == "phone_pairing"
         assert ask(client, inspector, "Дай QR для новой камеры").status_code == 403
         assert ask(client, operator, "Удали камеру CAM-01").status_code == 403
@@ -75,7 +180,7 @@ def test_camera_tool_choices_use_server_rbac_and_never_mutate_settings(monkeypat
         assert client.delete("/api/admin/cameras/CAM-01", headers=operator).status_code == 403
         prepared = ask(client, admin, "Удали камеру CAM-01").json()
         assert (prepared["section"], prepared["camera_id"]) == ("delete_camera", "CAM-01")
-        assert ask(client, admin, "Где поменять жёлтую линию?").json()["section"] == "zones"
+        assert ask(client, admin, "Где поменять жёлтую линию?").json()["choice_section"] == "zones"
         assert client.get("/api/settings", headers=admin).headers["etag"] == before
         event = violation_row()
         opened = ask(client, operator, f"Карточка №{event}").json()

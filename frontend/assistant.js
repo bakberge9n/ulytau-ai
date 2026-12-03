@@ -26,13 +26,13 @@
       <form id="assistantForm">
         <label for="assistantQuestion">Вопрос или команда</label>
         <div class="assistant-input">
-          <input id="assistantQuestion" required maxlength="300" autocomplete="off" placeholder="Например, покажи нарушения за сегодня">
+          <textarea id="assistantQuestion" required maxlength="300" rows="2" autocomplete="off" placeholder="Например, покажи нарушения за сегодня"></textarea>
           <button id="assistantSend" class="btn" type="submit">Спросить</button>
+          <button id="assistantStop" class="btn secondary" type="button" hidden>Остановить</button>
         </div>
-        <label id="assistantModelOption" hidden><input type="checkbox" id="assistantModel"> Разрешить отправить текст запроса в OpenAI, если локальные команды его не распознают</label>
+        <label id="assistantModelOption" hidden><input type="checkbox" id="assistantModel"> Разрешить обработку вопросов этого диалога в OpenAI</label>
       </form>
       <p id="assistantStatus" class="muted small" role="status"></p>
-      <p id="assistantLocalModel" class="muted small" hidden>Свободные формулировки обрабатывает локальная модель.</p>
       <p id="assistantError" class="error-box" role="alert" hidden></p>
     </div>`;
   document.querySelector('.tabs').after(panel);
@@ -45,6 +45,7 @@
     cameras: ['Камеры', 'tab-cameras', 'fleetCameraList'],
     map: ['Карта', 'tab-cameras', 'regionalMapHost'],
     violations: ['Журнал нарушений', 'tab-yellow', 'journalCard'],
+    vehicle_search: ['Поиск по номеру', 'tab-yellow', 'plateFilter'],
     reviews: ['Проверка событий', 'tab-cases', 'casesFilter'],
     incidents: ['Сбои камер', 'tab-cameras', 'cameraIncidentsSection'],
     reports: ['Экспорт отчётов', 'tab-yellow', 'exportPdf'],
@@ -53,6 +54,7 @@
     streams: ['Открыть трансляции', 'tab-cameras', 'openPhoneCameras'],
     phone_pairing: ['Открыть выдачу QR', 'tab-cameras', 'openPhoneCameras'],
     zones: ['Настроить линии и зоны', 'tab-cameras', 'fleetCameraList'],
+    camera_settings: ['Настройки камеры', 'tab-settings', 'cameraEditor'],
     delete_camera: ['Открыть управление камерой', 'tab-settings', 'cameraEditor']
   };
   const health = {healthy: 'работает', offline: 'нет связи', suspect: 'возможен сбой',
@@ -73,7 +75,7 @@
     return button;
   }
 
-  function go(section, {cameraId = '', cameraState = '', reviewMode = ''} = {}) {
+  function go(section, {cameraId = '', cameraState = '', reviewMode = '', streamIds = null, plate = ''} = {}) {
     const destination = sections[section];
     if (!destination || $(destination[1]).hidden) return;
     setOpen(false);
@@ -93,10 +95,20 @@
     }
     $(destination[2])?.scrollIntoView({block: 'nearest'});
     if (section === 'timing') $('notificationsOpenTiming')?.click();
+    if (section === 'add_camera') window.FleetUI?.openCameraSettings();
     if (section === 'reports') $('exportPdf').focus();
-    if (section === 'streams' || section === 'phone_pairing') window.FleetUI?.openPhoneCameras(cameraId || null, section === 'streams' && !cameraId);
+    if (section === 'vehicle_search') {
+      if (plate) {
+        $('filterForm').reset();
+        $('plateFilter').value = plate;
+        $('filterForm').requestSubmit();
+      }
+      $('plateFilter').focus();
+    }
+    if (section === 'streams' || section === 'phone_pairing') window.FleetUI?.openPhoneCameras(cameraId || null, section === 'streams' && !cameraId, streamIds);
     if (section === 'zones' && cameraId) openZones(cameraId);
-    if (section === 'delete_camera' && cameraId) window.FleetUI?.openCameraSettings(cameraId);
+    if (section === 'camera_settings' && cameraId) window.FleetUI?.openCameraSettings(cameraId);
+    if (section === 'delete_camera' && cameraId) window.FleetUI?.prepareCameraDeletion(cameraId);
   }
 
   function openEvent(id) {
@@ -195,7 +207,7 @@
       }
       for (const cameraId of pdf.camera_ids || []) filters.append('camera_ids', cameraId);
       const card = Number.isSafeInteger(pdf.event_id) && pdf.event_id > 0;
-      const kind = pdf.kind === 'incidents' ? 'camera-incidents' : 'violations';
+      const kind = pdf.kind === 'incidents' ? 'camera-incidents' : pdf.kind === 'parkings' ? 'parkings' : 'violations';
       const path = card ? `/api/violations/${pdf.event_id}/card.pdf` : `/api/reports/${kind}.pdf?` + filters;
       const session = state.sessionId;
       const response = await request(path);
@@ -212,14 +224,14 @@
 
   function renderStep(turn, data) {
     turn.append(node('p', data.message));
-    if (data.search_scope) {
+    if (data.search_scope && data.search_scope.kind !== 'plate_search') {
       const scope = data.search_scope;
       const cameras = scope.camera_ids?.join(', ') || scope.camera_id || 'Все камеры';
       turn.append(node('p', cameras, 'muted small'));
     }
-    if (data.section && sections[data.section] && !data.camera_ids?.length) {
+    if (data.section && sections[data.section] && (!data.camera_ids?.length || data.stream_ids)) {
       turn.append(action(sections[data.section][0], () => go(data.section, {
-        cameraId: data.camera_id, cameraState: data.all_cameras ? 'all' : ''
+        cameraId: data.camera_id, cameraState: data.all_cameras ? 'all' : '', streamIds: data.stream_ids, plate: data.plate_query
       })));
     }
     for (const event of data.events || []) {
@@ -230,10 +242,11 @@
     }
     for (const camera of data.cameras || []) {
       turn.append(action([camera.id, camera.address, health[camera.state] || 'статус неизвестен'].filter(Boolean).join(' · '),
-        () => go('cameras', {cameraId: camera.id})));
+        () => go(data.choice_section || 'cameras', {cameraId: camera.id})));
       const analysis = {active: 'ИИ анализирует видео', disabled: 'ИИ выключен',
         waiting: 'ИИ ждёт кадры', error: 'Анализ сейчас недоступен'}[camera.analysis];
       const details = [camera.reason,
+        Number.isInteger(camera.outages) ? 'Сбоев за период: ' + camera.outages : '',
         Number.isFinite(camera.outage_t) ? 'Сбой с ' + date.format(camera.outage_t * 1000) : '',
         data.show_last_online ? (Number.isFinite(camera.last_online_t)
           ? 'Последняя связь ' + date.format(camera.last_online_t * 1000)
@@ -267,7 +280,7 @@
         const button = action(pdf.kind === 'incidents' ? 'Скачать PDF о сбоях' : 'Скачать PDF', () => savePdf(pdf, button));
         turn.append(button);
       }
-      if ((pdf.event_id || pdf.kind) && ['operator', 'admin'].includes(state.role)) {
+      if ((pdf.event_id || pdf.kind && pdf.kind !== 'parkings') && ['operator', 'admin'].includes(state.role)) {
         turn.append(action('Подготовить отправку PDF в Telegram', () => window.AssistantTelegram.open(pdf)));
       }
     }
@@ -277,8 +290,7 @@
     const turn = node('article', null, 'assistant-turn');
     turn.append(node('h3', question));
     for (const step of data.steps || [data]) renderStep(turn, step);
-    if (data.mode === 'openai') turn.append(node('p', 'Запрос распознан моделью OpenAI', 'muted small'));
-    if (data.mode === 'local_model') turn.append(node('p', 'Запрос распознан локальной моделью', 'muted small'));
+    if (data.notice) turn.append(node('p', data.notice, 'muted small'));
     if (data.feedback_receipt) turn.append(feedbackControl(data.feedback_receipt));
     const history = $('assistantHistory');
     if (history.childElementCount >= 12) history.firstElementChild.remove();
@@ -307,15 +319,15 @@
     panel.append(buttons,status); return panel;
   }
 
-  async function ask(question) {
+  async function ask(question, quick = false) {
     if (pending || !state.token) return;
     const controller = new AbortController();
     pending = controller;
     showError('');
     $('assistantStatus').textContent = 'Выполняется запрос…';
     $('assistantSend').disabled = true;
-    const useModel = !$('assistantModelOption').hidden && $('assistantModel').checked;
-    $('assistantModel').checked = false;
+    $('assistantStop').hidden = false;
+    const useModel = !quick && !$('assistantModelOption').hidden && $('assistantModel').checked;
     try {
       const data = await jsonRequest('/api/assistant', {method: 'POST', signal: controller.signal, timeoutMs: 45000,
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question, use_model: useModel, dialogue})});
@@ -323,6 +335,7 @@
       dialogue = data.dialogue || null;
       renderResult(question, data);
       $('assistantQuestion').value = '';
+      if (data.auto_open) go(data.section, {cameraId: data.camera_id, streamIds: data.stream_ids, plate: data.plate_query});
     } catch (error) {
       if (pending === controller && error.name !== 'AbortError') showError(error.message);
     } finally {
@@ -330,6 +343,7 @@
         pending = null;
         $('assistantStatus').textContent = '';
         $('assistantSend').disabled = false;
+        $('assistantStop').hidden = true;
       }
     }
   }
@@ -345,15 +359,14 @@
     availability = controller;
     jsonRequest('/api/assistant', {signal: controller.signal}).then(data => {
       if (availability === controller) {
-        $('assistantModelOption').hidden = !data.model_available || !!data.local_model;
-        $('assistantLocalModel').hidden = !data.local_model;
+        $('assistantModelOption').hidden = !(data.cloud_opt_in_available ?? (data.model_available && !data.local_model));
       }
     }).catch(() => {
       if (availability === controller) availability = null;
     });
   }
 
-  for (const [label, question] of commands) $('assistantShortcuts').append(action(label, () => ask(question)));
+  for (const [label, question] of commands) $('assistantShortcuts').append(action(label, () => ask(question, true)));
   toggle.addEventListener('click', () => setOpen(panel.hidden));
   $('assistantClose').addEventListener('click', () => {setOpen(false); toggle.focus();});
   $('assistantExpand').addEventListener('click', event => {
@@ -377,6 +390,13 @@
     const question = $('assistantQuestion').value.trim();
     if (question) ask(question);
   });
+  $('assistantQuestion').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      $('assistantForm').requestSubmit();
+    }
+  });
+  $('assistantStop').addEventListener('click', () => pending?.abort());
   function clearDialogue() {
     if (dialogue && state.token) {
       request('/api/assistant/dialogue/' + encodeURIComponent(dialogue), {method: 'DELETE'}).catch(() => {});
@@ -387,6 +407,7 @@
     $('assistantForm').reset();
     $('assistantHistory').replaceChildren();
     $('assistantSend').disabled = false;
+    $('assistantStop').hidden = true;
     $('assistantStatus').textContent = '';
     showError('');
   }
@@ -398,6 +419,5 @@
     setOpen(false);
     hideOverview();
     $('assistantModelOption').hidden = true;
-    $('assistantLocalModel').hidden = true;
   }};
 })();

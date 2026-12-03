@@ -580,8 +580,8 @@
     filter.value = camera.id;
     applyFilters();
   }
-  function openPhoneCameras(cameraId = null, playAll = false) {
-    window.PhoneConsole?.open(cameraId, cameraJournal, playAll);
+  function openPhoneCameras(cameraId = null, playAll = false, streamIds = null) {
+    window.PhoneConsole?.open(cameraId, cameraJournal, playAll, streamIds);
   }
   function cameraCases(cameraId) {activate('cases'); $('caseMode').value = 'current'; $('caseQuery').value = ''; $('caseFrom').value = ''; $('caseTo').value = ''; $('caseCamera').value = cameraId; caseModeChanged();}
   function showCameraIncidents(cameraId) {
@@ -1281,6 +1281,11 @@
   for (const view of ['cases', 'cameras', 'team', 'users', 'settings']) $('tab-' + view).addEventListener('click', () => activate(view));
   window.addEventListener('beforeunload', () => {stop(); closeFleetDialog(false); F.regionMap?.destroy();});
   window.FleetUI = {active: () => F.view !== 'journal', open: activate, openIncidentRoute, openPhoneCameras, openCameraSettings,
+    prepareCameraDeletion: async id => {
+      if (state.role !== 'admin') return;
+      await openCameraSettings(id);
+      if (F.view === 'settings' && F.editedCamera === id) confirmDeleteCamera(id);
+    },
     focusMapCamera: id => {if (!F.regionMap?.showCamera(id)) F.pendingIncidentCamera = id;},
     closeIncident: () => {if (F.incidentId) closeFleetDialog();},
     invalidateNotifications: () => {F.notificationsStale = true;}, onLogin, onLogout, onJournalSwitch, renderReviewActions, renderServices};

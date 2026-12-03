@@ -134,6 +134,32 @@ WORKSPACE_CASES = {
 }
 
 
+PRODUCT_COMMANDS = (
+    ("Покажи все потоки открытых камер", "navigate", "streams", None),
+    ("Открой подключённую камеру", "navigate", "streams", None),
+    ("Хочу поменять жёлтые линии у камеры", "navigate", "zones", None),
+    ("Кто сейчас отвалился?", "fleet", None, None),
+    ("Чё там с камерами?", "fleet", None, None),
+    ("А теперь за вчера", "violations", None, "reperiod_search"),
+    ("Скинь его в телегу", "share_report", None, "document"),
+    ("Удали вторую камеру", "navigate", "delete_camera", None),
+    ("Дай QR для подключения", "navigate", "phone_pairing", None),
+    ("Найди автомобиль по номеру", "navigate", "vehicle_search", None),
+    ("Открой все разрешённые камеры", "navigate", "streams", None),
+    ("А теперь по всем камерам", "report", None, "rescope_report"),
+)
+
+
+def score_product_commands(router=assistant.local_plan):
+    outcomes = []
+    for question, *expected in PRODUCT_COMMANDS:
+        plan = router(question)
+        actual = [plan.action, plan.section, plan.reference] if plan else None
+        if actual != expected:
+            outcomes.append({"question": question, "expected": expected, "actual": actual})
+    return {"cases": len(PRODUCT_COMMANDS), "correct": len(PRODUCT_COMMANDS) - len(outcomes), "misses": outcomes}
+
+
 def score(router=assistant.local_plan):
     correct = total = wrong_action = 0
     latencies = []
@@ -161,7 +187,7 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", action="store_true", help="Compare with the assistant before v2")
     parser.add_argument("--baseline-revision", default="f05b8ff")
     args = parser.parse_args()
-    results = {"current": score()}
+    results = {"current": score(), "product_commands": score_product_commands()}
     if args.baseline:
         revision = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options",
                                              args.baseline_revision + "^{commit}"], text=True).strip()
@@ -170,4 +196,5 @@ if __name__ == "__main__":
         sys.modules[baseline.__name__] = baseline
         exec(compile(source, "assistant_baseline.py", "exec"), baseline.__dict__)
         results["baseline"] = score(baseline.local_plan)
+        results["baseline_product_commands"] = score_product_commands(baseline.local_plan)
     print(json.dumps(results))

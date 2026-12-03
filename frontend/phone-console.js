@@ -16,7 +16,7 @@
     <div data-streams class="phone-grid"></div>`;
   document.body.append(dialog);
   const get = key => dialog.querySelector('[data-' + key + ']');
-  let generation = 0, refreshId = 0, selected = null, items = [], journal = null, expiry;
+  let generation = 0, refreshId = 0, selected = null, items = [], journal = null, expiry, streamIds = null;
   const say = message => {get('status').textContent = message;};
   function statusLabel(worker) {
     const analysis = {active: 'Аналитика работает', error: 'Ошибка аналитики',
@@ -274,8 +274,9 @@
       const response = await request('/api/phone-cameras');
       const data = await response.json();
       if (!dialog.open || id !== refreshId) return;
-      const unchanged = JSON.stringify(items) === JSON.stringify(data.items);
-      items = data.items;
+      const scoped = streamIds ? data.items.filter(item => item.can_view && streamIds.has(item.id)) : data.items;
+      const unchanged = JSON.stringify(items) === JSON.stringify(scoped);
+      items = scoped;
       get('invite').hidden = !data.enabled || !['operator', 'admin'].includes(state.role);
       say(data.enabled ? (items.length ? '' : 'Смартфоны ещё не подключены.') : 'Подключение смартфонов выключено в настройках сервера.');
       if (selected && !items.some(item => item.id === selected)) {
@@ -331,9 +332,10 @@
   dialog.addEventListener('close', () => {if (!dialog.open) resetConsole();});
   window.PhoneConsole = {
     statusLabel,
-    open(id = null, onJournal = null, playAll = false) {
+    open(id = null, onJournal = null, playAll = false, allowedIds = null) {
       selected = id;
       journal = onJournal;
+      streamIds = Array.isArray(allowedIds) ? new Set(allowedIds) : null;
       if (!dialog.open) {
         resetConsole();
         say('Загружаем список камер…');

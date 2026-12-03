@@ -377,9 +377,33 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                     expect(page.locator("#assistantHistory article")).to_have_count(0)
                     checks.append("assistant_contextual_camera_diagnostics_and_outage_pdf")
                     page.locator("#assistantShortcuts").get_by_role("button", name="Карта").click()
-                    page.locator("#assistantHistory").get_by_role("button", name="Карта").click()
                     expect(page.locator("#regionalMapHost")).to_be_visible()
                     expect(page.locator("#assistantPanel")).to_be_hidden()
+                    allowed = ["PHONE-aaaaaaaaaaaaaaaa", "PHONE-bbbbbbbbbbbbbbbb"]
+                    phone_items = [{"id": camera_id, "name": camera_id, "paired": True, "can_view": True}
+                                   for camera_id in [*allowed, "PHONE-cccccccccccccccc"]]
+                    page.route("**/api/assistant", lambda route: route.fulfill(json={
+                        "section": "streams", "auto_open": True, "stream_ids": allowed,
+                        "message": "Открываю сетку доступных потоков"}))
+                    page.route("**/api/phone-cameras", lambda route: route.fulfill(json={"enabled": True, "items": phone_items}))
+                    page.evaluate("""() => {
+                        window.testWatchIds = [];
+                        window.originalPhoneConnect = PhoneRTC.connect;
+                        PhoneRTC.connect = async ({id}) => {
+                            testWatchIds.push(id);
+                            return {close: async () => {}, diagnostics: async () => ({})};
+                        };
+                    }""")
+                    page.locator("#assistantToggle").click()
+                    page.locator("#assistantQuestion").fill("Покажи все потоки открытых камер")
+                    page.locator("#assistantQuestion").press("Enter")
+                    expect(page.locator(".phone-console[open] .phone-stream")).to_have_count(2)
+                    page.wait_for_function("ids => testWatchIds.length === 2 && ids.every(id => testWatchIds.includes(id))", arg=allowed)
+                    page.locator(".phone-console [data-close]").click()
+                    page.evaluate("() => {PhoneRTC.connect = window.originalPhoneConnect;}")
+                    page.unroute("**/api/assistant")
+                    page.unroute("**/api/phone-cameras")
+                    checks.append("assistant_opens_scoped_stream_grid_without_extra_clicks")
                     page.locator("#tab-parking").click()
                     page.locator("#assistantToggle").click()
                     page.locator("#assistantQuestion").fill("Карточка №1")
@@ -411,11 +435,11 @@ def run(chromium: str | None = None, screenshots: Path | None = None, preflight_
                         page.locator("#telegramCardPrepare").click()
                         expect(page.locator("#telegramCardPdf")).to_have_attribute("src", re.compile(r"^blob:"))
                         expect(page.locator("#telegramCardTo")).to_contain_text("Synthetic PDF contact")
-                        with sqlite3.connect(db_path) as db:
+                        with closing(sqlite3.connect(db_path)) as db, db:
                             assert db.execute("SELECT COUNT(*) FROM notification_jobs WHERE source_table='telegram_card_drafts'").fetchone() == (0,)
                         page.locator("#telegramCardConfirm").click()
                         expect(page.locator("#telegramCardStatus")).to_contain_text("Поставлено в очередь")
-                        with sqlite3.connect(db_path) as db:
+                        with closing(sqlite3.connect(db_path)) as db, db:
                             query = "SELECT status, attempts FROM notification_jobs WHERE source_table='telegram_card_drafts'"
                             assert db.execute(query).fetchall() == [("pending", 0)]
                         page.locator("#telegramCardClose").click()

@@ -91,6 +91,14 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
 }
+#assistantQuestion {
+  width: 100%;
+  resize: vertical;
+}
+#assistantStop {
+  grid-column: 2;
+  justify-self: end;
+}
 #assistantModelOption {
   margin-top: 10px;
 }

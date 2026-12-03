@@ -358,6 +358,8 @@ def run(chromium: str | None, screenshots: Path | None):
                     feedback_page.locator("#assistantToggle").click()
                     feedback_page.locator("#assistantQuestion").fill("Открой карту")
                     feedback_page.locator("#assistantQuestion").press("Enter")
+                    expect(feedback_page.locator("#assistantPanel")).to_be_hidden()
+                    feedback_page.locator("#assistantToggle").click()
                     turn = feedback_page.locator(".assistant-turn").last
                     turn.get_by_text("Оценить ответ", exact=True).click()
                     turn.get_by_role("button", name="Помогло", exact=True).click()

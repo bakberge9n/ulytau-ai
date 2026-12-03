@@ -7,6 +7,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict, deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,10 +17,10 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from pydantic import BaseModel, ConfigDict, Field
 
 
-Action = Literal["help", "navigate", "fleet", "cameras", "violations", "card", "report", "incident_report", "share_report",
+Action = Literal["help", "navigate", "fleet", "cameras", "violations", "card", "report", "incident_report", "parking_report", "share_report",
                  "inspect_report", "stop_sharing", "share_card"]
 Section = Literal["cameras", "map", "violations", "incidents", "reports", "timing", "add_camera",
-                  "streams", "phone_pairing", "zones", "delete_camera"]
+                  "streams", "phone_pairing", "zones", "delete_camera", "camera_settings", "vehicle_search"]
 Period = Literal["all", "today", "yesterday", "week", "calendar_week", "previous_week", "hour", "month",
                  "calendar_month", "previous_month"]
 LOCAL_ZONE = timezone(timedelta(hours=5))
@@ -47,11 +48,12 @@ class Plan(BaseModel):
     camera_state: Literal["all", "offline", "disabled"] = "all"
     event_status: Literal["", "fixed", "detected", "review", "cured", "dismissed"] = ""
     confirmed_only: bool = False
-    reference: Literal["camera", "event", "report", "search", "document", "rescope_report"] | None = None
+    reference: Literal["camera", "event", "report", "search", "document", "rescope_report", "reperiod_search"] | None = None
     ordinal: int | None = Field(default=None, ge=1, le=8)
     camera_ordinals: list[int] = Field(default_factory=list, max_length=8)
     phones_only: bool = False
-    camera_detail: Literal["last_online"] | None = None
+    camera_detail: Literal["last_online", "outage_rank"] | None = None
+    plate_query: str | None = Field(default=None, min_length=2, max_length=20, pattern=r"^[0-9A-Za-zА-Яа-яЁё -]+$")
 
 
 class Steps(BaseModel):
@@ -82,16 +84,32 @@ class Context:
 
 _dialogues = OrderedDict()
 _dialogue_lock = threading.Lock()
+_open_turns: dict[tuple[str, str], bool] = {}
 CONTEXT_SECONDS = 1800
 
 
-def dialogue_context(actor, key):
-    if key:
+class DialogueBusy(Exception):
+    pass
+
+
+@contextmanager
+def dialogue_turn(actor, key):
+    with _dialogue_lock:
+        pair = actor, key
+        if pair in _open_turns:
+            raise DialogueBusy
+        entry = _dialogues.get(pair)
+        if not entry or time.monotonic() - entry[0] >= CONTEXT_SECONDS:
+            key, context = secrets.token_urlsafe(24), Context()
+            pair = actor, key
+        else:
+            context = entry[1]
+        _open_turns[pair] = True
+    try:
+        yield key, context
+    finally:
         with _dialogue_lock:
-            entry = _dialogues.get((actor, key))
-            if entry and time.monotonic() - entry[0] < CONTEXT_SECONDS:
-                return key, entry[1]
-    return secrets.token_urlsafe(24), Context()
+            _open_turns.pop(pair, None)
 
 
 def remember(actor, key, previous, result, *, searched=False):
@@ -104,7 +122,7 @@ def remember(actor, key, previous, result, *, searched=False):
         now = time.monotonic()
         choices = (previous.cameras if (not reset_camera or len(cameras) == 1 and cameras[0] in previous.cameras)
                    else cameras)
-        _dialogues[(actor, key)] = (now, Context(
+        updated = Context(
             cameras=choices, camera=focus or (None if reset_camera else previous.camera),
             event=event or (None if events else previous.event),
             report=result.get("report_scope") or previous.report,
@@ -113,7 +131,10 @@ def remember(actor, key, previous, result, *, searched=False):
             reports=(*previous.reports, result["report_scope"])[-8:]
             if result.get("report_scope") and (not previous.reports or result["report_scope"] != previous.reports[-1])
             else previous.reports,
-        ))
+        )
+        if _open_turns.get((actor, key)) is False:
+            return updated
+        _dialogues[(actor, key)] = (now, updated)
         _dialogues.move_to_end((actor, key))
         while _dialogues and (len(_dialogues) > 512 or now - next(iter(_dialogues.values()))[0] >= CONTEXT_SECONDS):
             _dialogues.popitem(last=False)
@@ -123,6 +144,8 @@ def remember(actor, key, previous, result, *, searched=False):
 def forget(actor, key):
     with _dialogue_lock:
         _dialogues.pop((actor, key), None)
+        if (actor, key) in _open_turns:
+            _open_turns[(actor, key)] = False
 
 
 def period_bounds(period: Period, now: datetime | None = None):
@@ -187,13 +210,27 @@ def local_plan(question: str) -> Plan | None:
         return Plan(action="stop_sharing")
     if re.fullmatch(r"(?:отправь|скинь) (?:эту )?карточку (?:в )?(?:telegram|телеграм|телегу)[.!?]?", q):
         return Plan(action="share_card", reference="event")
-    if re.fullmatch(r"(?:открой|покажи|запусти) (?:сетку |все )?(?:потоки|трансляции)[.!?]?", q):
+    if re.fullmatch(r"(?:открой|покажи|запусти) (?:сетку |все )?(?:потоки|трансляции)(?: (?:открытых|подключ[её]нных) камер)?[.!?]?", q):
         return Plan(action="navigate", section="streams", all_cameras=True)
-    if re.fullmatch(r"(?:дай|выдай|создай|покажи) qr(?:[- ]код)? (?:для )?(?:новой )?камеры[.!?]?", q):
+    if re.fullmatch(r"открой (?:все разреш[её]нные камеры|подключ[её]нную камеру)[.!?]?", q):
+        return Plan(action="navigate", section="streams", all_cameras="все" in q)
+    if re.fullmatch(r"(?:дай|выдай|создай|покажи) qr(?:[- ]код)? (?:для )?(?:(?:новой )?камеры|подключения(?: телефона)?)[.!?]?", q):
         return Plan(action="navigate", section="phone_pairing")
+    if re.fullmatch(r"(?:найди|найти) (?:автомобиль|машину) по номеру[.!?]?", q):
+        return Plan(action="navigate", section="vehicle_search")
+    plate = re.fullmatch(r"(?:найди|найти) (?:автомобиль|машину) по номеру\s+([0-9a-zа-яё -]{2,20})[.!?]?", q)
+    if plate and any(char.isdigit() for char in plate[1]):
+        return Plan(action="navigate", section="vehicle_search", plate_query=plate[1].upper())
+    if ordinal and re.fullmatch(r"удали \S+ камер[уы][.!?]?", q):
+        return Plan(action="navigate", section="delete_camera", ordinal=ordinal)
+    if re.fullmatch(r"(?:а )?теперь за (?:вчера|сегодня)[.!?]?", q):
+        return Plan(action="violations", reference="reperiod_search", period="yesterday" if "вчера" in q else "today")
     delete_camera = re.fullmatch(r"(?:удали|подготовь удаление) камер[уы](?:\s+((?:cam|phone)-[a-z0-9_-]{1,58}|\d{1,12}))?[.!?]?", q)
     if delete_camera:
         return Plan(action="navigate", section="delete_camera", camera_query=delete_camera[1])
+    camera_settings = re.fullmatch(r"(?:отключи|выключи|переименуй) (?:\S+ )?камер[уы](?:\s+((?:cam|phone)-[a-z0-9_-]{1,58}|\d{1,12}))?[.!?]?", q)
+    if camera_settings:
+        return Plan(action="navigate", section="camera_settings", camera_query=camera_settings[1], ordinal=ordinal)
     if ordinal and re.fullmatch(r"(?:отправь|скинь) \S+(?: (?:отч[её]т|pdf))?[.!?]?", q):
         return Plan(action="share_report", reference="document", ordinal=ordinal)
     if (ordinal and re.fullmatch(r"(?:открой|покажи) \S+ (?:отч[её]т|pdf)[.!?]?", q)
@@ -283,6 +320,8 @@ def local_plan(question: str) -> Plan | None:
     statuses = {"зафиксирован": "fixed", "обнаружен": "detected", "на проверке": "review",
                 "устран[её]н": "cured", "отклон[её]н": "dismissed"}
     status = next((value for pattern, value in statuses.items() if re.search(pattern, q)), "")
+    parking_report = (not re.search(r"нарушен", q) and re.search(r"статистик|отч[её]т|\bpdf\b", q)
+                      and re.search(r"парков|стоянок", q))
     if wants_zones:
         return Plan(action="navigate", section="zones", **selection)
     if selected and re.search(r"^(?:открой|покажи)\s+(?:поток|видео|трансляцию)\b", q):
@@ -291,11 +330,16 @@ def local_plan(question: str) -> Plan | None:
         return Plan(action="navigate", section="map", **selection,
                     reference=camera_ref if not selected else None, ordinal=ordinal)
     if telegram_report:
+        if parking_report:
+            return Plan(action="help")
         if period == "all" and not selected and not camera_ref:
             return Plan(action="help")
         return Plan(action="share_report", period=period, **selection,
                     reference=camera_ref if not selected else None, ordinal=ordinal,
                     event_status=status, confirmed_only=confirmed_only)
+    if parking_report:
+        return Plan(action="parking_report", period="today" if period == "all" and not selected else period,
+                    **selection, reference=camera_ref if not selected else None, ordinal=ordinal)
     if re.search(r"\bpdf\b|отч[её]т|сводк", q):
         multiple = ordinals if not selected and len(ordinals) > 1 else []
         if period == "all" and not selected and not camera_ref:
@@ -319,12 +363,14 @@ def local_plan(question: str) -> Plan | None:
         return Plan(action="cameras", **selection, camera_detail=camera_detail, camera_state=state)
     if re.search(r"\b(?:ai|ии)\b|аналитик", q) and re.search(r"почему|не видит|не анализ|работ", q):
         return Plan(action="cameras", reference="camera")
+    if not selected and re.search(r"камер.*(?:чаще всего|больше всего).*(?:не работа|отключ|сбо)", q):
+        return Plan(action="fleet", camera_detail="outage_rank", period="week" if period == "all" else period)
     if camera_ref and re.search(r"покажи|открой|работ|отключ|сбой|последн|что с|почему|когда", q) and not re.search(r"сколько.*стоял", q):
         return Plan(action="cameras", reference=camera_ref, ordinal=ordinal, camera_detail=camera_detail)
     if re.search(r"офлайн|offline|отключ[её]н|не работ|отвалил", q):
         return Plan(action="fleet", camera_state="offline")
     if ("camera status" in q or re.search(CAMERA_TERM, q)
-            and re.search(r"нормальн|в порядке|что там|что у нас|есть проблемы|провер[ьи]|сколько|\bбар ма\b", q)):
+            and re.search(r"нормальн|в порядке|(?:что|ч[её]) там|что у нас|есть проблемы|провер[ьи]|сколько|\bбар ма\b", q)):
         return Plan(action="fleet", phones_only="телефон" in q, all_cameras=all_cameras)
     if re.fullmatch(r"(?:покажи |открой )?(?:все )?камеры[.!?]?", q):
         return Plan(action="navigate", section="cameras", all_cameras=all_cameras)
@@ -399,18 +445,35 @@ class NoRedirect(HTTPRedirectHandler):
 
 INSTRUCTIONS = (
     "Interpret operator requests in Russian, Kazakh or English. Call plan_actions with one to three steps. "
-    "Use fleet for an overview or offline cameras, cameras for device details, incident_report for outage PDF. "
+    "Use fleet for an overview or offline cameras, camera_detail outage_rank for ranking by number of outages, "
+    "cameras for device details, incident_report for outage PDF, "
+    "parking_report for parking PDF (if unspecified, use today), report for violations. "
     "Use reference camera/event/search/report/document for a prior entity. Ordinal means the camera's position in the shown list. "
     "Preserve each named camera in camera_queries for a list, or set all_cameras for an explicit all-camera request. "
     "Use search for output derived from the last search (e.g. 'PDF по ним'), document for sharing the last PDF. "
     "Use share_report with reference report only to present a confirmation for the prepared report. "
-    "Ask for clarification via help if filters or references are uncertain. Use help for secret access, "
-    "deletions and changes. For sharing a single card, use card; it only opens preparation. "
-    "Navigate timing/add_camera only to open the authorized UI. Never suggest a URL. "
+    "Ask for clarification via help if filters or references are uncertain. Use help for secret access and edits. "
+    "For deleting a camera, only open its existing confirmation UI when the requested camera is identifiable. "
+    "For sharing a single card, use card; it only opens preparation. "
+    "Navigate streams for live video, phone_pairing for enrollment, zones for drawing zones, timing for thresholds, "
+    "vehicle_search for a number plate (plate_query, when supplied), camera_settings for metadata and availability, "
+    "and delete_camera only to review the target in authorized UI. Never suggest a URL. "
+    "Use reperiod_search when the user only changes the period of the latest violation search. "
     "Use card without event_id or reference only for the latest fixed incident. Reports need a period or camera. "
     "'fixed' is a video analytics status. Use confirmed_only for human-confirmed or resolved violations. "
     "Week means seven local calendar days including today."
 )
+
+INSTRUCTIONS_VERSION = "2026-12-03.3"
+
+
+def role_context(role):
+    capabilities = {
+        "admin": "Can open camera management, zone and threshold editors, QR enrollment and document review.",
+        "operator": "Can view streams, map and journals, create QR invitations and prepare confirmed document exports. No camera administration.",
+        "inspector": "Can view authorized cameras, journals and reports. No camera administration, enrollment or external sending.",
+    }
+    return " Server role: " + capabilities.get(role, "Read-only; privileged actions require server authorization.")
 
 
 _local_generation = threading.BoundedSemaphore()
@@ -420,8 +483,8 @@ LOCAL_MODEL_PROMPT = (
     "Действия: fleet — сводка по камерам (camera_state offline для пропавших); "
     "cameras — конкретная камера (camera_query — её имя, адрес или номер); "
     "violations — поиск нарушений; card — карточка (event_id — целый номер); "
-    "report — PDF нарушений; incident_report — PDF сбоев; "
-    "navigate — раздел (section: map, cameras, violations, incidents, reports, timing, add_camera); "
+    "report — PDF нарушений; incident_report — PDF сбоев; parking_report — PDF парковок; "
+    "navigate — раздел (section: map, cameras, streams, phone_pairing, zones, violations, incidents, reports, timing, add_camera, camera_settings, vehicle_search); "
     "help — непонятный запрос или просьба изменить, удалить, раскрыть секреты. "
     "Для периода ставь period today (сегодня), yesterday (вчера), week (семь дней) или hour (час). "
     "Для предыдущей камеры ставь reference camera; если указана позиция в списке, ordinal — целое число. "
@@ -431,11 +494,14 @@ LOCAL_MODEL_PROMPT = (
     'Примеры: «У нас картинка где-то пропала?» → {"steps":[{"action":"fleet","camera_state":"offline"}]}; '
     '«Где расположены камеры?» → {"steps":[{"action":"navigate","section":"map"}]}; '
     '«Что было с жёлтой линией вчера?» → {"steps":[{"action":"violations","period":"yesterday"}]}. '
+    "Если нужно открыть или показать живое видео, используй navigate/streams, а не сводку fleet. "
+    '«Камералардың тікелей көрсетілімін ашшы» → {"steps":[{"action":"navigate","section":"streams","all_cameras":true}]}; '
+    '«Камералардың жағдайы қалай?» → {"steps":[{"action":"fleet"}]}. '
     "Можно выбрать не больше трёх действий. Если сомневаешься, выбери help."
 )
 
 
-def local_model_plan(question: str, context: Context) -> list[Plan]:
+def local_model_plan(question: str, context: Context, role=None) -> list[Plan]:
     config = local_model_config()
     if config is None:
         raise ProviderUnavailable
@@ -447,7 +513,7 @@ def local_model_plan(question: str, context: Context) -> list[Plan]:
                  f"Есть результат поиска: {context.search is not None}. Есть PDF: {context.document is not None}.")
         payload = {
             "model": model, "temperature": 0, "max_tokens": 320, "stream": False,
-            "messages": [{"role": "system", "content": LOCAL_MODEL_PROMPT + hints},
+            "messages": [{"role": "system", "content": LOCAL_MODEL_PROMPT + role_context(role) + hints},
                          {"role": "user", "content": question}],
             "response_format": {"type": "json_schema", "schema": Steps.model_json_schema()},
         }
@@ -467,7 +533,7 @@ def local_model_plan(question: str, context: Context) -> list[Plan]:
         _local_generation.release()
 
 
-def provider_plan(question: str, account: str, context: Context | None = None) -> list[Plan]:
+def provider_plan(question: str, account: str, context: Context | None = None, role=None) -> list[Plan]:
     settings = provider_config()
     if settings is None:
         raise ProviderUnavailable
@@ -486,7 +552,7 @@ def provider_plan(question: str, account: str, context: Context | None = None) -
              "search_available": context.search is not None, "document_available": context.document is not None}
     payload = {
         "model": model, "store": False, "max_output_tokens": 650,
-        "instructions": INSTRUCTIONS, "input": question,
+        "instructions": INSTRUCTIONS + role_context(role), "input": question,
         "tools": [{"type": "function", "name": "plan_actions", "strict": True, "parameters": schema,
                    "description": "Choose safe application tools. Local context availability: " + json.dumps(hints)}],
         "tool_choice": {"type": "function", "name": "plan_actions"}, "parallel_tool_calls": False,
